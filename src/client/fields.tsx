@@ -129,6 +129,8 @@ export interface TextFieldProps {
   readonly value: string
   readonly onChange: (next: string) => void
   readonly placeholder?: string
+  /** `password` masks a secret; the value is still plain text in the draft. */
+  readonly type?: 'text' | 'password'
   readonly multiline?: boolean
   readonly rows?: number
   readonly disabled?: boolean
@@ -142,6 +144,7 @@ export function TextField({
   value,
   onChange,
   placeholder,
+  type = 'text',
   multiline,
   rows = 3,
   disabled,
@@ -168,7 +171,7 @@ export function TextField({
     <input
       id={id}
       className="wc-input"
-      type="text"
+      type={type}
       value={value}
       placeholder={placeholder}
       disabled={disabled}

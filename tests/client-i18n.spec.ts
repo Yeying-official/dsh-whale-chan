@@ -36,6 +36,7 @@ describe('client i18n', () => {
       'tabs.tasks',
       'tabs.targets',
       'tabs.persona',
+      'tabs.knowledge',
       'tabs.settings',
       'tabs.audit',
       'common.refresh',

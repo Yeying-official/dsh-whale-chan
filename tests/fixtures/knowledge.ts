@@ -91,6 +91,7 @@ export interface StubKnowledgeGateway extends KnowledgeGateway {
   testResult: KnowledgeTestResult | Error
   panelResult: KnowledgeSearchResult
   searchResult: KnowledgeSearchOutcome
+  cacheKeyResult: string
 }
 
 export function stubKnowledgeGateway(iv: Partial<StubKnowledgeGateway> = {}): StubKnowledgeGateway {
@@ -108,6 +109,10 @@ export function stubKnowledgeGateway(iv: Partial<StubKnowledgeGateway> = {}): St
     testResult: { results: [] },
     panelResult: { query: '', degraded: true, reason: 'unconfigured', facts: [], documents: [], servers: [] },
     searchResult: { facts: [], documents: [], degraded: true, reason: 'unconfigured', servers: [] },
+    cacheKeyResult: 'kb:stub',
+    cacheKey() {
+      return gateway.cacheKeyResult
+    },
     view() {
       return gateway.viewResult
     },

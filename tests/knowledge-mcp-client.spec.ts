@@ -105,6 +105,15 @@ describe('McpHttpClient handshake fallback', () => {
     expect(server.requests).toHaveLength(4)
   })
 
+  it('does not handshake or retry a generic -32600 invalid request', async () => {
+    const server = await start({ rpcError: { code: -32600, message: 'Invalid Request' } })
+    await expect(clientFor(server).callTool('query_knowledge', {}, signal())).rejects.toMatchObject({
+      reason: 'rpc_error',
+      rpcCode: -32600,
+    })
+    expect(server.requests.map((request) => request.body?.['method'])).toEqual(['tools/call'])
+  })
+
   it('does not retry an unauthorized request and keeps the secret out of the message', async () => {
     const server = await start({ auth: { header: 'x-api-key', value: 'the-right-key' } })
     const client = clientFor(server, { headers: { 'x-api-key': 'the-wrong-key' }, secrets: ['the-wrong-key'] })
@@ -160,6 +169,25 @@ describe('McpHttpClient failures', () => {
       clientFor(huge, { maxResponseBytes: 1024 }).callTool('query_knowledge', {}, signal()),
     ).rejects.toMatchObject({ reason: 'too_large' })
     expect(huge.requests).toHaveLength(1)
+  })
+
+  it('refuses a redirect instead of forwarding credentials to the target', async () => {
+    const sink = await start()
+    const source = await start({ redirectTo: sink.url })
+    const client = clientFor(source, { headers: { 'x-api-key': 'secret-key' }, secrets: ['secret-key'] })
+    try {
+      await client.listTools(signal())
+      throw new Error('expected the redirect to be refused')
+    } catch (error) {
+      expect(error).toBeInstanceOf(McpError)
+      const failure = error as McpError
+      expect(failure.reason).toBe('http_error')
+      expect(failure.status).toBe(302)
+      expect(failure.message).not.toContain(sink.url)
+      expect(failure.message).not.toContain('secret-key')
+    }
+    expect(sink.requests).toHaveLength(0)
+    expect(source.requests).toHaveLength(1)
   })
 
   it('reports an RPC error, redacting every configured secret', async () => {

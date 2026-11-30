@@ -71,6 +71,25 @@ describe('normalizeToolResult', () => {
     expect(normalized.documents).toEqual(['来源标题', '元数据标题'])
   })
 
+  it('accepts plain-string entries in document and source lists', () => {
+    const simple = normalizeToolResult({ texts: [], structured: { documents: ['报销手册'] }, isError: false }, 8)
+    expect(simple.documents).toEqual(['报销手册'])
+
+    const mixed = normalizeToolResult(
+      {
+        texts: [],
+        structured: {
+          documents: [{ title: '手册 A' }, '手册 B'],
+          sources: ['来源标题', { title: '来源 B', snippet: '来源摘要' }],
+        },
+        isError: false,
+      },
+      8,
+    )
+    expect(mixed.facts).toEqual(['来源摘要'])
+    expect(mixed.documents).toEqual(['来源标题', '来源 B', '手册 A', '手册 B'])
+  })
+
   it('deduplicates case-insensitively, caps facts and documents, and clips titles', () => {
     const facts = ['Same fact', ' same FACT ', '', ...Array.from({ length: 10 }, (_, index) => `事实 ${index}`)]
     const documents = Array.from({ length: 8 }, (_, index) => ({ title: `文档 ${index} ${'长'.repeat(200)}` }))

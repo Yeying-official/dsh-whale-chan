@@ -8,9 +8,29 @@
  * `unconfigured`, the adapter omits the `knowledge` field entirely, and the
  * prompt stays byte-for-byte what it was before this channel existed.
  */
+import { withDeadline } from '../brain/deadline.ts'
 import { KNOWLEDGE_MAX_FACTS } from '../brain/research.ts'
 import type { KnowledgeHit, ResearchHit, ResearchPort, ResearchSearchOptions } from '../brain/types.ts'
 import type { KnowledgePort, KnowledgeSearchOutcome } from './types.ts'
+
+/**
+ * Share of the retrieval budget one knowledge call may spend.
+ *
+ * The global deadline still bounds the whole retrieval step. This softer budget
+ * leaves the remaining 20% for web results to settle and for the caller to use
+ * them, so a hanging knowledge server cannot discard completed web facts.
+ */
+export const KNOWLEDGE_SOFT_BUDGET_RATIO = 0.8
+
+/** Smallest soft budget, so a tiny caller budget still permits one short call. */
+export const KNOWLEDGE_SOFT_BUDGET_MIN_MS = 100
+
+/** The bounded budget a local knowledge call is raced against. */
+export function knowledgeSoftBudgetMs(timeoutMs: number): number {
+  if (timeoutMs === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return KNOWLEDGE_SOFT_BUDGET_MIN_MS
+  return Math.max(KNOWLEDGE_SOFT_BUDGET_MIN_MS, Math.floor(timeoutMs * KNOWLEDGE_SOFT_BUDGET_RATIO))
+}
 
 export interface KnowledgeAwareResearchOptions {
   /** Web retrieval; omitted when no host capability is attached. */
@@ -53,7 +73,7 @@ export class KnowledgeAwareResearch implements ResearchPort {
     // including one that throws synchronously before returning a promise.
     const [web, knowledge] = await Promise.allSettled([
       this.searchWeb(query, options, signal),
-      this.searchKnowledge(query, signal),
+      this.searchKnowledge(query, options.timeoutMs, signal),
     ])
     const webHit = web.status === 'fulfilled' ? web.value : emptyHit()
     const hit: ResearchHit = { facts: [...webHit.facts], sources: [...webHit.sources] }
@@ -72,7 +92,26 @@ export class KnowledgeAwareResearch implements ResearchPort {
     return await this.options.web.search(query, options, signal)
   }
 
-  private async searchKnowledge(query: string, signal: AbortSignal): Promise<KnowledgeSearchOutcome> {
-    return await this.options.knowledge.search(query, { limit: KNOWLEDGE_MAX_FACTS }, signal)
+  /**
+   * Query the knowledge port inside its own soft budget.
+   *
+   * A timeout or a caller cancellation returns an explicitly degraded outcome so
+   * the reply prompt can say the local answer is incomplete while the web answer
+   * already collected above is still used. A thrown port failure is omitted, as
+   * before, so a broken server contributes no prompt section at all.
+   */
+  private async searchKnowledge(
+    query: string,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<KnowledgeSearchOutcome | undefined> {
+    const outcome = await withDeadline(
+      (inner) => this.options.knowledge.search(query, { limit: KNOWLEDGE_MAX_FACTS }, inner),
+      signal,
+      knowledgeSoftBudgetMs(timeoutMs),
+    )
+    if (outcome.ok) return outcome.value
+    if (outcome.reason === 'error') return undefined
+    return { facts: [], documents: [], degraded: true, reason: outcome.reason, servers: [] }
   }
 }

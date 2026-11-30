@@ -175,7 +175,10 @@ export function parseSseDataFrames(body: string): string[] {
 
 /** Whether an error means "run the initialize handshake and try once more". */
 export function needsInitialize(error: McpError): boolean {
-  if (error.rpcCode === -32002 || error.rpcCode === -32600) return true
+  // Only the explicit "session is not initialized" answer may trigger the
+  // handshake. A generic invalid request (-32600) is a real protocol error: a
+  // tools/call retried under it could execute the tool a second time.
+  if (error.rpcCode === -32002) return true
   if (error.status === 400 || error.status === 404 || error.status === 405) {
     return /initialize|session/u.test(error.hint ?? '')
   }
@@ -320,7 +323,16 @@ export class McpHttpClient {
         linked,
       )
       const sessionId = response.headers.get('mcp-session-id') ?? undefined
+      if (response.status >= 300 && response.status < 400) {
+        // A redirect is refused rather than followed: the configured auth header
+        // is not safe to forward to a target the owner did not configure.
+        await this.discard(response)
+        throw new McpError('http_error', 'The MCP server answered with a redirect; redirects are not followed', {
+          status: response.status,
+        })
+      }
       if (response.status === 401 || response.status === 403) {
+        await this.discard(response)
         throw new McpError('unauthorized', 'The MCP server rejected the configured credentials', {
           status: response.status,
         })
@@ -347,6 +359,9 @@ export class McpHttpClient {
         method: 'POST',
         headers: this.requestHeaders(),
         body: JSON.stringify(payload),
+        // Never follow a redirect: the configured auth header would otherwise be
+        // forwarded to the redirect target, which may be another origin.
+        redirect: 'manual',
         signal: linked.signal,
       })
     } catch (error) {
@@ -396,6 +411,15 @@ export class McpHttpClient {
         clearTimeout(timer)
         signal.removeEventListener('abort', onAbort)
       },
+    }
+  }
+
+  /** Release a response whose body is deliberately not read. */
+  private async discard(response: Response): Promise<void> {
+    try {
+      await response.body?.cancel()
+    } catch {
+      // The body is already closed or was never exposed.
     }
   }
 

@@ -3,7 +3,7 @@
 - 分支：`feat/ws17-docs`（worktree `wt-ws17-docs`，文档收口）；实现分布在 `feat/ws17-contract`、`feat/ws17-panel`、`feat/ws17-backend` 与 `feat/ws17-knowledge-mcp`
 - 基线：`a4bc132`（`chore(merge): ws17 knowledge live acceptance test`，已整合合约、面板、后端与门控真机用例）
 - 提交：合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机用例 `a4bc132`；文档与版本收口提交由本分支生成
-- 状态：实现、自动化验收与**定向真机验活**（真实本地 OntoRAG，HTTP 路径）完成；**in-DSH 桌面端面板复核未做**；尚未合并、尚未打 tag
+- 状态：实现、自动化验收与**定向真机验活**（真实本地 OntoRAG，HTTP 路径）完成；**in-DSH 桌面端面板复核未做**；已合并到 `main` `d3fc481`、已打本地 tag `v0.7.0`（指向 `d3fc481`，未 push）
 - 关联：[004 提示词](../004-prompts.md)、[005 面板](../005-panel.md)、[006 部署](../006-deployment.md)、[007 架构](../007-architecture.md)、[011 设置合约](../011-settings-contract.md)、[012 发布](../012-release.md)、[013 安全](../013-security.md)、[015 本地知识库 MCP](../015-knowledge-mcp.md)、[兼容矩阵](../compatibility.md)、[WS17 验收报告](../test-reports/WS17.md)
 
 ## 1. 需求
@@ -94,14 +94,14 @@
 - **回退到 v0.6.0**：可打开同一个 `state.db`；`knowledge` 行被视为未知 block，记 `unknown settings block was ignored` 警告（健康检查 `settings` 可能 degraded）但**保留在库中、API key 不被清除**；临时回退后重新升级即可继续使用，确定弃用时需自行清理并在 MCP 服务端吊销密钥。
 - **回退到更早**：v0.5.0 及更早同样能打开同一个库（schema 2）；回到 v0.3.0 时 generation 行不被识别，已被归档的 `g0` 会话会被归档闸门挡住（与 v0.4.0+ 的回退限制相同）。
 
-## 6. 合并坐标（待发布负责人填写）
+## 6. 合并坐标
 
-- 基线：`a4bc132`（本分支起点）
-- 实现提交：`d5dff3a`（合约）、`1b5056d`（面板）、`d743d63`（后端）、`a4bc132`（门控真机用例）
-- 评审修复：`3fa074d`（缓存键取实时配置）、`824516b`（拒绝重定向、`-32600` 不重发）、`c394db4`（80% 软预算、裸字符串标题）、`7730871`（重复 id）、`f5d0ed8`（降级知识结果不缓存）
-- 集成分支上的 `--no-ff` 合并：`c6f40fb`（`chore(merge): ws17 knowledge review fixes`）、`4095740`（`chore(merge): ws17 knowledge cache hardening`）
-- 文档/版本提交：`________`（本分支，`docs: document the local knowledge MCP channel` / `chore(release): v0.7.0` / `docs: record WS17 verification` / `docs: record WS17 review fixes and final counts` / `docs: record final WS17 cache hardening and counts`）
-- `--no-ff` 合并提交：`________`（`chore(merge): ws17 local knowledge mcp`）
-- tag：`v0.7.0`（annotated，指向合并后的发布记录提交）`________`
-- push：`________`（本分支与 tag 均未 push）
-- 验收人/日期：`________`
+- **状态**：已合并到 `main`、已打本地 tag `v0.7.0`；in-DSH 桌面端「知识库」页签仍未复核（覆盖缺口见 [WS17 报告](../test-reports/WS17.md) §4）。
+- 基线：`a4bc132`（分支起点）
+- 实现合并：`d5dff3a`（合约）、`1b5056d`（面板）、`d743d63`（后端）、`a4bc132`（门控真机用例）、`c6f40fb`（评审修复）、`4095740`（缓存加固）、`b1c29f5`（文档 + v0.7.0）、`bc68416`（最终文档一致性）
+- 文档提交：`438f050`（本地知识库文档）、`afe75c8`（v0.7.0 版本/发布记录）、`2dfc49b`（WS17 验证）、`980384a`（范围与密钥生命周期修正）、`ebeba83`（评审修复与最终计数）、`3c551d3`（缓存加固与计数）、`b4354eb`（最终一致性修正）、**本提交**（`docs: record ws17 merge and tag`）
+- 集成分支 HEAD：`bc68416`（`chore(merge): ws17 final docs consistency`）
+- `--no-ff` 合并到 `main`：`d3fc481`（`chore(merge): ws17 local knowledge mcp`）
+- tag：`v0.7.0`（annotated，打在 `d3fc481` 上，**未 push**）
+- push：未推送（本地分支与 tag）
+- 验收人/日期：`lead` / 2026-11-30

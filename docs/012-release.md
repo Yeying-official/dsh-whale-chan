@@ -1,6 +1,6 @@
 # 012 发布
 
-> 当前状态：**v0.7.0 收口中**——实现提交在 `feat/ws17-*` 系列分支（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`、评审修复 `3fa074d`/`824516b`/`c394db4`/`7730871`、缓存加固 `f5d0ed8`，集成合并 `c6f40fb`/`4095740`），文档与版本收口在 `feat/ws17-docs`（worktree `wt-ws17-docs`，基线 `a4bc132`，已合入 `c6f40fb` 与 `4095740`）；本文与版本号由文档代理收口，文档提交、`--no-ff` 合并与 tag 由发布负责人复核后执行。WS0–WS17 已完成；v0.7.0 增加本地知识库 MCP 通道（`knowledge` block、3 条路由、第 8 个页签、第六份模板），管理 API 21 → **24 条**，schema 仍为 2，设置字段 58 → **60 / 10 个 block**，locale 中英各 **643** 个顶层 key（按「`meta` 除外」口径 642），`npm pack` 15 → **16 个 artifacts**。
+> 当前状态：**v0.7.0 已收口完成**——已以 `--no-ff` 合并到 `main` `d3fc481`（`chore(merge): ws17 local knowledge mcp`），annotated tag `v0.7.0` 打在 `d3fc481` 上（本地、未 push）。实现提交在 `feat/ws17-*` 系列分支（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`、评审修复 `3fa074d`/`824516b`/`c394db4`/`7730871`/`f5d0ed8`，集成合并 `c6f40fb`/`4095740`/`b1c29f5`/`bc68416`），文档与版本收口在 `feat/ws17-docs` 与最终 `docs/ws17-merge`（基线 `a4bc132`）。WS0–WS17 已完成；v0.7.0 增加本地知识库 MCP 通道（`knowledge` block、3 条路由、第 8 个页签、第六份模板），管理 API 21 → **24 条**，schema 仍为 2，设置字段 58 → **60 / 10 个 block**，locale 中英各 **643** 个顶层 key（按「`meta` 除外」口径 642），`npm pack` 15 → **16 个 artifacts**。in-DSH 桌面端「知识库」页签仍未复核。
 >
 > 版本 `0.7.0`，日期 `2026-11-30`。`private: true`，不发布到 npm。
 >
@@ -18,7 +18,7 @@
 | 发布渠道   | `private: true`，**不发 npm**；以本地目录或归档 bundle 安装到 DSH                                                                                                                                                              |
 | 产物       | `pnpm build` 生成 `lib/`；`npm pack --dry-run` 为 **16 个 artifacts**（新增 `prompts/knowledge.md`），icon 711 bytes                                                                                                           |
 | 文档       | `docs/` 与 `CHANGELOG.md` **只在仓库/发行页**；npm 包只含 `README.md` 与运行产物，README 里的 docs 链接包内不可达                                                                                                              |
-| 合并与发布 | 实现/文档代理只准备发布提交；合并、tag、push 与 profile 安装由发布负责人复核后执行                                                                                                                                             |
+| 合并与发布 | 实现/文档代理只准备发布提交；合并、tag、push 与 profile 安装由发布负责人执行（本版已由 `lead` 于 2026-11-30 完成合并与本地 tag；未 push）                                                                                      |
 
 ## 2. 发布门禁
 
@@ -63,10 +63,10 @@ git status --porcelain
 - [x] `docs/010-design.md` → 状态行、可选检索来源一句话、版本/路由数
 - [x] `docs/011-settings-contract.md` → 由 `scripts/generate-settings-docs.mjs` 重新生成（60 字段，含 `knowledge`）；**未手改**
 - [x] `docs/015-knowledge-mcp.md` → 用途、字段、传输范围、OntoRAG、降级矩阵、安全、扩展点、排障
-- [x] `docs/pr/WS17-knowledge-mcp.md` → 需求、决策、文件级实现、测试/真机证据、评审修复（§4.1）、兼容与回退、合并坐标占位
+- [x] `docs/pr/WS17-knowledge-mcp.md` → 需求、决策、文件级实现、测试/真机证据、评审修复（§4.1）、兼容与回退、合并坐标（已填）
 - [x] `docs/test-reports/WS17.md` → 门禁实测输出、测试计数、真机证据摘要、评审修复（§4.1）、覆盖缺口
-- [ ] 合并坐标：`--no-ff` 合并提交由发布负责人执行（实现提交 `d5dff3a`/`1b5056d`/`d743d63`/`a4bc132`，文档提交待 coordinator 生成）
-- [ ] 发布 tag：`v0.7.0` 待打（annotated，由发布负责人复核后执行）
+- [x] 合并坐标：`--no-ff` 合并到 `main` `d3fc481`（`chore(merge): ws17 local knowledge mcp`）；实现提交 `d5dff3a`/`1b5056d`/`d743d63`/`a4bc132`，评审修复 `c6f40fb`/`4095740`，文档 + v0.7.0 `b1c29f5`，最终文档一致性 `bc68416`
+- [x] 发布 tag：`v0.7.0`（annotated）已打在 `d3fc481` 上（本地、未 push）
 - [ ] 真机复核：in-DSH 桌面端打开「知识库」页签一次（本版未做，重启会杀掉运行中的会话）；v0.5.0 / v0.6.0 的历史真机缺口与本版无关但仍在
 - [ ] 发布复核人确认“知识库 HTTP 路径已验活、面板未在 DSH 内复核”的表述与 [WS17 报告](test-reports/WS17.md)、CHANGELOG 一致
 
@@ -187,7 +187,9 @@ node node_modules/vitest/vitest.mjs run tests/knowledge-live.spec.ts
 - 验收后把测试群目标设为 `enabled=false`（保留该行与工作区），让通道回到 `idle: no enabled targets`；知识库若只用于验活，验完把总开关或该行 `enabled` 关掉即可（配置与 key 保留在 `state.db`）。
 - v0.5.0/v0.6.0 需要补的历史真机清单不变：① 单聊订阅与单聊出站回复；② 长引用正文完整、脚注最多 3 条且没有被截半；③ 可重试失败只重试一次后 `defer`，`decisions.attempts` +1；④ 关掉 `reply.autoRetry` 后同样的失败直接 `defer`。补验前先备份 `stateDir`，只在测试群执行。
 
-## 7. 打 tag
+## 7. 打 tag（已完成）
+
+以下命令保留为历史/可选复核步骤；`v0.7.0` 已由发布负责人执行，文档代理未 push/tag。
 
 ```bash
 # 最终门禁（干净工作区）
@@ -196,13 +198,13 @@ pnpm format:check
 node scripts/check-pack.mjs
 git status --porcelain
 
-# annotated tag（待打在 v0.7.0 发布记录提交上）
+# annotated tag（已在 d3fc481 上执行）
 git tag -a v0.7.0 -m "dsh-whale-chan-assistant 0.7.0"
 git show --stat v0.7.0
 ```
 
-- **`v0.7.0` 尚未打 tag**：实现提交在 `feat/ws17-*`（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`、评审修复 `3fa074d`/`824516b`/`c394db4`/`7730871`、缓存加固 `f5d0ed8`，集成合并 `c6f40fb`/`4095740`），文档与版本收口在 `feat/ws17-docs`；合并、tag 与 push 由发布负责人执行。实现/文档代理没有执行 merge、tag 或 push。
-- tag 必须指向包含版本 bump、CHANGELOG、compatibility、PROGRESS、004/005/006/007/008/010/011/012/013/015 与 WS17 报告/PR 的提交。
+- **`v0.7.0` 已打 tag**：annotated tag 打在 `main` 的 `--no-ff` 合并提交 `d3fc481`（`chore(merge): ws17 local knowledge mcp`）上；本地、**未 push**。实现提交在 `feat/ws17-*`（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`、评审修复 `3fa074d`/`824516b`/`c394db4`/`7730871`、缓存加固 `f5d0ed8`，集成合并 `c6f40fb`/`4095740`/`b1c29f5`/`bc68416`），文档与版本收口在 `feat/ws17-docs` 与最终 `docs/ws17-merge`；验收人 `lead`，日期 2026-11-30。
+- tag 指向的提交包含版本 bump、CHANGELOG、compatibility、PROGRESS、004/005/006/007/008/010/011/012/013/015 与 WS17 报告/PR。
 - 打 tag 后如需归档，再执行 `npm pack --ignore-scripts`；产物不入库（`.gitignore` 已忽略 `*.tgz`）。
 
 ## 8. 回滚

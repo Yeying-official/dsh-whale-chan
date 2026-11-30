@@ -277,7 +277,13 @@ export async function research(
     sources: normalizeSources(Array.isArray(outcome.value?.sources) ? outcome.value.sources : [], settings.maxResults),
     ...(knowledge === undefined ? {} : { knowledge }),
   }
-  if (cache && ttlMs > 0) cache.set(cacheKey, hit, at)
+  // A degraded local answer is a transient state: a KB timeout, an aborted call
+  // or a partial merge must not pin the next TTL, or a recovered server would
+  // keep being hidden behind a cached "no knowledge" answer for cacheMinutes.
+  // Web-only and successful knowledge hits keep the established caching policy,
+  // including an empty success, because the provider really did answer.
+  const knowledgeDegraded = knowledge?.degraded === true
+  if (cache && ttlMs > 0 && !knowledgeDegraded) cache.set(cacheKey, hit, at)
   return buildResult(normalizedQuery, hit, includeCitations, false)
 }
 

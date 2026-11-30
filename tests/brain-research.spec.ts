@@ -177,6 +177,45 @@ describe('research cache', () => {
     await research('问题', settings(), port, signal(), { cache, now: () => 0 })
     expect(port.calls).toHaveLength(2)
   })
+
+  it('does not cache a degraded knowledge hit, so a recovered KB is queried again', async () => {
+    const cache = new ResearchCache()
+    const port = stubResearch(async () => {
+      // The first answer is a transient KB timeout; the next one is the
+      // recovered local answer. Both carry the same web result.
+      if (port.calls.length === 1) {
+        return {
+          facts: ['网页事实'],
+          sources: [],
+          knowledge: { facts: [], documents: [], degraded: true, reason: 'timeout' },
+        }
+      }
+      return {
+        facts: ['网页事实'],
+        sources: [],
+        knowledge: { facts: ['本地知识'], documents: [] },
+      }
+    })
+    let now = 0
+
+    const first = await research('问题', settings({ cacheMinutes: 30 }), port, signal(), { cache, now: () => now })
+    expect(first).toMatchObject({ cached: false, facts: ['网页事实'] })
+    expect(first.knowledge).toMatchObject({ degraded: true, reason: 'timeout' })
+    // Nothing was stored: a transient KB state must not own the next TTL.
+    expect(cache.size()).toBe(0)
+
+    now += 60_000
+    const second = await research('问题', settings({ cacheMinutes: 30 }), port, signal(), { cache, now: () => now })
+    expect(second).toMatchObject({ cached: false, facts: ['网页事实'] })
+    expect(second.knowledge).toEqual({ facts: ['本地知识'], documents: [] })
+    expect(port.calls).toHaveLength(2)
+
+    // A healthy knowledge hit keeps the normal caching policy.
+    const third = await research('问题', settings({ cacheMinutes: 30 }), port, signal(), { cache, now: () => now })
+    expect(third).toMatchObject({ cached: true, facts: ['网页事实'] })
+    expect(third.knowledge?.facts).toEqual(['本地知识'])
+    expect(port.calls).toHaveLength(2)
+  })
 })
 
 describe('local knowledge in the research result', () => {

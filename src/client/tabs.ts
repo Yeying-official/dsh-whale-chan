@@ -1,5 +1,5 @@
 /** Panel tabs, URL hash support and the persisted active tab. */
-export const TABS = ['overview', 'threads', 'tasks', 'targets', 'persona', 'settings', 'audit'] as const
+export const TABS = ['overview', 'threads', 'tasks', 'targets', 'persona', 'knowledge', 'settings', 'audit'] as const
 
 export type Tab = (typeof TABS)[number]
 

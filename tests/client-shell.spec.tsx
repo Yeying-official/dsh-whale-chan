@@ -29,10 +29,10 @@ function overviewHandler() {
 }
 
 describe('panel shell', () => {
-  it('renders all seven tabs and persists the active one', async () => {
+  it('renders all eight tabs and persists the active one', async () => {
     const user = userEvent.setup()
     renderPanel(overviewHandler())
-    expect(screen.getAllByRole('tab')).toHaveLength(7)
+    expect(screen.getAllByRole('tab')).toHaveLength(8)
     expect(screen.getByRole('tab', { name: zh['tabs.overview'] }).getAttribute('aria-selected')).toBe('true')
 
     await user.click(screen.getByRole('tab', { name: zh['tabs.tasks'] }))
@@ -81,13 +81,13 @@ describe('panel shell', () => {
     expect(screen.getByRole('tab', { name: zh['tabs.overview'] }).getAttribute('aria-selected')).toBe('true')
   })
 
-  it('keeps all seven tabs reachable while the strip can scroll', async () => {
+  it('keeps all eight tabs reachable while the strip can scroll', async () => {
     const user = userEvent.setup()
     renderPanel(overviewHandler())
     const tabs = screen.getAllByRole('tab')
-    expect(tabs).toHaveLength(7)
+    expect(tabs).toHaveLength(8)
     tabs[0]?.focus()
-    for (let index = 0; index < 6; index += 1) {
+    for (let index = 0; index < 7; index += 1) {
       await user.keyboard('{ArrowRight}')
     }
     const audit = screen.getByRole('tab', { name: zh['tabs.audit'] })
@@ -130,7 +130,7 @@ describe('panel shell', () => {
       if (pathOf(request.url) === 'audit') return reply(200, auditPage([]))
       return undefined
     })
-    expect(screen.getAllByRole('tab')).toHaveLength(7)
+    expect(screen.getAllByRole('tab')).toHaveLength(8)
     await waitFor(() =>
       expect(within(screen.getByLabelText(zh['aria.health'])).getByText(zh['health.unknown'])).toBeTruthy(),
     )

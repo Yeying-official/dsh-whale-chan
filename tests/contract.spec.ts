@@ -269,7 +269,7 @@ describe('repository and layer invariants', () => {
     expect(doc).toContain('tests/settings.spec.ts')
   })
 
-  it('ships all 14 design documents', () => {
+  it('ships all 15 design documents', () => {
     const names = [
       '000-philosophy.md',
       '001-domain.md',
@@ -285,6 +285,7 @@ describe('repository and layer invariants', () => {
       '011-settings-contract.md',
       '012-release.md',
       '013-security.md',
+      '015-knowledge-mcp.md',
     ]
     for (const name of names) {
       const source = readFileSync(join('docs', name), 'utf8')

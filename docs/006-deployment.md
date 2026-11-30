@@ -294,7 +294,7 @@ WS5a 起设置与领域状态一起持久化在 SQLite；WS5a 只打开数据库
 2. 加载 `SettingsService`、`Engine`、`Effects` 与持久计数器；
 3. `PromptStore.preload()` 读取 `prompts/*.md` 五份模板。**缺失或空白属于包完整性问题：health `prompts: error`，通道、流水线与 effect 队列都不装配**（不会回落到通用提示词，也不会半运行制造无效重试）；
 4. `probeAuth()`：`available`、`authenticated`、`token_valid`、**账号 id**（`user_id`/`userId` 等别名）缺一不可。缺账号 id 时 health 的 `auth` 检查为 error，通道不订阅；
-5. 装配 `DshSessionHost`（同时服务 worker 与回复器）、`SessionModelPool`（每线程一个可见 `whale-reply-*` 会话，工作区为该会话的 `conversation-<digest>`）、`DshResearch`、`DshTaskExecutor`（批准未选目录时使用同一会话工作区），按当前目标预建启用群/单聊的工作区，注册全部 effect handler；
+5. 装配 `DshSessionHost`（同时服务 worker 与回复器）、`SessionModelPool`（每线程一个可见 `whale-reply-*` 会话，工作区为该会话的 `conversation-<digest>`）、`DshResearch`、`DshTaskExecutor`（批准未选目录时使用同一会话工作区）与知识库网关（WS17；构造时不连接任何服务器），按当前目标预建启用群/单聊的工作区，注册全部 effect handler；
 6. `Effects.start` → `Passes.start`（过期扫描 60 s、授权探测 5 min）→ `channel.start`；
 7. 通道启动后立即把 `pending` 的 Outbound 重新入队（崩溃恢复）。
 
@@ -341,8 +341,37 @@ Windows 上 `auth` 为 `error` 但终端里 `dws --version` 正常时，先看�
 - **模板缺失 = 插件不可用**：这是包完整性问题，不是运行时配置；health 的 `prompts` 为 error，通道与任务都不工作。修复方式是重新安装完整 bundle，而不是改设置。
 - 通道健康把「禁用监控 / 主人暂停 / 没有 enabled target」都视为正常 idle（`ok`）；只有「应有订阅却 stopped」才是 `degraded`。启用 targets 为 0 时 `monitor.running` 仍为 `false`，这是事实而非故障。
 
+## 11. 本地知识库 MCP（v0.7.0）
+
+v0.7.0 增加一个可选的本地知识库通道：面板「知识库」页配置 1–3 台 MCP 服务器（HTTP JSON-RPC），问题类消息的检索会同时查询网页与这些服务器。**不配置就是 no-op**，不影响安装、启动与回复；它没有独立的健康检查项，也没有后台常驻进程。
+
+### 11.1 配置
+
+1. 确认 MCP 服务已在本机运行（示例为 OntoRAG：`http://127.0.0.1:51154/mcp`）。
+2. 面板「知识库」→ 启用总开关 →「添加服务器」，填地址、认证方式与认证头、API Key、查询工具、查询参数名与可选附加参数（如 `{"mode":"mix"}`）。
+3. 保存 →「测试连接」应显示延迟与「已找到查询工具」→ 用「检索测试」验证一次真实查询。
+4. 想让回复用上它，不需要再改其它设置：问题类消息在需要检索时会自动并行查询；总开关或该行 `enabled=false` 时跳过。
+
+字段、协议范围、降级矩阵与 OntoRAG 细节见 [015 本地知识库 MCP](015-knowledge-mcp.md)；安全边界（密钥存放、只读工具、响应与超时上限）见 [013 安全基线](013-security.md) §12。
+
+### 11.2 排障
+
+| 现象                   | 处理                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `unauthorized`         | key/认证方式与该服务器不匹配；核对 `auth`、`authHeader` 并在服务端轮换后重填。 |
+| 连接被拒 / `network`   | 服务未启动、端口不对（示例 51154）、或路径漏了 `/mcp`。                        |
+| 服务器返回 422         | 服务器侧 provider 未配置（常见于 OntoRAG 的 embedding/LLM），先在服务端修好。  |
+| `timeout`              | 该行 `timeoutMs` 调大（上限 30000）；仍超时看服务端日志。                      |
+| `未找到查询工具`       | `tool` 与服务器实际工具名不一致；测试结果会列出可用工具名。                    |
+| 测试/检索按钮变灰      | 草稿有未保存修改（先保存），或总开关关闭。                                     |
+| 重启后状态显示「未知」 | 状态是进程内缓存；点一次「测试连接」或等后台预热。                             |
+
+> 知识库不对 `GET health` 贡献检查项：它是否可用只影响检索结果，不影响插件启动、通道或任务。真实 key 只存在于本机 `state.db` 与面板输入框，不要写进日志、截图或工单。
+
 ## 相关文档
 
 - [009 DWS 协议](009-dws-protocol.md)
 - [010 设计摘要](010-design.md)
 - [012 发布](012-release.md)
+- [013 安全基线](013-security.md)
+- [015 本地知识库 MCP](015-knowledge-mcp.md)

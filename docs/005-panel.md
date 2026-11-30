@@ -1,8 +1,8 @@
 # 005 面板
 
-> 状态：WS6 已实现七个页签的管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示。入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 21 条冻结路由，不导入宿主实现层。
+> 状态：WS6 已实现管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示；WS17 新增**「知识库」页签**（第 8 个页签），并把管理 API 增至 24 条。入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 24 条冻结路由，不导入宿主实现层。
 
-面板是DSH助理**唯一的人工入口**：查看运行状态、浏览只读会话、批准/拒绝/取消/重试任务、维护目标与人设、按块修改设置、核对审计记录。它不发送钉钉消息，也不直接写数据库。
+面板是DSH助理**唯一的人工入口**：查看运行状态、浏览只读会话、批准/拒绝/取消/重试任务、维护目标与人设、配置本地知识库 MCP、按块修改设置、核对审计记录。它不发送钉钉消息，也不直接写数据库。
 
 ## 1. 结构
 
@@ -11,32 +11,33 @@ sidebar.panellist  ──  DSH助理图标
 main(whale-chan)
 └─ wc-panel                    固定高度、内部滚动
    ├─ wc-shell-head            标题「DSH助理」+ 健康徽标 + 刷新
-   ├─ wc-tabs                  role=tablist，七个页签
+   ├─ wc-tabs                  role=tablist，八个页签
    └─ wc-tabpanel              role=tabpanel，独立滚动区域
       └─ 当前页签视图
 ```
 
-- 页签顺序固定：概览、会话、任务、目标、人设、设置、审计。
+- 页签顺序固定：概览、会话、任务、目标、人设、知识库、设置、审计。
 - 当前页签写入 `localStorage["whale-chan.tab"]`，同时镜像到 URL hash（`#tasks`）；启动时 **hash 优先**，其次持久化值，最后概览。页签切换用 `history.replaceState`，不产生额外历史记录。
 - 刷新按钮重建当前页签轮询并重新拉取健康；切换页签会卸载旧页签，未保存草稿随组件卸载丢弃（同一页签内切换设置 block 不丢）。
 - 响应式：≥900px 时概览/人设/目标使用两栏或表单+预览栅格，窄屏单列；表格容器横向滚动；`.wc-tabpanel` 独立 `overflow:auto`，不撑破侧栏。
 - 页签条使用不透明面板底色（`--dsw-alias-bg-base`）而不是透明叠加，隐藏滚动条但保留 `overflow-x:auto`，窄屏可横向滚动；焦点/激活态用内嵌描边，不会被滚动容器裁切。桌面壁纸/装饰浮层可能悬浮在页面最上层（例如拉绳挂饰盖住最右侧页签），此时可拖动装饰、用键盘 ←/→ 或概览的快捷入口进入被遮挡的页签。
 
-## 2. 七个页签与数据来源
+## 2. 八个页签与数据来源
 
-| 页签 | 视图                                                                                   | 路由（全部经 `apiUrl`）                                                                                                                                                                                 |
-| ---- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 概览 | 监控开关、通道状态、待批准/运行中/会话/启用目标计数、健康检查、最近 5 条审计、快捷入口 | `GET overview`（5s）、`GET health`（壳层 5s）、`GET tasks?status=running&limit=100`、`GET audit?limit=5`、`POST monitor/pause`                                                                          |
-| 会话 | 只读会话列表 → 消息详情；加载更早消息                                                  | `GET threads?offset&limit=20`、`GET threads/:key?before&limit=50`                                                                                                                                       |
-| 任务 | 状态筛选、任务详情、审批与动作弹窗                                                     | `GET tasks?status&offset&limit=20`、`GET tasks/:id`、`POST tasks/:id/{approve,reject,cancel,retry}`、`GET settings`（仅取 `tasks.workspaceRoot` 提示）                                                  |
-| 目标 | 目标表编辑、发现、校验、逐块保存、归档会话、订阅状态                                   | `GET targets`、`GET settings`（取 `targets` 的 revision）、`POST targets/discover`、`POST targets/validate`、`POST targets/:id/archive-sessions`、`PUT settings/targets`、`GET channel`（只读订阅状态） |
-| 人设 | 注册表驱动的表单 + 本地实时预览                                                        | `GET persona`、`PUT settings/persona`                                                                                                                                                                   |
-| 设置 | monitor/reply/research/tasks/models/dws/advanced 七个 block 的注册表表单               | `GET settings`、`PUT settings/:block`                                                                                                                                                                   |
-| 审计 | 时间/类型/摘要表格，加载更多                                                           | `GET audit?offset&limit=50`                                                                                                                                                                             |
+| 页签   | 视图                                                                                   | 路由（全部经 `apiUrl`）                                                                                                                                                                                 |
+| ------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 概览   | 监控开关、通道状态、待批准/运行中/会话/启用目标计数、健康检查、最近 5 条审计、快捷入口 | `GET overview`（5s）、`GET health`（壳层 5s）、`GET tasks?status=running&limit=100`、`GET audit?limit=5`、`POST monitor/pause`                                                                          |
+| 会话   | 只读会话列表 → 消息详情；加载更早消息                                                  | `GET threads?offset&limit=20`、`GET threads/:key?before&limit=50`                                                                                                                                       |
+| 任务   | 状态筛选、任务详情、审批与动作弹窗                                                     | `GET tasks?status&offset&limit=20`、`GET tasks/:id`、`POST tasks/:id/{approve,reject,cancel,retry}`、`GET settings`（仅取 `tasks.workspaceRoot` 提示）                                                  |
+| 目标   | 目标表编辑、发现、校验、逐块保存、归档会话、订阅状态                                   | `GET targets`、`GET settings`（取 `targets` 的 revision）、`POST targets/discover`、`POST targets/validate`、`POST targets/:id/archive-sessions`、`PUT settings/targets`、`GET channel`（只读订阅状态） |
+| 人设   | 注册表驱动的表单 + 本地实时预览                                                        | `GET persona`、`PUT settings/persona`                                                                                                                                                                   |
+| 知识库 | 知识库总开关、最多 3 台 MCP 服务器、连接探测、检索测试、只读状态                       | `GET settings`、`GET knowledge`、`POST knowledge/test`、`POST knowledge/search`、`PUT settings/knowledge`                                                                                               |
+| 设置   | monitor/reply/research/tasks/models/dws/advanced 七个 block 的注册表表单               | `GET settings`、`PUT settings/:block`                                                                                                                                                                   |
+| 审计   | 时间/类型/摘要表格，加载更多                                                           | `GET audit?offset&limit=50`                                                                                                                                                                             |
 
 轮询只在概览与壳层健康徽标上启用（5s）；其余页签首次加载后手动刷新。所有请求都有 `AbortController`、15s 超时与卸载取消，卸载后不会再有状态写入。
 
-`targets` 与 `persona` 有独立页签，所以设置页只渲染其余七个 block；字段顺序、类型、范围与 label/hint 全部来自 `src/shared/fields.ts` 的 `FIELDS`，没有第二份表单定义。回复 block（WS16 起）含 `autoRetry`（失败时自动重试一次，默认开）；它和其它布尔字段一样由字段表渲染，不额外写表单。
+`targets`、`persona` 与 `knowledge` 有独立页签，所以设置页只渲染其余七个 block；字段顺序、类型、范围与 label/hint 全部来自 `src/shared/fields.ts` 的 `FIELDS`，没有第二份表单定义。回复 block（WS16 起）含 `autoRetry`（失败时自动重试一次，默认开）；它和其它布尔字段一样由字段表渲染，不额外写表单。知识库 block 是唯一**手写表单**的 block：服务器行是 `rows` 之外的结构化数组，字段表只能描述整块，因此行编辑器在 `src/client/pages/knowledge.tsx` 中按 `LIMITS` 与 schema 的同一组边界实现；保存仍发 `PUT settings/knowledge`，不是第二条写路径。
 
 ## 3. 交互规则
 
@@ -106,6 +107,21 @@ main(whale-chan)
 
 审计按 `events` 倒序分页，展示时间、事件类型、摘要（操作者 + 对象 + detail）、结果徽标。会话视图只读：列表显示标题/类型/最后消息/未读数；详情显示发送者、方向、时间、正文，并支持用 `before` 游标加载更早消息。
 
+### 3.7 知识库（WS17）
+
+知识库页把 `knowledge` block 与三条只读/一次性路由拼成一个“先保存、再验证”的界面。它不改变任何发送策略，只让主人能配置并验证本地 MCP 服务器。
+
+- **总开关**：`settings.knowledge.enabled`（「启用本地知识库」）。关闭后保存，回复不再查询任何知识库服务器，也不发起连接；状态视图对每台服务器显示「已停用」。关闭不会删除服务器行。
+- **最多 3 台服务器**：`LIMITS.knowledge.maxServers`。「添加服务器」在达到上限时禁用并提示先删除一台；新行自动取第一个空闲的 `mcp-N` id。新增/删除/编辑都只改本地草稿，必须点「保存知识库」才写入。
+- **行编辑器**：**ID 由面板生成且只读**（新增时取第一个空闲的 `mcp-N`，显示在卡片标题区，不参与编辑；唯一性与 `1–32` 位 `A-Z a-z 0-9 _ -` 的格式仍由本地校验与服务端 strict 校验兜底，重复只可能来自载入的旧值）。可编辑字段：名称、启用、MCP 地址（HTTP(S) JSON-RPC 端点）、认证方式（无/请求头/Bearer）、认证头名称、API Key、查询工具、查询参数名、附加参数（JSON 对象）、超时（1–30 s）与最大事实数（1–8）。`auth=none` 时不显示认证头与 API Key；`auth=bearer` 时只显示 API Key。API Key 是 `type=password` 输入框，值来自 `GET settings`（草稿需要它来原样回写），但 `GET knowledge` 的状态视图永远不含它。
+- **保存与冲突**：提交体为 `{ value: { enabled, servers }, revision }`，走 `PUT settings/knowledge`。`400 invalid_settings` 的 `issues[].path` 映射到具体行与字段（`knowledge.servers.N.field` → 第 N+1 张卡片的字段）；本地先做同一组校验（id 形状与重复、URL、认证头、工具、参数名、JSON 对象、超时/事实数范围），不合法时不发请求。`409 settings_conflict` 与设置页同策略：保留草稿、用响应里的 `actualRevision` 刷新本地 revision、自动重拉最新配置，并提示「配置已在别处更新」；可直接重试保存或点「放弃草稿并重新载入」。
+- **测试与检索只针对已保存的配置**：草稿有未保存修改时「测试连接」禁用，检索区提示「草稿有未保存的修改；先保存，检索才会使用新配置」；总开关关闭时检索禁用并提示原因。「测试连接」发 `POST knowledge/test { serverId }`，结果就地显示连接状态、延迟、`toolFound`、服务器返回的工具名与检查时间；失败显示稳定原因（如 `unauthorized`），不显示响应体。测试成功/失败也会刷新 `GET knowledge` 的状态缓存，因此状态区与测试结果不会互相矛盾。
+- **检索测试**：`POST knowledge/search { query }`，结果按「事实 / 文档 / 服务器」三组显示；顶部徽标区分「检索完成」与「结果不完整：{原因}」（reason 覆盖 disabled/unconfigured/empty/timeout/aborted/error/partial），并给出事实数、文档数与每台服务器的成功/失败；列表最多渲染 20 条、单条截断到 400 字符，超出时提示「仅显示前 20 条」。空结果走本地化空态，不伪造内容。
+- **状态语义**：`GET knowledge` 的每台服务器是 `unknown`（尚未探测，或配置已改导致缓存失效）/ `ready` / `error` / `unconfigured`（URL 或工具没填全）/ `disabled`（总开关或该行关闭）。`checkedAt` 取最近一次探测时间；`lastError` 是单行、≤300 字符的脱敏原因。该路由失败时状态区只显示「无法读取知识库状态；配置仍可编辑和保存」，行编辑器与保存不受影响。
+- **帮助卡片**：页面底部只读说明传输方式（HTTP(S) JSON-RPC，MCP）、密钥存放位置、只配置只读工具与一个 OntoRAG 示例；它不是表单，也不触发请求。
+
+详细的协议范围、OntoRAG 接入步骤、降级矩阵与安全边界见 [015 本地知识库 MCP](015-knowledge-mcp.md)。
+
 ## 4. 错误、加载与空态
 
 | 情况                             | 表现                                                                                                                       |
@@ -128,7 +144,7 @@ main(whale-chan)
 
 ## 5. i18n
 
-- 全部 UI 文案来自 `ctx.locale` 的 `dshWhaleChan` 命名空间；`locale/zh.json` 与 `locale/en.json` 各 **526 个顶层 key**（含 `meta`；按既有「`meta` 除外」口径为 **525**），key 集合由测试强制一致。WS14 新增 25 个 key（21 个 `targets.archive.*`、`targets.workspace.actions`、3 个 `errors.archive*`）；WS15 再新增 17 个（9 个 `targets.health.*`、`targets.discover.queryPlaceholderDm`、`settings.rows.idPlaceholder.*` 2 个、`settings.rows.idHint.*` 2 个、`settings.rows.mentionOnly.*` 3 个）；WS16 再新增 2 个（`settings.reply.autoRetry.label` / `.hint`），并把 `settings.persona.maxReplyChars.hint` 从“超过后截断或重新生成”改为“只约束正文，末尾引用链接不计入”。
+- 全部 UI 文案来自 `ctx.locale` 的 `dshWhaleChan` 命名空间；`locale/zh.json` 与 `locale/en.json` 各 **643 个顶层 key**（含 `meta`；按既有「`meta` 除外」口径为 **642**，WS17 起引用 642 这个数字时不再减 `meta`），key 集合由测试强制一致。WS14 新增 25 个 key（21 个 `targets.archive.*`、`targets.workspace.actions`、3 个 `errors.archive*`）；WS15 再新增 17 个（9 个 `targets.health.*`、`targets.discover.queryPlaceholderDm`、`settings.rows.idPlaceholder.*` 2 个、`settings.rows.idHint.*` 2 个、`settings.rows.mentionOnly.*` 3 个）；WS16 再新增 2 个（`settings.reply.autoRetry.label` / `.hint`），并把 `settings.persona.maxReplyChars.hint` 从“超过后截断或重新生成”改为“只约束正文，末尾引用链接不计入”；WS17 再新增 **117 个**：111 个 `knowledge.*`（服务器卡片、状态徽标、错误文案、检索结果、帮助卡片）、`settings.block.knowledge.label`、`settings.knowledge.enabled.label/hint`、`settings.knowledge.servers.label/hint` 与 `tabs.knowledge`。
 - 覆盖页签、按钮、字段 label/hint、空态、错误、确认、成功/失败提示、危险项说明、无障碍标签；`src/client/**` 不含中文字面量（测试扫描），英文词典不含中文。
 - 插值沿用 DSH locale 的 `{name}` 语法（如 `{status}`、`{count}`、`{block}`、`{root}`）。
 - 宿主返回的检查详情、事件类型、目标 ID 是数据而非文案，按原样显示；事件类型使用等宽字体，避免伪装成翻译。
@@ -147,7 +163,7 @@ main(whale-chan)
 ## 7. 已知限制（v1）
 
 1. **无收件箱会话**：会话页是只读视图，不能新建/回复/标记已读；宿主 `ThreadsPage` 的 `unreadCount` 目前恒为 0。任务失败或投递结果 `unknown` 只写审计通知，不创建 DSH 收件箱会话，因此这类事件在审计/概览中查看。
-2. **review 模式草稿没有面板入口**：闸门降级为 `review` 时后端只生成草稿、不自动发送；21 条冻结路由中没有 `decisions/*` 或发送动作，`GET threads/:key` 也只返回收到的消息。因此面板无法展示或确认草稿，主人需在钉钉中手动处理；扩展该能力需要新增路由与共享视图（v0.2 backlog）。
+2. **review 模式草稿没有面板入口**：闸门降级为 `review` 时后端只生成草稿、不自动发送；24 条冻结路由中没有 `decisions/*` 或发送动作，`GET threads/:key` 也只返回收到的消息。因此面板无法展示或确认草稿，主人需在钉钉中手动处理；扩展该能力需要新增路由与共享视图（v0.2 backlog）。
 3. **无实时推送**：概览与健康每 5s 轮询，其余页签手动刷新；没有 WebSocket 或 SSE。轮询在卸载时取消，不泄漏。
 4. **会话详情字段有限**：`MessageView` 没有「是否 @」与决策/草稿状态，v1 只展示发送者、方向、时间、正文；接口扩展后才能补齐。
 5. **任务详情字段有限**：`TaskDetail` 只有 task/approval/messages，没有派工、结果与会话 ID；面板对可选的 `assignment`/`sessionId` 做前向兼容读取，缺失时明确提示。
@@ -155,15 +171,20 @@ main(whale-chan)
 7. **目标发现/校验依赖通道**：WS5a 未接入通道时返回 503，面板只解释不可用，不伪造结果。
 8. **草稿生命周期**：切换主页签会卸载页面并丢弃未保存草稿；同一设置页内切换 block 保留草稿。
 9. **健康检查详情**：`checks[].detail` 与 `health.dws` 是宿主技术数据，保持英文原样，不参与翻译。
+10. **知识库页只调用已保存的配置**：草稿有未保存修改时不能测试或检索（按钮禁用并说明原因），不做“先用草稿试一下”的隐式写入；服务器 **ID 由面板生成且只读**（新增时建议 `mcp-N`），主人不能改名，重复 id 只可能来自载入的旧值并由校验拦下。检索结果在面板里最多 20 条，事实与文档名都按宿主上限截断；面板不展示原始 JSON 响应或服务器错误体。
+11. **知识库状态是进程内缓存**：`GET knowledge` 只显示最近一次探测/检索留下的状态，`unconfigured` 与 `disabled` 由配置推导；插件重启后状态回到 `unknown`，打开页面不会自动探测（后台预热与手动「测试连接」会）。
 
 ## 8. 相关文档
 
 - [007 架构](007-architecture.md)
 - [011 设置合约](011-settings-contract.md)
 - [013 安全](013-security.md)
+- [015 本地知识库 MCP](015-knowledge-mcp.md)
 - [WS6 PR](pr/WS6-panel.md)
 - [WS6 测试报告](test-reports/WS6.md)
 - [WS14 PR](pr/WS14-archive-sessions.md)
 - [WS14 测试报告](test-reports/WS14.md)
 - [WS15 PR](pr/WS15-target-subscriptions.md)
 - [WS15 测试报告](test-reports/WS15.md)
+- [WS17 PR](pr/WS17-knowledge-mcp.md)
+- [WS17 测试报告](test-reports/WS17.md)

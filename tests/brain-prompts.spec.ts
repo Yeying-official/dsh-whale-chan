@@ -41,6 +41,16 @@ describe('PromptStore', () => {
     expect(Object.keys(store.preload()).sort()).toEqual([...PROMPT_NAMES].sort())
   })
 
+  it('loads the sixth knowledge template with its two variables', () => {
+    expect(PROMPT_NAMES).toHaveLength(6)
+    expect(PROMPT_NAMES).toContain('knowledge')
+    const text = shippedPromptStore().get('knowledge')
+    expect(text).toContain('{{facts}}')
+    expect(text).toContain('{{documents}}')
+    expect(text).toContain('不是链接')
+    expect(text.length).toBeGreaterThan(100)
+  })
+
   it('strips the documentation comments a template carries', () => {
     const persona = shippedPromptStore().get('persona')
     expect(persona).not.toContain('人设骨架')

@@ -203,6 +203,80 @@ export interface ChannelHealthView {
   readonly targets: readonly ChannelTargetHealthView[]
 }
 
+/** Live state of one configured local knowledge-base MCP server. */
+export type KnowledgeServerState = 'unknown' | 'ready' | 'error' | 'unconfigured' | 'disabled'
+
+/** One knowledge-base server as `GET knowledge` reports it; the API key never crosses the wire. */
+export interface KnowledgeServerStatusView {
+  readonly id: string
+  readonly name: string
+  readonly enabled: boolean
+  readonly url: string
+  readonly auth: 'none' | 'header' | 'bearer'
+  readonly tool: string
+  readonly state: KnowledgeServerState
+  readonly tools?: readonly string[]
+  readonly latencyMs?: number
+  readonly checkedAt?: string
+  readonly lastError?: string
+}
+
+/** Knowledge-base switch plus every configured server's last known state. */
+export interface KnowledgeView {
+  readonly enabled: boolean
+  readonly servers: readonly KnowledgeServerStatusView[]
+  readonly checkedAt: string | null
+}
+
+/** Body of `POST knowledge/test`; omitting `serverId` tests every enabled server. */
+export interface KnowledgeTestRequest {
+  readonly serverId?: string
+}
+
+/** Connectivity and tool-discovery result for one knowledge-base server. */
+export interface KnowledgeServerTestView {
+  readonly id: string
+  readonly ok: boolean
+  readonly latencyMs: number
+  readonly tools: readonly string[]
+  readonly toolFound: boolean
+  readonly checkedAt: string
+  readonly error?: string
+}
+
+export interface KnowledgeTestResult {
+  readonly results: readonly KnowledgeServerTestView[]
+}
+
+/** Body of `POST knowledge/search`. */
+export interface KnowledgeSearchRequest {
+  readonly query: string
+}
+
+/** Per-server outcome of one knowledge query; failures are reported, never thrown. */
+export interface KnowledgeSearchServerView {
+  readonly id: string
+  readonly ok: boolean
+  readonly latencyMs: number
+  readonly error?: string
+}
+
+/**
+ * Merged knowledge-base answer for one query.
+ *
+ * Degradation is normal, not exceptional: the reply path keeps the web-search
+ * facts and lists the surviving servers, so `reason` explains why results are
+ * incomplete instead of failing the request.
+ */
+export interface KnowledgeSearchResult {
+  readonly query: string
+  readonly degraded: boolean
+  readonly reason?: 'disabled' | 'unconfigured' | 'empty' | 'timeout' | 'aborted' | 'error' | 'partial'
+  readonly facts: readonly string[]
+  readonly documents: readonly string[]
+  readonly servers: readonly KnowledgeSearchServerView[]
+}
+
 export interface Overview {
   readonly generatedAt: string
   readonly monitor: {

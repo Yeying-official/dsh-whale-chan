@@ -988,3 +988,115 @@
   color: var(--dsw-alias-label-tertiary);
   white-space: nowrap;
 }
+.wc-knowledge-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+.wc-knowledge-subhead {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.wc-knowledge-status-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wc-knowledge-status-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  min-width: 0;
+}
+.wc-knowledge-server-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.wc-knowledge-hint {
+  margin-top: 14px;
+}
+.wc-knowledge-servers {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 10px;
+}
+.wc-knowledge-server {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  min-width: 0;
+}
+.wc-knowledge-server-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.wc-knowledge-server-title {
+  min-width: 0;
+}
+.wc-knowledge-server-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.wc-knowledge-server .wc-form-grid {
+  gap: 10px;
+}
+.wc-knowledge-add {
+  margin-top: 12px;
+}
+.wc-knowledge-conflict {
+  margin-top: 12px;
+}
+.wc-knowledge-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+.wc-knowledge-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wc-knowledge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.wc-knowledge-toolbar {
+  margin-top: 10px;
+}
+@media (max-width: 640px) {
+  .wc-knowledge-status-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wc-knowledge-server-state {
+    justify-content: flex-start;
+  }
+}

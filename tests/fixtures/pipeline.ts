@@ -13,6 +13,7 @@ import type { AddressInfo } from 'node:net'
 import type { InboundMessage, Outbound } from '../../src/core/index.ts'
 import type { ModelPort, ModelRequest, ResearchHit, ResearchPort } from '../../src/brain/index.ts'
 import type { ExecutorRequest, ExecutorResult, TaskExecutor } from '../../src/executor/index.ts'
+import type { KnowledgeGateway } from '../../src/knowledge/index.ts'
 import type { SettingsBlock } from '../../src/shared/settings.ts'
 import type { TargetKind } from '../../src/shared/limits.ts'
 import type { TargetCandidate, TargetDraft, TargetValidation } from '../../src/shared/models.ts'
@@ -290,6 +291,9 @@ export interface PipelineOptions {
   readonly channelFactory?: RuntimeOverrides['channelFactory']
   readonly model?: FakeModelFactory
   readonly research?: FakeResearch
+  /** Full retrieval port override, e.g. a `KnowledgeAwareResearch` composition. */
+  readonly researchPort?: ResearchPort
+  readonly knowledge?: KnowledgeGateway
   readonly executor?: FakeExecutor
   readonly prompts?: RuntimeOverrides['prompts']
   readonly clock?: MutableClock
@@ -319,7 +323,8 @@ export async function startPipeline(options: PipelineOptions): Promise<PipelineH
         channel,
         ...(options.channelFactory === undefined ? {} : { channelFactory: options.channelFactory }),
         model,
-        research,
+        research: options.researchPort ?? research,
+        ...(options.knowledge === undefined ? {} : { knowledge: options.knowledge }),
         executor,
         settings: { ...AT_ME_SETTINGS, ...options.settings },
         ...(options.prompts === undefined ? {} : { prompts: options.prompts }),

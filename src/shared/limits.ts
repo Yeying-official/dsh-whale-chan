@@ -8,7 +8,7 @@
 
 export const PLUGIN_NAME = 'dsh-whale-chan-assistant' as const
 export const PLUGIN_DISPLAY_NAME = 'DSH助理 · 钉钉助理' as const
-export const PLUGIN_VERSION = '0.6.0' as const
+export const PLUGIN_VERSION = '0.7.0' as const
 export const PANEL_ID = 'whale-chan' as const
 export const DEFAULT_STATE_DIR = '~/.dsh-whale-chan' as const
 export const DEFAULT_LOCALE = 'zh' as const
@@ -30,6 +30,11 @@ export const LIMITS = {
     maxResults: { min: 1, max: 8 },
     timeoutMs: { min: 1000, max: 20000 },
     cacheMinutes: { min: 0, max: 1440 },
+  },
+  knowledge: {
+    maxServers: 3,
+    timeoutMs: { min: 1000, max: 30000 },
+    maxFacts: { min: 1, max: 8 },
   },
   tasks: {
     approvalTtlHours: { min: 1, max: 168 },
@@ -63,3 +68,7 @@ export const REPLY_MODES = ['auto', 'review', 'off'] as const satisfies readonly
 
 export type PersonaLanguage = 'auto' | 'zh-CN' | 'en'
 export const PERSONA_LANGUAGES = ['auto', 'zh-CN', 'en'] as const satisfies readonly PersonaLanguage[]
+
+/** How one knowledge-base MCP server authenticates its requests. */
+export type KnowledgeAuthMode = 'none' | 'header' | 'bearer'
+export const KNOWLEDGE_AUTH_MODES = ['none', 'header', 'bearer'] as const satisfies readonly KnowledgeAuthMode[]

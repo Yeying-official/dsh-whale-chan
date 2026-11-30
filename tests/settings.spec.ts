@@ -30,6 +30,8 @@ describe('settings defaults', () => {
     expect(parsed.monitor.intervalSeconds).toBe(45)
     expect(parsed.targets.rows).toEqual([])
     expect(parsed.models.reply).toEqual({ provider: '', model: '', effort: '' })
+    expect(parsed.knowledge.enabled).toBe(true)
+    expect(parsed.knowledge.servers).toEqual([])
   })
 })
 
@@ -153,5 +155,135 @@ describe('settings validation', () => {
     expect(SettingsSchema.safeParse({ targets: { rows: [{ ...valid, kind: 'unknown' }] } }).success).toBe(false)
     expect(SettingsSchema.safeParse({ targets: { rows: [{ ...valid, extra: true }] } }).success).toBe(false)
     expect(SettingsSchema.safeParse({ targets: { rows: [{ ...valid, replyMode: 'shout' }] } }).success).toBe(false)
+  })
+})
+
+describe('knowledge settings', () => {
+  const baseServer = {
+    id: 'kb-main',
+    name: '产品手册',
+    enabled: true,
+    url: 'http://127.0.0.1:8787/mcp',
+    auth: 'header',
+    authHeader: 'X-API-Key',
+    apiKey: 'secret',
+    tool: 'query_knowledge',
+    queryArgument: 'query',
+    extraArguments: '{"limit":5}',
+    timeoutMs: 5000,
+    maxFacts: 4,
+  }
+
+  const parseKnowledge = (knowledge: unknown) => SettingsSchema.safeParse({ knowledge })
+  const parseServers = (servers: readonly unknown[]) => parseKnowledge({ servers })
+
+  it('defaults the block to enabled with no servers', () => {
+    expect(SETTINGS_DEFAULTS.knowledge).toEqual({ enabled: true, servers: [] })
+    expect(SettingsSchema.parse({ knowledge: {} }).knowledge).toEqual({ enabled: true, servers: [] })
+  })
+
+  it('parses a complete server row and fills defaults in a bare one', () => {
+    const parsed = SettingsSchema.parse({ knowledge: { servers: [baseServer] } })
+    expect(parsed.knowledge.servers[0]).toEqual(baseServer)
+
+    const minimal = SettingsSchema.parse({ knowledge: { servers: [{ id: 'kb-main' }] } })
+    expect(minimal.knowledge.servers[0]).toEqual({
+      id: 'kb-main',
+      name: '本地知识库',
+      enabled: true,
+      url: '',
+      auth: 'header',
+      authHeader: 'X-API-Key',
+      apiKey: '',
+      tool: 'query_knowledge',
+      queryArgument: 'query',
+      extraArguments: '{}',
+      timeoutMs: 8000,
+      maxFacts: 5,
+    })
+  })
+
+  it('never trims or rewrites the API key secret', () => {
+    const parsed = SettingsSchema.parse({ knowledge: { servers: [{ ...baseServer, apiKey: '  spaced secret  ' }] } })
+    expect(parsed.knowledge.servers[0]?.apiKey).toBe('  spaced secret  ')
+  })
+
+  it('rejects unknown server fields and unknown block fields', () => {
+    expect(parseServers([{ ...baseServer, extra: true }]).success).toBe(false)
+    expect(parseKnowledge({ enabled: true, extra: true }).success).toBe(false)
+    expect(parseKnowledge({ extra: true }).success).toBe(false)
+    expect(parseKnowledge({ enabled: 'yes' }).success).toBe(false)
+  })
+
+  it('accepts only identifiers of 1-32 safe characters', () => {
+    expect(parseServers([{ ...baseServer, id: 'A_b-9' }]).success).toBe(true)
+    expect(parseServers([{ id: '  kb-main  ' }]).success).toBe(true)
+    expect(parseServers([{ ...baseServer, id: '' }]).success).toBe(false)
+    expect(parseServers([{ ...baseServer, id: 'has space' }]).success).toBe(false)
+    expect(parseServers([{ ...baseServer, id: 'a/b' }]).success).toBe(false)
+    expect(parseServers([{ ...baseServer, id: 'a'.repeat(33) }]).success).toBe(false)
+    expect(parseServers([{}]).success).toBe(false)
+  })
+
+  it('accepts an empty URL or an http(s) URL only', () => {
+    expect(parseServers([{ ...baseServer, url: '' }]).success).toBe(true)
+    expect(parseServers([{ ...baseServer, url: 'https://kb.example.com/mcp' }]).success).toBe(true)
+    expect(parseServers([{ ...baseServer, url: '  https://kb.example.com/mcp  ' }]).success).toBe(true)
+    expect(parseServers([{ ...baseServer, url: 'ftp://kb.example.com/mcp' }]).success).toBe(false)
+    expect(parseServers([{ ...baseServer, url: 'kb.example.com/mcp' }]).success).toBe(false)
+    expect(parseServers([{ ...baseServer, url: 'localhost:8787' }]).success).toBe(false)
+  })
+
+  it('accepts only the declared auth modes', () => {
+    for (const auth of ['none', 'header', 'bearer']) {
+      expect(parseServers([{ ...baseServer, auth }]).success, auth).toBe(true)
+    }
+    expect(parseServers([{ ...baseServer, auth: 'digest' }]).success).toBe(false)
+  })
+
+  it('accepts extraArguments only as a JSON object', () => {
+    expect(parseServers([{ ...baseServer, extraArguments: '{}' }]).success).toBe(true)
+    expect(parseServers([{ ...baseServer, extraArguments: '' }]).success).toBe(true)
+    for (const extraArguments of ['[]', 'null', '42', '"text"', 'true', '{bad json', '[1,2]']) {
+      expect(parseServers([{ ...baseServer, extraArguments }]).success, extraArguments).toBe(false)
+    }
+  })
+
+  it('enforces the declared timeout and fact bounds', () => {
+    for (const timeoutMs of [1000, 30000]) {
+      expect(parseServers([{ ...baseServer, timeoutMs }]).success, `timeoutMs=${timeoutMs}`).toBe(true)
+    }
+    for (const timeoutMs of [999, 30001, 1500.5]) {
+      expect(parseServers([{ ...baseServer, timeoutMs }]).success, `timeoutMs=${timeoutMs}`).toBe(false)
+    }
+    for (const maxFacts of [1, 8]) {
+      expect(parseServers([{ ...baseServer, maxFacts }]).success, `maxFacts=${maxFacts}`).toBe(true)
+    }
+    for (const maxFacts of [0, 9, 2.5]) {
+      expect(parseServers([{ ...baseServer, maxFacts }]).success, `maxFacts=${maxFacts}`).toBe(false)
+    }
+  })
+
+  it('caps the server list at three entries', () => {
+    const rows = [0, 1, 2].map((index) => ({ ...baseServer, id: `kb-${index}` }))
+    expect(parseServers(rows).success).toBe(true)
+    expect(parseServers([...rows, { ...baseServer, id: 'kb-3' }]).success).toBe(false)
+  })
+
+  it('rejects duplicate server ids at the later row without echoing the key', () => {
+    const result = parseServers([
+      { ...baseServer, id: 'kb-dup' },
+      { ...baseServer, id: 'kb-dup', apiKey: 'secret-value' },
+    ])
+    expect(result.success).toBe(false)
+    if (result.success) return
+    expect(result.error.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: ['knowledge', 'servers', 1, 'id'],
+        }),
+      ]),
+    )
+    expect(JSON.stringify(result.error.issues)).not.toContain('secret-value')
   })
 })

@@ -15,6 +15,10 @@ exports[`settings defaults > matches the committed default snapshot 1`] = `
     "profile": "",
     "restartBackoffMaxSeconds": 60,
   },
+  "knowledge": {
+    "enabled": true,
+    "servers": [],
+  },
   "models": {
     "reply": {
       "effort": "",

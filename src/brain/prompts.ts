@@ -99,12 +99,12 @@ export function render(template: string, vars: PromptVars): string {
 }
 
 export interface PromptStoreOptions {
-  /** Directory holding the five `.md` templates; defaults to the packaged `prompts/`. */
+  /** Directory holding the six `.md` templates; defaults to the packaged `prompts/`. */
   readonly dir?: URL | string
 }
 
 /**
- * Loads and caches the five prompt templates.
+ * Loads and caches the six prompt templates.
  *
  * `get` is synchronous and cached, so a classifier call costs one map lookup
  * after the first message. HTML comments are stripped, which lets a template

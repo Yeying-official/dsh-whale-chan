@@ -134,6 +134,9 @@ describe('management API contract', () => {
     'GET persona',
     'GET health',
     'GET channel',
+    'GET knowledge',
+    'POST knowledge/test',
+    'POST knowledge/search',
     'POST monitor/pause',
     'GET audit',
   ]
@@ -142,7 +145,7 @@ describe('management API contract', () => {
     expect(API_ROUTES.map((route) => route.key).sort()).toEqual([...expectedRoutes].sort())
     expect(new Set(API_ROUTES.map((route) => route.key)).size).toBe(API_ROUTES.length)
     expect(new Set(API_ROUTES.map((route) => `${route.method} ${route.path}`)).size).toBe(API_ROUTES.length)
-    expect(API_ROUTES).toHaveLength(21)
+    expect(API_ROUTES).toHaveLength(24)
   })
 
   it('uses the frozen prefix and consistent HTTP methods', () => {
@@ -191,6 +194,24 @@ describe('repository and layer invariants', () => {
       const source = readFileSync(file, 'utf8')
       expect(source, file).not.toMatch(/from\s+['"]node:/)
       expect(source, file).not.toMatch(/require\(['"]node:/)
+    }
+  })
+
+  it('keeps the knowledge layer on brain/shared and Node built-ins', () => {
+    // The local knowledge channel is a transport adapter: it may use Node
+    // built-ins and the brain/shared contracts, but never a host package, the
+    // management routes, the channel or the executor. That is what lets the
+    // runtime compose it while the client bundle stays oblivious to it.
+    const files = sourceFiles('src/knowledge')
+    expect(files.length).toBeGreaterThan(0)
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8')
+      expect(source, file).not.toMatch(/\brequire\s*\(/)
+      for (const specifier of importSpecifiers(source)) {
+        expect(specifier, file).not.toMatch(/^@deepseek-ai\//)
+        expect(specifier, file).not.toMatch(/^\.\.\/(?:app|channel|executor|client)(?:\/|$)/)
+        expect(specifier, file).toMatch(/^(?:node:|\.\/|\.\.\/(?:brain|shared)(?:\/|$))/)
+      }
     }
   })
 
@@ -248,7 +269,7 @@ describe('repository and layer invariants', () => {
     expect(doc).toContain('tests/settings.spec.ts')
   })
 
-  it('ships all 14 design documents', () => {
+  it('ships all 16 design documents', () => {
     const names = [
       '000-philosophy.md',
       '001-domain.md',
@@ -264,6 +285,8 @@ describe('repository and layer invariants', () => {
       '011-settings-contract.md',
       '012-release.md',
       '013-security.md',
+      '014-persona-defaults.md',
+      '015-knowledge-mcp.md',
     ]
     for (const name of names) {
       const source = readFileSync(join('docs', name), 'utf8')

@@ -16,6 +16,7 @@ import { withDeadline } from './deadline.ts'
 import { bulletList, clip, normalizeWhitespace } from './format.ts'
 import { render } from './prompts.ts'
 import type {
+  KnowledgeHit,
   ResearchHit,
   ResearchPort,
   ResearchResult,
@@ -29,6 +30,15 @@ export const MAX_FACT_CHARS = 400
 
 /** Placeholder shown to the model when a list is empty. */
 export const EMPTY_MARKER = '（无）'
+
+/** Upper bound on local knowledge facts kept for one reply. */
+export const KNOWLEDGE_MAX_FACTS = 8
+
+/** Upper bound on local document names kept for one reply. */
+export const KNOWLEDGE_MAX_DOCUMENTS = 5
+
+/** Longest local document title kept in a prompt. */
+export const KNOWLEDGE_TITLE_MAX_CHARS = 120
 
 /** A small LRU over successful lookups, bounded by entry count and by `cacheMinutes`. */
 export class ResearchCache {
@@ -66,6 +76,46 @@ export class ResearchCache {
 
   clear(): void {
     this.entries.clear()
+  }
+}
+
+/** Keep at most `limit` non-empty, non-repeated local document titles. */
+export function dedupeKnowledgeDocuments(documents: readonly string[], limit: number): string[] {
+  if (limit <= 0) return []
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const document of documents) {
+    if (typeof document !== 'string') continue
+    const title = clip(normalizeWhitespace(document), KNOWLEDGE_TITLE_MAX_CHARS)
+    if (title.length === 0) continue
+    const key = title.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(title)
+    if (result.length >= limit) break
+  }
+  return result
+}
+
+/**
+ * Bound one local knowledge answer the same way web facts are bounded.
+ *
+ * A document-only answer is kept: the prompt has a separate, clearly labelled
+ * documentation list, and a server that returns only matching file names is
+ * still telling the model where the answer lives.
+ */
+export function normalizeKnowledge(input: KnowledgeHit | undefined): KnowledgeHit | undefined {
+  if (input === undefined) return undefined
+  const facts = dedupeFacts(Array.isArray(input.facts) ? input.facts : [], KNOWLEDGE_MAX_FACTS)
+  const documents = dedupeKnowledgeDocuments(
+    Array.isArray(input.documents) ? input.documents : [],
+    KNOWLEDGE_MAX_DOCUMENTS,
+  )
+  return {
+    facts,
+    documents,
+    ...(typeof input.degraded === 'boolean' ? { degraded: input.degraded } : {}),
+    ...(typeof input.reason === 'string' && input.reason.length > 0 ? { reason: input.reason } : {}),
   }
 }
 
@@ -135,7 +185,15 @@ function degradedResult(
 function buildResult(query: string, hit: ResearchHit, includeCitations: boolean, cached: boolean): ResearchResult {
   const facts = hit.facts
   const sources = hit.sources
-  const degraded = facts.length === 0 && sources.length === 0
+  const knowledge = hit.knowledge
+  // A local answer counts as retrieval even when web search found nothing: a
+  // document-only answer still tells the model where the answer lives, so it
+  // must not take the "no results" path either.
+  const degraded =
+    facts.length === 0 &&
+    sources.length === 0 &&
+    (knowledge?.facts.length ?? 0) === 0 &&
+    (knowledge?.documents.length ?? 0) === 0
   return {
     query,
     facts,
@@ -143,6 +201,7 @@ function buildResult(query: string, hit: ResearchHit, includeCitations: boolean,
     degraded,
     cached,
     includeCitations,
+    ...(knowledge === undefined ? {} : { knowledge }),
     ...(degraded ? { reason: 'empty' as const } : {}),
   }
 }
@@ -192,7 +251,9 @@ export async function research(
   const timeoutMs = researchTimeoutMs(settings, options.timeoutMs)
   const ttlMs = settings.cacheMinutes * 60_000
   const cache = options.cache
-  const cacheKey = `${settings.maxResults}\u0000${normalizedQuery}`
+  // The port's own configuration participates in the key, so a changed knowledge
+  // server or route cannot be answered from the previous configuration's entry.
+  const cacheKey = `${settings.maxResults}\u0000${port.cacheKey?.() ?? ''}\u0000${normalizedQuery}`
 
   if (cache && ttlMs > 0) {
     const hit = cache.get(cacheKey, at, ttlMs)
@@ -210,11 +271,19 @@ export async function research(
     return degradedResult(normalizedQuery, reason, includeCitations)
   }
 
+  const knowledge = normalizeKnowledge(outcome.value?.knowledge)
   const hit: ResearchHit = {
     facts: dedupeFacts(Array.isArray(outcome.value?.facts) ? outcome.value.facts : [], settings.maxResults),
     sources: normalizeSources(Array.isArray(outcome.value?.sources) ? outcome.value.sources : [], settings.maxResults),
+    ...(knowledge === undefined ? {} : { knowledge }),
   }
-  if (cache && ttlMs > 0) cache.set(cacheKey, hit, at)
+  // A degraded local answer is a transient state: a KB timeout, an aborted call
+  // or a partial merge must not pin the next TTL, or a recovered server would
+  // keep being hidden behind a cached "no knowledge" answer for cacheMinutes.
+  // Web-only and successful knowledge hits keep the established caching policy,
+  // including an empty success, because the provider really did answer.
+  const knowledgeDegraded = knowledge?.degraded === true
+  if (cache && ttlMs > 0 && !knowledgeDegraded) cache.set(cacheKey, hit, at)
   return buildResult(normalizedQuery, hit, includeCitations, false)
 }
 
@@ -233,4 +302,21 @@ export function renderResearchGuide(
   const sources =
     data.sources.length > 0 ? bulletList(data.sources.map((source) => `${source.title}：${source.url}`)) : EMPTY_MARKER
   return render(prompts.get('research'), { facts, sources })
+}
+
+/**
+ * Render the local knowledge block, or nothing when there is nothing to show.
+ *
+ * The template is loaded only when the guide is actually rendered, so an empty
+ * or absent knowledge answer costs neither a file read nor a prompt section.
+ */
+export function renderKnowledgeGuide(
+  prompts: PromptSource,
+  knowledge: { readonly facts: readonly string[]; readonly documents: readonly string[] },
+): string {
+  if (knowledge.facts.length === 0 && knowledge.documents.length === 0) return ''
+  const facts = knowledge.facts.length > 0 ? bulletList(knowledge.facts) : EMPTY_MARKER
+  // Document names are titles only; the prompt forbids turning them into URLs.
+  const documents = knowledge.documents.length > 0 ? bulletList(knowledge.documents) : EMPTY_MARKER
+  return render(prompts.get('knowledge'), { facts, documents })
 }

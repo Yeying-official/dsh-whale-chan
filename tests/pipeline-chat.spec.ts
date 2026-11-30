@@ -3,7 +3,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { inboundMessage } from './fixtures/domain.ts'
-import { classifyAnswer, startPipeline, type PipelineHarness, type PipelineOptions } from './fixtures/pipeline.ts'
+import {
+  FakeResearch,
+  classifyAnswer,
+  startPipeline,
+  type PipelineHarness,
+  type PipelineOptions,
+} from './fixtures/pipeline.ts'
+import { KnowledgeAwareResearch } from '../src/knowledge/research.ts'
+import { readResearchResult } from '../src/app/effects-chat.ts'
+import { stubKnowledgePort } from './fixtures/knowledge.ts'
 
 let root = ''
 let harness: PipelineHarness | undefined
@@ -184,6 +193,17 @@ describe('classification and composition failures', () => {
 })
 
 describe('research before composing', () => {
+  /** The compose request, which is the one not bounded to the classifier's 800 chars. */
+  function composeSystem(h: PipelineHarness): string {
+    const request = [...h.model.current.requests].reverse().find((item) => item.maxChars !== 800)
+    return request?.system ?? ''
+  }
+
+  function onlyDecision(h: PipelineHarness) {
+    const row = h.runtime.store.db.prepare('SELECT id FROM decisions LIMIT 1').get() as Record<string, unknown>
+    return h.runtime.engine.decision(String(row['id']))
+  }
+
   it('hands retrieved sources to the draft', async () => {
     const h = await start()
     h.model.current.classifyAnswer = classifyAnswer('question', { need_search: true })
@@ -211,6 +231,97 @@ describe('research before composing', () => {
       sources: [],
     })
     expect(h.channel.sends).toHaveLength(1)
+  })
+
+  it('adds the local knowledge section beside the web facts', async () => {
+    const h = await start()
+    h.model.current.classifyAnswer = classifyAnswer('question', { need_search: true })
+    h.model.current.replyAnswer = '按手册，报销提前三天。'
+    h.research.hit = {
+      facts: ['网页检索到的事实。'],
+      sources: [{ title: '资料', url: 'https://example.com/doc' }],
+      knowledge: { facts: ['本地知识：报销提前三天。'], documents: ['报销手册'] },
+    }
+    await deliver(h, { text: '怎么报销？' })
+
+    expect(h.channel.sends).toHaveLength(1)
+    const system = composeSystem(h)
+    expect(system).toContain('- 网页检索到的事实。')
+    expect(system).toContain('- 本地知识：报销提前三天。')
+    expect(system).toContain('- 报销手册')
+    expect(system).toContain('本地知识库资料')
+    expect(onlyDecision(h)?.draft).toMatchObject({ researched: true })
+  })
+
+  it('counts a document-only local answer as researched retrieval', async () => {
+    const h = await start()
+    h.model.current.classifyAnswer = classifyAnswer('question', { need_search: true })
+    h.model.current.replyAnswer = '手册里有说明，我确认一下。'
+    h.research.hit = { facts: [], sources: [], knowledge: { facts: [], documents: ['报销手册'] } }
+    await deliver(h, { text: '报销怎么弄？' })
+
+    expect(h.channel.sends).toHaveLength(1)
+    expect(composeSystem(h)).toContain('- 报销手册')
+    expect(onlyDecision(h)?.draft).toMatchObject({ researched: true })
+  })
+
+  it('keeps the web reply when the knowledge base fails', async () => {
+    const web = new FakeResearch()
+    web.hit = {
+      facts: ['网页检索到的事实。'],
+      sources: [{ title: '资料', url: 'https://example.com/doc' }],
+    }
+    const knowledge = stubKnowledgePort({ error: new Error('kb down') })
+    const h = await start({ researchPort: new KnowledgeAwareResearch({ web, knowledge }) })
+    h.model.current.classifyAnswer = classifyAnswer('question', { need_search: true })
+    h.model.current.replyAnswer = '参考：https://example.com/doc 这里有答案。'
+    await deliver(h, { text: '这个怎么配置？' })
+
+    expect(h.channel.sends).toHaveLength(1)
+    const system = composeSystem(h)
+    expect(system).toContain('- 网页检索到的事实。')
+    expect(system).not.toContain('本地知识库资料')
+  })
+
+  it('renders no knowledge section when no knowledge server answered', async () => {
+    const h = await start()
+    h.model.current.classifyAnswer = classifyAnswer('question', { need_search: true })
+    h.model.current.replyAnswer = '收到，我来看看。'
+    await deliver(h, { text: '这个怎么配置？' })
+
+    expect(h.channel.sends).toHaveLength(1)
+    expect(composeSystem(h)).not.toContain('本地知识库资料')
+  })
+
+  it('queries no retrieval port at all when research is disabled', async () => {
+    const h = await start({ settings: { research: { enabled: false } } })
+    h.model.current.classifyAnswer = classifyAnswer('question', { need_search: true })
+    h.model.current.replyAnswer = '收到，我来看看。'
+    await deliver(h, { text: '这个怎么配置？' })
+
+    expect(h.research.calls).toHaveLength(0)
+    expect(h.channel.sends).toHaveLength(1)
+    expect(composeSystem(h)).not.toContain('本地知识库资料')
+  })
+})
+
+describe('legacy research payloads', () => {
+  it('fills a missing knowledge document list instead of dropping the result', () => {
+    const legacy = {
+      query: '旧问题',
+      facts: ['旧网页事实'],
+      sources: [],
+      degraded: false,
+      cached: false,
+      includeCitations: true,
+      knowledge: { facts: ['旧本地事实'] },
+    }
+    expect(readResearchResult(legacy)).toMatchObject({
+      facts: ['旧网页事实'],
+      knowledge: { facts: ['旧本地事实'], documents: [] },
+    })
+    expect(readResearchResult({ ...legacy, knowledge: { facts: 1 } })).toBeUndefined()
+    expect(readResearchResult('not a result')).toBeUndefined()
   })
 })
 

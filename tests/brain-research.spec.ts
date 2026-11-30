@@ -2,14 +2,20 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_RESEARCH_TIMEOUT_MS,
   EMPTY_MARKER,
+  KNOWLEDGE_MAX_DOCUMENTS,
+  KNOWLEDGE_MAX_FACTS,
+  KNOWLEDGE_TITLE_MAX_CHARS,
   MAX_FACT_CHARS,
   ResearchCache,
   dedupeFacts,
+  normalizeKnowledge,
   normalizeSources,
+  renderKnowledgeGuide,
   renderResearchGuide,
   research,
   researchTimeoutMs,
 } from '../src/brain/research.ts'
+import type { ResearchPort } from '../src/brain/types.ts'
 import type { ResearchSettings } from '../src/shared/settings.ts'
 import { hangingResearch, makeSettings, shippedPromptStore, stubResearch } from './fixtures/brain.ts'
 
@@ -169,6 +175,140 @@ describe('research cache', () => {
     })
     await research('问题', settings(), port, signal(), { cache, now: () => 0 })
     await research('问题', settings(), port, signal(), { cache, now: () => 0 })
+    expect(port.calls).toHaveLength(2)
+  })
+
+  it('does not cache a degraded knowledge hit, so a recovered KB is queried again', async () => {
+    const cache = new ResearchCache()
+    const port = stubResearch(async () => {
+      // The first answer is a transient KB timeout; the next one is the
+      // recovered local answer. Both carry the same web result.
+      if (port.calls.length === 1) {
+        return {
+          facts: ['网页事实'],
+          sources: [],
+          knowledge: { facts: [], documents: [], degraded: true, reason: 'timeout' },
+        }
+      }
+      return {
+        facts: ['网页事实'],
+        sources: [],
+        knowledge: { facts: ['本地知识'], documents: [] },
+      }
+    })
+    let now = 0
+
+    const first = await research('问题', settings({ cacheMinutes: 30 }), port, signal(), { cache, now: () => now })
+    expect(first).toMatchObject({ cached: false, facts: ['网页事实'] })
+    expect(first.knowledge).toMatchObject({ degraded: true, reason: 'timeout' })
+    // Nothing was stored: a transient KB state must not own the next TTL.
+    expect(cache.size()).toBe(0)
+
+    now += 60_000
+    const second = await research('问题', settings({ cacheMinutes: 30 }), port, signal(), { cache, now: () => now })
+    expect(second).toMatchObject({ cached: false, facts: ['网页事实'] })
+    expect(second.knowledge).toEqual({ facts: ['本地知识'], documents: [] })
+    expect(port.calls).toHaveLength(2)
+
+    // A healthy knowledge hit keeps the normal caching policy.
+    const third = await research('问题', settings({ cacheMinutes: 30 }), port, signal(), { cache, now: () => now })
+    expect(third).toMatchObject({ cached: true, facts: ['网页事实'] })
+    expect(third.knowledge?.facts).toEqual(['本地知识'])
+    expect(port.calls).toHaveLength(2)
+  })
+})
+
+describe('local knowledge in the research result', () => {
+  it('bounds and deduplicates knowledge facts and document titles', async () => {
+    const port = stubResearch({
+      facts: [],
+      sources: [],
+      knowledge: {
+        facts: Array.from({ length: 12 }, (_, index) => `知识 ${index} ${'很长的内容'.repeat(100)}`),
+        documents: Array.from({ length: 8 }, (_, index) => `文档 ${index} ${'标题'.repeat(100)}`),
+      },
+    })
+    const result = await research('问题', settings(), port, signal())
+    expect(result.knowledge?.facts).toHaveLength(KNOWLEDGE_MAX_FACTS)
+    expect(result.knowledge?.documents).toHaveLength(KNOWLEDGE_MAX_DOCUMENTS)
+    for (const fact of result.knowledge?.facts ?? []) expect([...fact].length).toBeLessThanOrEqual(MAX_FACT_CHARS)
+    for (const title of result.knowledge?.documents ?? []) {
+      expect([...title].length).toBeLessThanOrEqual(KNOWLEDGE_TITLE_MAX_CHARS)
+    }
+  })
+
+  it('treats a document-only knowledge answer as retrieval that succeeded', async () => {
+    const port = stubResearch({
+      facts: [],
+      sources: [],
+      knowledge: { facts: [], documents: ['报销手册'] },
+    })
+    const result = await research('问题', settings(), port, signal())
+    expect(result).toMatchObject({ degraded: false, facts: [], sources: [] })
+    expect(result.reason).toBeUndefined()
+    expect(result.knowledge?.documents).toEqual(['报销手册'])
+    const guide = renderKnowledgeGuide(shippedPromptStore(), result.knowledge ?? { facts: [], documents: [] })
+    expect(guide).toContain('- 报销手册')
+    expect(guide).toContain(EMPTY_MARKER)
+  })
+
+  it('treats knowledge facts as retrieval even when web search found nothing', async () => {
+    const port = stubResearch({
+      facts: [],
+      sources: [],
+      knowledge: { facts: ['本地知识事实'], documents: [] },
+    })
+    const result = await research('问题', settings(), port, signal())
+    expect(result).toMatchObject({ degraded: false, facts: [], sources: [] })
+    expect(result.knowledge?.facts).toEqual(['本地知识事实'])
+  })
+
+  it('normalizes a raw knowledge hit and drops unknown fields', () => {
+    expect(normalizeKnowledge(undefined)).toBeUndefined()
+    expect(normalizeKnowledge({ facts: [' a ', 'A', ''], documents: [' 手册 ', '手册'] })).toEqual({
+      facts: ['a'],
+      documents: ['手册'],
+    })
+  })
+})
+
+describe('research guide rendering with local knowledge', () => {
+  it('renders the knowledge guide only when it has content', () => {
+    const prompts = shippedPromptStore()
+    expect(renderKnowledgeGuide(prompts, { facts: [], documents: [] })).toBe('')
+    const guide = renderKnowledgeGuide(prompts, { facts: ['本地事实'], documents: ['报销手册'] })
+    expect(guide).toContain('- 本地事实')
+    expect(guide).toContain('- 报销手册')
+    expect(guide).toContain('不是链接')
+  })
+})
+
+describe('research cache identity', () => {
+  it('caches knowledge with the hit and follows the port cache key', async () => {
+    const cache = new ResearchCache()
+    let key = 'kb:a'
+    const port = stubResearch({
+      facts: [],
+      sources: [],
+      knowledge: { facts: ['本地事实'], documents: ['报销手册'] },
+    })
+    ;(port as ResearchPort & { cacheKey: () => string }).cacheKey = () => key
+    let now = 0
+
+    const first = await research('问题', settings({ cacheMinutes: 30 }), port, signal(), { cache, now: () => now })
+    expect(first).toMatchObject({ cached: false, degraded: false })
+    expect(first.knowledge).toEqual({ facts: ['本地事实'], documents: ['报销手册'] })
+
+    now += 1_000
+    const second = await research('问题', settings({ cacheMinutes: 30 }), port, signal(), { cache, now: () => now })
+    expect(second).toMatchObject({ cached: true, degraded: false })
+    expect(second.knowledge).toEqual(first.knowledge)
+    expect(port.calls).toHaveLength(1)
+
+    // A different knowledge configuration is a different cache entry.
+    key = 'kb:b'
+    const third = await research('问题', settings({ cacheMinutes: 30 }), port, signal(), { cache, now: () => now })
+    expect(third.cached).toBe(false)
     expect(port.calls).toHaveLength(2)
   })
 })

@@ -1,9 +1,13 @@
 import { mkdtemp, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { userErrorStatus } from '../src/app/http.ts'
+import { createHttpHandler, httpDeps, userErrorStatus } from '../src/app/http.ts'
+import { UnknownKnowledgeServerError } from '../src/knowledge/index.ts'
 import { fakeChannel, jsonBody, request, startTestServer, type TestServer } from './fixtures/http.ts'
+import { stubKnowledgeGateway } from './fixtures/knowledge.ts'
 import type { ChannelPort } from '../src/app/channel-port.ts'
 import type { RuntimeOverrides } from '../src/app/runtime.ts'
 import { FakeChannel } from './fixtures/pipeline.ts'
@@ -488,6 +492,30 @@ describe('settings writes', () => {
     expect(body.error.issues.map((issue) => issue.path)).toContain('monitor.quietHours')
   })
 
+  it('rejects duplicate knowledge server ids with a settings issue path', async () => {
+    const { baseUrl } = await start()
+    const response = await request(
+      baseUrl,
+      '/whale-chan/api/settings/knowledge',
+      jsonBody('PUT', {
+        value: {
+          servers: [
+            { id: 'kb-dup', name: '主库', url: 'http://127.0.0.1:9/mcp' },
+            { id: 'kb-dup', name: '重复库', url: 'http://127.0.0.1:9/mcp' },
+          ],
+        },
+        revision: 0,
+      }),
+    )
+    expect(response.status).toBe(400)
+    const body = (await response.json()) as {
+      ok: boolean
+      error: { code: string; issues: { path: string }[] }
+    }
+    expect(body.error.code).toBe('invalid_settings')
+    expect(body.error.issues.map((issue) => issue.path)).toContain('knowledge.servers.1.id')
+  })
+
   it('pauses and resumes the monitor without an expected revision', async () => {
     const { baseUrl, runtime } = await start()
     const paused = await request(baseUrl, '/whale-chan/api/monitor/pause', jsonBody('POST', { paused: true }))
@@ -570,6 +598,192 @@ describe('channel routes', () => {
     const body = (await response.json()) as { error: { code: string; message: string } }
     expect(body.error.code).toBe('channel_error')
     expect(body.error.message).not.toContain('dws')
+  })
+})
+
+describe('knowledge routes', () => {
+  const VIEW = {
+    enabled: true,
+    checkedAt: '2026-11-30T00:00:00.000Z',
+    servers: [
+      {
+        id: 'kb-main',
+        name: '产品手册',
+        enabled: true,
+        url: 'http://127.0.0.1:9/mcp',
+        auth: 'header' as const,
+        tool: 'query_knowledge',
+        state: 'ready' as const,
+        tools: ['query_knowledge'],
+        latencyMs: 3,
+        checkedAt: '2026-11-30T00:00:00.000Z',
+      },
+    ],
+  }
+
+  function gateway(overrides: Parameters<typeof stubKnowledgeGateway>[0] = {}) {
+    return stubKnowledgeGateway({ viewResult: VIEW, ...overrides })
+  }
+
+  it('returns the status view', async () => {
+    const knowledge = gateway()
+    const { baseUrl } = await start({ overrides: { knowledge } })
+    const response = await request(baseUrl, '/whale-chan/api/knowledge')
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual(VIEW)
+  })
+
+  it('never serializes the API key', async () => {
+    const real = await start()
+    real.runtime.settings.update(
+      'knowledge',
+      {
+        servers: [
+          {
+            id: 'kb-main',
+            name: '产品手册',
+            url: 'http://127.0.0.1:1/mcp',
+            apiKey: 'super-secret-key',
+          },
+        ],
+      },
+      real.runtime.settings.view().blocks.knowledge.revision,
+    )
+    const text = await (await request(real.baseUrl, '/whale-chan/api/knowledge')).text()
+    expect(text).not.toContain('super-secret-key')
+    expect(JSON.parse(text)).toMatchObject({ enabled: true, servers: [{ id: 'kb-main' }] })
+  })
+
+  it('probes one server or every enabled server', async () => {
+    const results = {
+      results: [
+        {
+          id: 'kb-main',
+          ok: true,
+          latencyMs: 1,
+          tools: ['query_knowledge'],
+          toolFound: true,
+          checkedAt: '2026-11-30T00:00:00.000Z',
+        },
+      ],
+    }
+    const knowledge = gateway({ testResult: results })
+    const { baseUrl } = await start({ overrides: { knowledge } })
+
+    const all = await request(baseUrl, '/whale-chan/api/knowledge/test', { method: 'POST' })
+    expect(all.status).toBe(200)
+    expect(await all.json()).toEqual(results)
+    expect(knowledge.testCalls).toEqual([undefined])
+
+    const one = await request(baseUrl, '/whale-chan/api/knowledge/test', jsonBody('POST', { serverId: 'kb-main' }))
+    expect(one.status).toBe(200)
+    expect(knowledge.testCalls).toEqual([undefined, 'kb-main'])
+  })
+
+  it('rejects a non-string server id and maps an unknown server to 404', async () => {
+    const knowledge = gateway({ testResult: new UnknownKnowledgeServerError('missing') })
+    const { baseUrl } = await start({ overrides: { knowledge } })
+
+    const invalid = await request(baseUrl, '/whale-chan/api/knowledge/test', jsonBody('POST', { serverId: 42 }))
+    expect(invalid.status).toBe(400)
+    expect(await invalid.json()).toMatchObject({ ok: false, error: { code: 'invalid_body' } })
+
+    const missing = await request(baseUrl, '/whale-chan/api/knowledge/test', jsonBody('POST', { serverId: 'missing' }))
+    expect(missing.status).toBe(404)
+    expect(await missing.json()).toMatchObject({ ok: false, error: { code: 'unknown_server' } })
+  })
+
+  it('serves one panel search and validates the query', async () => {
+    const knowledge = gateway({
+      panelResult: {
+        query: '报销',
+        degraded: false,
+        facts: ['本地事实'],
+        documents: ['报销手册'],
+        servers: [{ id: 'kb-main', ok: true, latencyMs: 2 }],
+      },
+    })
+    const { baseUrl } = await start({ overrides: { knowledge } })
+    const response = await request(baseUrl, '/whale-chan/api/knowledge/search', jsonBody('POST', { query: ' 报销 ' }))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({
+      query: '报销',
+      degraded: false,
+      facts: ['本地事实'],
+      documents: ['报销手册'],
+      servers: [{ id: 'kb-main', ok: true, latencyMs: 2 }],
+    })
+    expect(knowledge.panelCalls).toEqual(['报销'])
+
+    for (const body of [undefined, {}, { query: 42 }, { query: '   ' }, { query: 'x'.repeat(2001) }]) {
+      const invalid = await request(baseUrl, '/whale-chan/api/knowledge/search', jsonBody('POST', body))
+      expect(invalid.status, JSON.stringify(body)).toBe(400)
+      expect(await invalid.json()).toMatchObject({ ok: false, error: { code: 'invalid_body' } })
+    }
+    const missingBody = await request(baseUrl, '/whale-chan/api/knowledge/search', { method: 'POST' })
+    expect(missingBody.status).toBe(400)
+    expect(await missingBody.json()).toMatchObject({ ok: false, error: { code: 'invalid_body' } })
+
+    const boundary = await request(
+      baseUrl,
+      '/whale-chan/api/knowledge/search',
+      jsonBody('POST', { query: 'x'.repeat(2000) }),
+    )
+    expect(boundary.status).toBe(200)
+  })
+
+  it('guards the method and the same-origin header', async () => {
+    const knowledge = gateway()
+    const { baseUrl } = await start({ overrides: { knowledge } })
+
+    const wrongMethod = await request(baseUrl, '/whale-chan/api/knowledge/test', { method: 'GET' })
+    expect(wrongMethod.status).toBe(405)
+    expect(wrongMethod.headers.get('allow')).toBe('POST')
+
+    const wrongRoot = await request(baseUrl, '/whale-chan/api/knowledge', { method: 'POST' })
+    expect(wrongRoot.status).toBe(405)
+    expect(wrongRoot.headers.get('allow')).toBe('GET')
+
+    for (const path of [
+      '/whale-chan/api/knowledge',
+      '/whale-chan/api/knowledge/test',
+      '/whale-chan/api/knowledge/search',
+    ]) {
+      const anonymous = await request(baseUrl, path, jsonBody('POST', {}), false)
+      expect(anonymous.status, path).toBe(403)
+    }
+  })
+
+  it('answers 503 while no knowledge gateway is attached', async () => {
+    const started = await start()
+    const { knowledge: _knowledge, ...deps } = httpDeps(started.runtime)
+    const manual = createServer(createHttpHandler(deps))
+    await new Promise<void>((resolveListen, reject) => {
+      manual.once('error', reject)
+      manual.listen(0, '127.0.0.1', () => {
+        manual.off('error', reject)
+        resolveListen()
+      })
+    })
+    const baseUrl = `http://127.0.0.1:${(manual.address() as AddressInfo).port}`
+    try {
+      const cases: { path: string; init: RequestInit }[] = [
+        { path: '/whale-chan/api/knowledge', init: {} },
+        { path: '/whale-chan/api/knowledge/test', init: jsonBody('POST', {}) },
+        { path: '/whale-chan/api/knowledge/search', init: jsonBody('POST', { query: '报销' }) },
+      ]
+      for (const item of cases) {
+        const response = await request(baseUrl, item.path, item.init)
+        expect(response.status, item.path).toBe(503)
+        expect(await response.json()).toMatchObject({
+          ok: false,
+          error: { code: 'knowledge_unavailable' },
+        })
+      }
+    } finally {
+      manual.closeAllConnections()
+      await new Promise<void>((resolveClose) => manual.close(() => resolveClose()))
+    }
   })
 })
 

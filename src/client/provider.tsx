@@ -4,7 +4,7 @@
  *
  * Polling is deliberately bounded to the health badge here; pages opt into
  * their own polling (overview and health every five seconds, everything else
- * manual) so seven tabs never multiply the request load.
+ * manual) so eight tabs never multiply the request load.
  */
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'

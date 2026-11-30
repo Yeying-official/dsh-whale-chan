@@ -187,6 +187,22 @@ export const KnowledgeSchema = z
     servers: z.array(KnowledgeServerSchema).max(LIMITS.knowledge.maxServers).default([]),
   })
   .strict()
+  .superRefine((value, context) => {
+    // Ids identify one server in the status cache and in the probe route, so a
+    // duplicate would make one row shadow another. The issue path points at the
+    // later row, which is the one the owner has to change.
+    const seen = new Set<string>()
+    value.servers.forEach((server, index) => {
+      if (seen.has(server.id)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['servers', index, 'id'],
+          message: 'Knowledge server ids must be unique',
+        })
+      }
+      seen.add(server.id)
+    })
+  })
 
 export const TasksSchema = z
   .object({

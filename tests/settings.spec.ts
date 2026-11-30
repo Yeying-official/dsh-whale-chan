@@ -269,4 +269,21 @@ describe('knowledge settings', () => {
     expect(parseServers(rows).success).toBe(true)
     expect(parseServers([...rows, { ...baseServer, id: 'kb-3' }]).success).toBe(false)
   })
+
+  it('rejects duplicate server ids at the later row without echoing the key', () => {
+    const result = parseServers([
+      { ...baseServer, id: 'kb-dup' },
+      { ...baseServer, id: 'kb-dup', apiKey: 'secret-value' },
+    ])
+    expect(result.success).toBe(false)
+    if (result.success) return
+    expect(result.error.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: ['knowledge', 'servers', 1, 'id'],
+        }),
+      ]),
+    )
+    expect(JSON.stringify(result.error.issues)).not.toContain('secret-value')
+  })
 })

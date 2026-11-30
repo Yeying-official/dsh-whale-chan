@@ -492,6 +492,30 @@ describe('settings writes', () => {
     expect(body.error.issues.map((issue) => issue.path)).toContain('monitor.quietHours')
   })
 
+  it('rejects duplicate knowledge server ids with a settings issue path', async () => {
+    const { baseUrl } = await start()
+    const response = await request(
+      baseUrl,
+      '/whale-chan/api/settings/knowledge',
+      jsonBody('PUT', {
+        value: {
+          servers: [
+            { id: 'kb-dup', name: '主库', url: 'http://127.0.0.1:9/mcp' },
+            { id: 'kb-dup', name: '重复库', url: 'http://127.0.0.1:9/mcp' },
+          ],
+        },
+        revision: 0,
+      }),
+    )
+    expect(response.status).toBe(400)
+    const body = (await response.json()) as {
+      ok: boolean
+      error: { code: string; issues: { path: string }[] }
+    }
+    expect(body.error.code).toBe('invalid_settings')
+    expect(body.error.issues.map((issue) => issue.path)).toContain('knowledge.servers.1.id')
+  })
+
   it('pauses and resumes the monitor without an expected revision', async () => {
     const { baseUrl, runtime } = await start()
     const paused = await request(baseUrl, '/whale-chan/api/monitor/pause', jsonBody('POST', { paused: true }))

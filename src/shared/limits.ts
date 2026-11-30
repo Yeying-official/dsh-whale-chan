@@ -31,6 +31,11 @@ export const LIMITS = {
     timeoutMs: { min: 1000, max: 20000 },
     cacheMinutes: { min: 0, max: 1440 },
   },
+  knowledge: {
+    maxServers: 3,
+    timeoutMs: { min: 1000, max: 30000 },
+    maxFacts: { min: 1, max: 8 },
+  },
   tasks: {
     approvalTtlHours: { min: 1, max: 168 },
     maxOpen: { min: 1, max: 50 },
@@ -63,3 +68,7 @@ export const REPLY_MODES = ['auto', 'review', 'off'] as const satisfies readonly
 
 export type PersonaLanguage = 'auto' | 'zh-CN' | 'en'
 export const PERSONA_LANGUAGES = ['auto', 'zh-CN', 'en'] as const satisfies readonly PersonaLanguage[]
+
+/** How one knowledge-base MCP server authenticates its requests. */
+export type KnowledgeAuthMode = 'none' | 'header' | 'bearer'
+export const KNOWLEDGE_AUTH_MODES = ['none', 'header', 'bearer'] as const satisfies readonly KnowledgeAuthMode[]

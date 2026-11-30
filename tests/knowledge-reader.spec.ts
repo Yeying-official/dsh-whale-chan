@@ -223,6 +223,7 @@ describe('McpKnowledgeReader cache identity', () => {
     expect(keyFor({ extraArguments: '{"limit":2}' })).not.toBe(base)
     expect(keyFor({ maxFacts: 2 })).not.toBe(base)
     expect(keyFor({ auth: 'bearer' })).not.toBe(base)
+    expect(keyFor({ authHeader: 'X-Other-Key' })).not.toBe(base)
   })
 
   it('ignores the API key and the timeout', () => {

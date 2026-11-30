@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { KnowledgeAwareResearch } from '../src/knowledge/research.ts'
+import {
+  KNOWLEDGE_SOFT_BUDGET_MIN_MS,
+  KNOWLEDGE_SOFT_BUDGET_RATIO,
+  KnowledgeAwareResearch,
+  knowledgeSoftBudgetMs,
+} from '../src/knowledge/research.ts'
+import type { KnowledgePort, KnowledgeSearchOutcome } from '../src/knowledge/types.ts'
 import type { ResearchHit } from '../src/brain/index.ts'
 import { KNOWLEDGE_MAX_FACTS } from '../src/brain/research.ts'
 import { stubResearch } from './fixtures/brain.ts'
@@ -124,5 +130,66 @@ describe('KnowledgeAwareResearch merge', () => {
     const withoutKey = stubKnowledgePort()
     withoutKey.cacheKey = undefined
     expect(new KnowledgeAwareResearch({ knowledge: withoutKey }).cacheKey()).toBe('')
+  })
+})
+
+describe('KnowledgeAwareResearch soft budget', () => {
+  /** A knowledge port that ignores its signal and never settles. */
+  function hangingKnowledge(): KnowledgePort {
+    return { search: () => new Promise<KnowledgeSearchOutcome>(() => {}) }
+  }
+
+  it('computes 80% of the retrieval budget with a 100 ms floor', () => {
+    expect(KNOWLEDGE_SOFT_BUDGET_RATIO).toBe(0.8)
+    expect(knowledgeSoftBudgetMs(30_000)).toBe(24_000)
+    expect(knowledgeSoftBudgetMs(500)).toBe(400)
+    expect(knowledgeSoftBudgetMs(50)).toBe(KNOWLEDGE_SOFT_BUDGET_MIN_MS)
+    expect(knowledgeSoftBudgetMs(Number.POSITIVE_INFINITY)).toBe(Number.POSITIVE_INFINITY)
+    expect(knowledgeSoftBudgetMs(Number.NaN)).toBe(KNOWLEDGE_SOFT_BUDGET_MIN_MS)
+  })
+
+  it('keeps completed web facts when the knowledge base exceeds the soft budget', async () => {
+    const web = stubResearch({ facts: ['网页事实'], sources: [{ title: '资料', url: 'https://example.com/doc' }] })
+    const research = new KnowledgeAwareResearch({ web, knowledge: hangingKnowledge() })
+    const startedAt = Date.now()
+    const hit = await research.search('问题', { limit: 5, timeoutMs: 200 }, signal())
+
+    expect(hit.facts).toEqual(['网页事实'])
+    expect(hit.sources).toHaveLength(1)
+    expect(hit.knowledge).toEqual({ facts: [], documents: [], degraded: true, reason: 'timeout' })
+    // The soft budget is 160 ms; the global 200 ms budget must not be the one
+    // that decides this call.
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
+  })
+
+  it('observes a late knowledge rejection instead of leaving it unhandled', async () => {
+    const knowledge: KnowledgePort = {
+      search: () =>
+        new Promise<KnowledgeSearchOutcome>((_resolve, reject) => {
+          setTimeout(() => reject(new Error('late failure')), 300)
+        }),
+    }
+    const web = stubResearch({ facts: ['网页事实'], sources: [] })
+    const hit = await new KnowledgeAwareResearch({ web, knowledge }).search(
+      '问题',
+      { limit: 5, timeoutMs: 200 },
+      signal(),
+    )
+    expect(hit.knowledge).toEqual({ facts: [], documents: [], degraded: true, reason: 'timeout' })
+    // Vitest fails on an unhandled rejection; give the late one time to surface.
+    await new Promise((resolve) => setTimeout(resolve, 350))
+  })
+
+  it('keeps a fast knowledge answer unchanged', async () => {
+    const knowledge = stubKnowledgePort({
+      outcome: { facts: ['本地事实'], documents: ['本地手册'], degraded: false, servers: [] },
+    })
+    const hit = await new KnowledgeAwareResearch({ web: stubResearch(webHit()), knowledge }).search(
+      '问题',
+      { limit: 5, timeoutMs: 30_000 },
+      signal(),
+    )
+    expect(hit.knowledge).toEqual({ facts: ['本地事实'], documents: ['本地手册'] })
+    expect(hit.facts).toEqual(['这是检索到的事实。'])
   })
 })

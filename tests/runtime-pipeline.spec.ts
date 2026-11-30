@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { inboundMessage } from './fixtures/domain.ts'
 import { FakeChannel, startPipeline, type PipelineHarness, type PipelineOptions } from './fixtures/pipeline.ts'
+import { stubKnowledgeGateway } from './fixtures/knowledge.ts'
+import { Runtime } from '../src/app/runtime.ts'
 
 let root = ''
 let harnesses: PipelineHarness[] = []
@@ -286,6 +288,39 @@ describe('periodic passes', () => {
     expect(h.channel.startCalls).toBe(1)
     expect(h.runtime.status().monitorRunning).toBe(true)
     expect(h.runtime.health().status).toBe('ok')
+  })
+})
+
+describe('knowledge wiring', () => {
+  it('builds a gateway on the normal runtime and warms it after startup', async () => {
+    const h = await start()
+    expect(h.runtime.knowledge).toBeDefined()
+    expect(h.runtime.knowledge?.view()).toEqual({ enabled: true, servers: [], checkedAt: null })
+  })
+
+  it('keeps the gateway available on an API-only runtime', async () => {
+    const runtime = new Runtime({ stateDir: join(root, 'api-only'), logLevel: 'info' }, { now: () => new Date() })
+    try {
+      await runtime.ready
+      expect(runtime.knowledge).toBeDefined()
+      expect(runtime.knowledge?.view()).toEqual({ enabled: true, servers: [], checkedAt: null })
+    } finally {
+      await runtime.stop()
+    }
+  })
+
+  it('honours the injected gateway, invalidates it on a settings change and disposes it', async () => {
+    const knowledge = stubKnowledgeGateway()
+    const h = await start({ knowledge })
+    expect(h.runtime.knowledge).toBe(knowledge)
+    expect(knowledge.refreshCalls).toBe(1)
+
+    h.runtime.settings.update('knowledge', { servers: [] }, h.runtime.settings.view().blocks.knowledge.revision)
+    expect(knowledge.invalidateCalls).toBe(1)
+    expect(knowledge.refreshCalls).toBe(2)
+
+    await h.runtime.stop()
+    expect(knowledge.disposeCalls).toBe(1)
   })
 })
 

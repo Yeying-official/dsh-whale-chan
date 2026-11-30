@@ -37,15 +37,34 @@ export interface ResearchSearchOptions {
   timeoutMs: number
 }
 
+/** One local knowledge-base answer, already bounded by the adapter. */
+export interface KnowledgeHit {
+  facts: string[]
+  /** Local document titles; they are names, never citation URLs. */
+  documents: string[]
+  degraded?: boolean
+  reason?: string
+}
+
 /** Raw retrieval result, before the brain applies its budget and deduplication. */
 export interface ResearchHit {
   facts: string[]
   sources: { title: string; url: string }[]
+  /** Present only when a local knowledge base answered this query. */
+  knowledge?: KnowledgeHit
 }
 
 /** The only way the brain reaches retrieval. */
 export interface ResearchPort {
   search(query: string, opts: ResearchSearchOptions, signal: AbortSignal): Promise<ResearchHit>
+  /**
+   * Identity of the retrieval configuration behind this port.
+   *
+   * The research cache is keyed by the query, the result limit and this value,
+   * so switching knowledge servers or routes never serves stale facts. A port
+   * without a configuration (plain web search) omits it.
+   */
+  cacheKey?(): string
 }
 
 /** A read-only sliding-window counter; the gate consumes its numbers, not the store. */
@@ -142,6 +161,8 @@ export interface ResearchResult {
   /** `research.includeCitations`: whether the reply may show the sources. */
   readonly includeCitations: boolean
   readonly reason?: ResearchFailureReason
+  /** Local knowledge-base facts and document names, when one answered. */
+  readonly knowledge?: KnowledgeHit
 }
 
 /** A reply that passed every post-check. */
@@ -250,8 +271,8 @@ export interface GateDeny {
 
 export type GateDecision = GateAllow | GateDeny
 
-/** The five prompt templates the brain loads; the order is the shipped file order. */
-export const PROMPT_NAMES = ['classifier', 'reply', 'research', 'safety', 'persona'] as const
+/** The six prompt templates the brain loads; the order is the shipped file order. */
+export const PROMPT_NAMES = ['classifier', 'reply', 'research', 'knowledge', 'safety', 'persona'] as const
 
 export type PromptName = (typeof PROMPT_NAMES)[number]
 

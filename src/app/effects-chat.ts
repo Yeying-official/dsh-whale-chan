@@ -28,6 +28,7 @@ import {
   ResearchCache,
   type ClassifySuccess,
   type GateCounters,
+  type KnowledgeHit,
   type ModelPort,
   type ResearchResult,
   type ThreadWindow,
@@ -116,9 +117,41 @@ function decisionPayload(payload: unknown, key: string): string {
   return readString(payload, 'decisionId') ?? key
 }
 
-function isResearchResult(value: unknown): value is ResearchResult {
-  if (!isRecord(value)) return false
-  return typeof value.query === 'string' && Array.isArray(value.facts) && Array.isArray(value.sources)
+/**
+ * Read the optional local-knowledge half of a persisted research result.
+ *
+ * A draft row written before document names existed carries no `documents`
+ * field; it is read as an empty list instead of invalidating the whole result.
+ */
+function readKnowledgeHit(value: unknown): KnowledgeHit | undefined {
+  if (!isRecord(value)) return undefined
+  if (!Array.isArray(value.facts) || !value.facts.every((fact) => typeof fact === 'string')) return undefined
+  const documents = value.documents
+  if (documents !== undefined && (!Array.isArray(documents) || !documents.every((item) => typeof item === 'string'))) {
+    return undefined
+  }
+  if (value.degraded !== undefined && typeof value.degraded !== 'boolean') return undefined
+  if (value.reason !== undefined && typeof value.reason !== 'string') return undefined
+  return {
+    facts: [...value.facts],
+    documents: documents === undefined ? [] : [...documents],
+    ...(typeof value.degraded === 'boolean' ? { degraded: value.degraded } : {}),
+    ...(typeof value.reason === 'string' ? { reason: value.reason } : {}),
+  }
+}
+
+/**
+ * Read one persisted research payload, filling the local-knowledge list shape
+ * an older draft may be missing. Exported for the compatibility test.
+ */
+export function readResearchResult(value: unknown): ResearchResult | undefined {
+  if (!isRecord(value)) return undefined
+  if (typeof value.query !== 'string' || !Array.isArray(value.facts) || !Array.isArray(value.sources)) return undefined
+  if (!value.facts.every((fact) => typeof fact === 'string')) return undefined
+  if (value.knowledge === undefined) return value as unknown as ResearchResult
+  const knowledge = readKnowledgeHit(value.knowledge)
+  if (knowledge === undefined) return undefined
+  return { ...(value as unknown as ResearchResult), knowledge }
 }
 
 /** A degraded result for a disabled or failed lookup: facts and citations empty. */
@@ -300,7 +333,7 @@ export class ChatEffects {
       return
     }
     const settings = this.deps.settings.current()
-    const researchResult = isRecord(payload) && isResearchResult(payload['research']) ? payload['research'] : undefined
+    const researchResult = isRecord(payload) ? readResearchResult(payload['research']) : undefined
 
     // The assistant's own reply can come back through the event stream; that is
     // an echo, not a new question.

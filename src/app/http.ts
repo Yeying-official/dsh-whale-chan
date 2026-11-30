@@ -17,6 +17,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { UserError, type UserErrorCategory } from '../core/index.ts'
+import { UnknownKnowledgeServerError, type KnowledgeGateway } from '../knowledge/index.ts'
 import { API_PREFIX, API_REQUEST_HEADER, API_REQUEST_HEADER_VALUE } from '../shared/api.ts'
 import type { MonitorSettings } from '../shared/settings.ts'
 import { SettingsBlockSchema } from '../shared/settings.ts'
@@ -74,6 +75,8 @@ export interface HttpDeps {
   readonly clock: Runtime['clock']
   /** Absent in WS5a: discovery and validation answer 503. */
   readonly channel?: ChannelPort
+  /** Absent only in a hand-built test router: the knowledge routes answer 503. */
+  readonly knowledge?: KnowledgeGateway
 }
 
 class HttpError extends Error {
@@ -306,6 +309,41 @@ function channelOrFail(deps: HttpDeps): ChannelPort {
   return deps.channel
 }
 
+function knowledgeOrFail(deps: HttpDeps): KnowledgeGateway {
+  if (!deps.knowledge) {
+    throw new HttpError(503, 'knowledge_unavailable', 'The local knowledge base is not available')
+  }
+  return deps.knowledge
+}
+
+/** `POST knowledge/test`: one explicit server or every enabled one. */
+async function testKnowledge(deps: HttpDeps, request: IncomingMessage, response: ServerResponse) {
+  const knowledge = knowledgeOrFail(deps)
+  const body = await optionalBody(request)
+  // The handler maps `UnknownKnowledgeServerError` to 404, so an id that is not
+  // configured is a typed miss rather than a generic 500.
+  const result = await knowledge.test(optionalString(body, 'serverId'))
+  sendJson(response, 200, result)
+}
+
+/** Longest accepted panel query, in UTF-16 code units, after trimming. */
+const KNOWLEDGE_QUERY_MAX_CHARS = 2000
+
+/** `POST knowledge/search`: one merged panel query. */
+async function searchKnowledge(deps: HttpDeps, request: IncomingMessage, response: ServerResponse) {
+  const knowledge = knowledgeOrFail(deps)
+  const body = await requiredBody(request)
+  const query = body['query']
+  if (typeof query !== 'string') {
+    throw new HttpError(400, 'invalid_body', 'The query field must be a string')
+  }
+  const text = query.trim()
+  if (text.length === 0 || text.length > KNOWLEDGE_QUERY_MAX_CHARS) {
+    throw new HttpError(400, 'invalid_body', `The query field must be 1 to ${KNOWLEDGE_QUERY_MAX_CHARS} characters`)
+  }
+  sendJson(response, 200, await knowledge.searchForPanel(text))
+}
+
 async function discoverTargets(deps: HttpDeps, request: IncomingMessage, response: ServerResponse) {
   const channel = channelOrFail(deps)
   const body = await requiredBody(request)
@@ -465,6 +503,11 @@ async function route(
       sendJson(response, 200, channelView(deps.runtime.status()))
       return
     }
+    if (name === 'knowledge') {
+      if (!methodAllowed(request, response, 'GET')) return
+      sendJson(response, 200, knowledgeOrFail(deps).view())
+      return
+    }
     if (name === 'audit') {
       if (!methodAllowed(request, response, 'GET')) return
       const { offset, limit } = listQuery(url)
@@ -477,6 +520,19 @@ async function route(
     if (!methodAllowed(request, response, 'POST')) return
     await pauseMonitor(deps, request, response)
     return
+  }
+
+  if (segments[0] === 'knowledge' && segments.length === 2) {
+    if (segments[1] === 'test') {
+      if (!methodAllowed(request, response, 'POST')) return
+      await testKnowledge(deps, request, response)
+      return
+    }
+    if (segments[1] === 'search') {
+      if (!methodAllowed(request, response, 'POST')) return
+      await searchKnowledge(deps, request, response)
+      return
+    }
   }
 
   if (segments[0] === 'targets' && segments.length === 2) {
@@ -592,6 +648,10 @@ export function createHttpHandler(deps: HttpDeps) {
         sendJson(response, status, failure(status, error.code, error.message))
         return
       }
+      if (error instanceof UnknownKnowledgeServerError) {
+        sendJson(response, 404, failure(404, 'unknown_server', 'Unknown knowledge server'))
+        return
+      }
       if (error instanceof UserError) {
         // The category decides the status: unknown records are 404, a value
         // the caller can correct is 400, and a state conflict is 409.
@@ -632,6 +692,9 @@ export function httpDeps(runtime: Runtime): HttpDeps {
     },
     get channel() {
       return runtime.channel
+    },
+    get knowledge() {
+      return runtime.knowledge
     },
   }
 }

@@ -197,6 +197,24 @@ describe('repository and layer invariants', () => {
     }
   })
 
+  it('keeps the knowledge layer on brain/shared and Node built-ins', () => {
+    // The local knowledge channel is a transport adapter: it may use Node
+    // built-ins and the brain/shared contracts, but never a host package, the
+    // management routes, the channel or the executor. That is what lets the
+    // runtime compose it while the client bundle stays oblivious to it.
+    const files = sourceFiles('src/knowledge')
+    expect(files.length).toBeGreaterThan(0)
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8')
+      expect(source, file).not.toMatch(/\brequire\s*\(/)
+      for (const specifier of importSpecifiers(source)) {
+        expect(specifier, file).not.toMatch(/^@deepseek-ai\//)
+        expect(specifier, file).not.toMatch(/^\.\.\/(?:app|channel|executor|client)(?:\/|$)/)
+        expect(specifier, file).toMatch(/^(?:node:|\.\/|\.\.\/(?:brain|shared)(?:\/|$))/)
+      }
+    }
+  })
+
   it('keeps persistence and scheduling modules off transport layers', () => {
     // The store, its read queries, the migration, the effects queue, the pass
     // scheduler and the key-value helper may use Node built-ins and core types,

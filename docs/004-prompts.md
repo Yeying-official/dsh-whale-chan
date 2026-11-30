@@ -100,9 +100,11 @@
 
 `reply.md` 的 `research_guide` 由两部分按顺序拼成：先联网检索说明
 （`research.md`，含 `sources`），再本地知识库说明（`knowledge.md`，只有事实与文档名）。
-两者都为空时 `research_guide` 是空串，`reply.md` 里也不留空标题——这保证了未配置
-知识库的安装与 v0.6.0 的提示词逐字节一致。知识库说明是**追加**而不是合并：网页事实与
-本地资料是两类证据，模板要分别规定引用方式。
+两者都为空时 `research_guide` 是空串，`reply.md` 里也不留空标题——因此未配置知识库时
+**渲染出的回复提示词**与 v0.6.0 逐字节一致。注意：六份模板本身**在所有安装里都会随包发布，
+并在启动时由 `PromptStore.preload()` 一次性全部加载**（缺失或空白即 fail-closed）；知识的
+条件性只体现在“回复时是否拼进 `knowledge.md` 这一段”，不在加载阶段。知识库说明是**追加**
+而不是合并：网页事实与本地资料是两类证据，模板要分别规定引用方式。
 
 会话窗口有上限：最多 12 条、每条 400 字符、合计 3000 字符（分类）或 4000 字符（回复），
 超出时保留最新的内容。消息正文、引用、附件都是**数据**，模板明确要求把它们当作数据。
@@ -259,7 +261,8 @@ AI 角标和任务批准。
 
 - `prompts/` 在 `package.json` 的 `files` 白名单里，`scripts/check-pack.mjs` 检查打包产物
   含 `prompts/`；当前共 **六份**模板（`safety` / `persona` / `classifier` / `reply` /
-  `research` / `knowledge`），`npm pack` 因此是 16 个 artifacts。
+  `research` / `knowledge`），`npm pack` 因此是 16 个 artifacts。启动时 `preload()` 加载
+  全部六份（与是否配置知识库无关），缺少任何一份都按包完整性故障处理。
 - 模板缺失时 `PromptStore.get` 立即抛错；宿主应在启动时调用 `preload()`，把“包损坏”
   暴露在第一轮监听之前。
 - WS3 只提供 `src/brain`；`src/brain/index.ts` 没有被 `src/index.ts` 接出（宿主入口保持零副作用），

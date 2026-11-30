@@ -46,7 +46,7 @@
 
 ## 3. WS17 与 v0.7.0 结论
 
-WS17 增加的是“第二个可选检索来源”：问题类消息的检索会并行查询主人在「知识库」页配置的 1–3 台本地 MCP 服务器，把事实与文档标题注入回复提示词；未配置时是 no-op，提示词与 v0.6.0 逐字节一致。它不改变分类、策略、任务、批准与发送。自动化验收见 [WS17 报告](test-reports/WS17.md)，设计与文件级实现见 [WS17 PR](pr/WS17-knowledge-mcp.md)。历史结论（WS16 与更早）仍有效：见 [WS16 报告](test-reports/WS16.md)、[WS15 报告](test-reports/WS15.md)、[WS14 报告](test-reports/WS14.md)、[WS14-live](test-reports/WS14-live.md)、[WS12 报告](test-reports/WS12-persona.md)、[WS9/WS10 报告](test-reports/WS9-10.md)、[WS8 报告](test-reports/WS8-live.md)。
+WS17 增加的是“第二个可选检索来源”：问题类消息的检索会并行查询主人在「知识库」页配置的本地 MCP 服务器（最多 3 台，0 台即 no-op），把事实与文档标题注入回复提示词；未配置时是 no-op，提示词与 v0.6.0 逐字节一致。它不改变分类、策略、任务、批准与发送。自动化验收见 [WS17 报告](test-reports/WS17.md)，设计与文件级实现见 [WS17 PR](pr/WS17-knowledge-mcp.md)。历史结论（WS16 与更早）仍有效：见 [WS16 报告](test-reports/WS16.md)、[WS15 报告](test-reports/WS15.md)、[WS14 报告](test-reports/WS14.md)、[WS14-live](test-reports/WS14-live.md)、[WS12 报告](test-reports/WS12-persona.md)、[WS9/WS10 报告](test-reports/WS9-10.md)、[WS8 报告](test-reports/WS8-live.md)。
 
 | 项                   | 结论              | 关键证据                                                                                                                                                                                                               |
 | -------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

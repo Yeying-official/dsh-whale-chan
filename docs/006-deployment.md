@@ -292,7 +292,7 @@ WS5a 起设置与领域状态一起持久化在 SQLite；WS5a 只打开数据库
 
 1. 创建 `stateDir`、获取 `.lock`、打开并迁移 `state.db`；
 2. 加载 `SettingsService`、`Engine`、`Effects` 与持久计数器；
-3. `PromptStore.preload()` 读取 `prompts/*.md` 五份模板。**缺失或空白属于包完整性问题：health `prompts: error`，通道、流水线与 effect 队列都不装配**（不会回落到通用提示词，也不会半运行制造无效重试）；
+3. `PromptStore.preload()` 读取 `prompts/*.md` **六份**模板（`safety` / `persona` / `classifier` / `reply` / `research` / `knowledge`）。**缺失或空白属于包完整性问题：health `prompts: error`，通道、流水线与 effect 队列都不装配**（不会回落到通用提示词，也不会半运行制造无效重试）；
 4. `probeAuth()`：`available`、`authenticated`、`token_valid`、**账号 id**（`user_id`/`userId` 等别名）缺一不可。缺账号 id 时 health 的 `auth` 检查为 error，通道不订阅；
 5. 装配 `DshSessionHost`（同时服务 worker 与回复器）、`SessionModelPool`（每线程一个可见 `whale-reply-*` 会话，工作区为该会话的 `conversation-<digest>`）、`DshResearch`、`DshTaskExecutor`（批准未选目录时使用同一会话工作区）与知识库网关（WS17；构造时不连接任何服务器），按当前目标预建启用群/单聊的工作区，注册全部 effect handler；
 6. `Effects.start` → `Passes.start`（过期扫描 60 s、授权探测 5 min）→ `channel.start`；
@@ -343,7 +343,7 @@ Windows 上 `auth` 为 `error` 但终端里 `dws --version` 正常时，先看�
 
 ## 11. 本地知识库 MCP（v0.7.0）
 
-v0.7.0 增加一个可选的本地知识库通道：面板「知识库」页配置 1–3 台 MCP 服务器（HTTP JSON-RPC），问题类消息的检索会同时查询网页与这些服务器。**不配置就是 no-op**，不影响安装、启动与回复；它没有独立的健康检查项，也没有后台常驻进程。
+v0.7.0 增加一个可选的本地知识库通道：面板「知识库」页配置本地 MCP 服务器（最多 3 台，0 台即 no-op；HTTP JSON-RPC），问题类消息的检索会同时查询网页与这些服务器。**不配置就是 no-op**，不影响安装、启动与回复；六份提示词模板在所有安装里都会于启动时全部预载，只有回复渲染时是否出现知识库段是条件性的。它没有独立的健康检查项，也没有后台常驻进程。
 
 ### 11.1 配置
 

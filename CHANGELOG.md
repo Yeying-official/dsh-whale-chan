@@ -4,7 +4,7 @@
 
 ## [0.7.0] - 2026-11-30
 
-**新增“本地知识库 MCP”这条可选检索通道**（WS17）。回复链路本来就有一次联网检索；现在同一次检索会**并行**查询主人在面板里配置的 1–3 台本地 MCP 服务器（HTTP JSON-RPC），把事实与文档标题作为独立的「本地知识库资料」段注入回复提示词。**不配置就是 no-op**：总开关关闭、没有服务器或没填全端点时，提示词与 v0.6.0 逐字节一致。新增设置 block `knowledge`（2 个字段 / 每行 13 个字段）、3 条管理路由（`GET knowledge`、`POST knowledge/test`、`POST knowledge/search`）、面板第 8 个页签与第六份模板 `prompts/knowledge.md`。管理 API 21 → **24 条**，设置 58/9 → **60/10**，locale 中英各 **643** 个顶层 key（按「`meta` 除外」口径 642），`npm pack` 15 → **16 个 artifacts**。schema 仍为 2、无迁移、无新依赖、`engines.dsh` 与 `dsh.compatibility` 不变。**已在真实本地 OntoRAG MCP 上做定向验活（3 条通过）；in-DSH 桌面端的面板复核未做。**
+**新增“本地知识库 MCP”这条可选检索通道**（WS17）。回复链路本来就有一次联网检索；现在同一次检索会**并行**查询主人在面板里配置的本地 MCP 服务器（最多 3 台，0 台即 no-op；HTTP JSON-RPC），把事实与文档标题作为独立的「本地知识库资料」段注入回复提示词。**不配置就是 no-op**：总开关关闭、没有服务器或没填全端点时，提示词与 v0.6.0 逐字节一致。新增设置 block `knowledge`（2 个字段 / 每行 12 个字段）、3 条管理路由（`GET knowledge`、`POST knowledge/test`、`POST knowledge/search`）、面板第 8 个页签与第六份模板 `prompts/knowledge.md`。管理 API 21 → **24 条**，设置 58/9 → **60/10**，locale 中英各 **643** 个顶层 key（按「`meta` 除外」口径 642），`npm pack` 15 → **16 个 artifacts**。schema 仍为 2、无迁移、无新依赖、`engines.dsh` 与 `dsh.compatibility` 不变。**已在真实本地 OntoRAG MCP 上做定向验活（3 条通过）；in-DSH 桌面端的面板复核未做。**
 
 ### Added
 

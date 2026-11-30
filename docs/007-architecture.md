@@ -265,7 +265,7 @@ Outbound 有两条入口，共用同一个发送处理器：
 | `database` | `state.db` 打开、schema 版本                              | 未打开                                                                                                                                                         |
 | `lock`     | 状态目录锁                                                | 锁丢失为 degraded                                                                                                                                              |
 | `settings` | 加载警告                                                  | 有警告为 degraded                                                                                                                                              |
-| `prompts`  | 五份模板预载                                              | 缺失/空白 → error                                                                                                                                              |
+| `prompts`  | 六份模板预载                                              | 缺失/空白 → error                                                                                                                                              |
 | `effects`  | `pending`/`dead` 计数                                     | 有 dead 行 → degraded                                                                                                                                          |
 | `channel`  | 通道 health（state/running/targets）、启动错误            | 启动失败或授权无效 → error；禁用/暂停/无 enabled target → `ok`（idle）；应有订阅却 stopped → degraded；目标 `failed` 的具体原因在 `GET channel` 的 `lastError` |
 | `auth`     | `probeAuth()` 的 available/authenticated/tokenValid/owner | 未安装、未登录、token 失效、无账号 id → error                                                                                                                  |
@@ -363,7 +363,7 @@ brain.composeReply
                           └─ KnowledgeService（状态缓存 / 面板检索 / dispose）
                                └─ McpKnowledgeReader（选服务器、超时、合并）
                                     └─ McpHttpClient ×N（HTTP JSON-RPC / SSE）
-                                         └─ 本地 MCP 服务器（1–3 台）
+                                         └─ 本地 MCP 服务器（最多 3 台）
 ```
 
 | 端口/类型                                      | 作用                                                                                                      |

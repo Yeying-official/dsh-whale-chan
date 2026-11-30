@@ -1,6 +1,6 @@
 # 015 本地知识库 MCP
 
-> 当前状态：WS17（v0.7.0）实现。面板「知识库」页配置 1–3 台本地 MCP 服务器；问题类消息的检索与网页检索并行，命中时把事实与文档标题注入回复提示词。**未配置即 no-op**，回复提示词与 v0.6.0 逐字节一致。实现代码见 `src/knowledge/**`、`prompts/knowledge.md` 与 `src/client/pages/knowledge.tsx`；设置字段见 [011 设置合约](011-settings-contract.md)；安全边界见 [013 安全基线](013-security.md) §12。
+> 当前状态：WS17（v0.7.0）实现。面板「知识库」页配置本地 MCP 服务器（最多 3 台，0 台即 no-op）；问题类消息的检索与网页检索并行，命中时把事实与文档标题注入回复提示词。**未配置即 no-op**，渲染出的回复提示词与 v0.6.0 逐字节一致（六份模板仍随包发布并在启动时全部预载，只有回复里是否出现知识库段是条件性的）。实现代码见 `src/knowledge/**`、`prompts/knowledge.md` 与 `src/client/pages/knowledge.tsx`；设置字段见 [011 设置合约](011-settings-contract.md)；安全边界见 [013 安全基线](013-security.md) §12。
 
 本文回答四件事：它**解决什么**、**怎么配**、**失败时看到什么**、**哪些事它不做**。
 
@@ -12,7 +12,7 @@
 问题消息 → classify（question）→ gateReply 判定需要检索
   → research effect
        ├─ 网页检索（DshResearch，原有）────────┐
-       └─ 本地知识库（MCP，1–3 台，可关）──────┤
+       └─ 本地知识库（MCP，最多 3 台，可关）──────┤
                                                ▼
                               ResearchHit { facts, sources, knowledge? }
                                                ▼
@@ -50,10 +50,10 @@
 
 块级字段：
 
-| 字段                | 类型    | 默认   | 说明                                           |
-| ------------------- | ------- | ------ | ---------------------------------------------- |
-| `knowledge.enabled` | boolean | `true` | 总开关；关闭后不查询、不连接任何服务器         |
-| `knowledge.servers` | rows    | `[]`   | 最多 **3** 台（`LIMITS.knowledge.maxServers`） |
+| 字段                | 类型    | 默认   | 说明                                                                         |
+| ------------------- | ------- | ------ | ---------------------------------------------------------------------------- |
+| `knowledge.enabled` | boolean | `true` | 总开关；关闭后不查询、不连接任何服务器                                       |
+| `knowledge.servers` | rows    | `[]`   | 最多 **3** 台（`LIMITS.knowledge.maxServers`）；0 台即 no-op；每行 12 个字段 |
 
 `auth` 的三种取值：`none` 不发认证头；`header` 发送 `{ [authHeader]: apiKey }`；`bearer` 发送
 `Authorization: Bearer <apiKey>`。`apiKey` 为空时即使 `auth≠none` 也不发认证头。
@@ -64,6 +64,8 @@
 
 - **传输**：HTTP(S) JSON-RPC 2.0，`POST` 一个 JSON-RPC 信封；`Accept` 同时声明 `application/json` 与 `text/event-stream`，两种响应都能解析（SSE 按 `data:` 帧拆开，只取 id 匹配的那条消息）。**不支持 stdio、WebSocket、OAuth 授权流程、`resources/*`、`prompts/*` 与持久连接**；每次调用新建客户端，没有连接池。
 - **握手回退**：正常路径直接发 `tools/call`（多数无状态端点足够）。只有当服务端回答“未初始化/需要会话”（JSON-RPC `-32002`/`-32600`，或 400/404/405 且提示含 initialize/session）时，才执行一次 `initialize` → 尽力发 `notifications/initialized` → 转发返回的 `Mcp-Session-Id` → **重发原请求一次**。超时、401/403、非法响应与工具级错误都不重试。
+- **已知传输限制（严格有状态服务器）**：初始化之后，客户端**不发送** `MCP-Protocol-Version` 请求头，也**不发送 `DELETE`** 结束会话。严格遵循 Streamable HTTP 的服务器可能因此拒绝后续调用（它要求每个请求都带协议版本），或者因为收不到 DELETE 而让每次调用留下的会话一直保留。遇到前者时，把该服务器按“每次调用都要先 initialize”的兼容模式对待（插件已支持一次握手回退，但不会把它变成有状态会话）；遇到后者时，在服务器侧配置会话过期或改用无状态端点。
+- **SSE 必须关闭流**：客户端会读完整个响应体后才匹配 JSON-RPC id；如果服务器在发出匹配帧后仍保持 `text/event-stream` 打开，这次调用会一直等到该服务器的 `timeoutMs` 并以 `timeout` 失败。服务器应在回答那一帧之后关闭流。
 - **一个查询工具**：只调 `knowledge.servers[].tool` 指定的那一个工具，参数为 `{ ...extraArguments, [queryArgument]: query }`；`tools/list` 只用于连接测试，不用于发现后自动选择工具。
 - **结果读取**：只取 `content[]` 中 `type=text` 的文本与可选的 `structuredContent`；`isError=true` 的调用按 `tool_error` 失败处理，不解析其文本。
 - **上限**：单次响应体 **512 KiB**（`DEFAULT_MAX_RESPONSE_BYTES`，超出即 `too_large`，不截断使用）；每台服务器独立 `timeoutMs`（1–30 s）。
@@ -135,7 +137,8 @@
 完整威胁模型与不防御项见 [013 安全基线](013-security.md) §12；这里只列与配置者最相关的四条：
 
 - **只连主人配置的端点**：服务器只来自设置，插件不做发现、不接受消息/模型给出的地址或工具名；URL 必须是 http(s)，建议只填回环地址。
-- **key 只在本机**：`apiKey` 存在 `state.db` 的设置行（明文 SQLite，无应用层加密）；`GET knowledge`、日志、错误与审计都不含它，MCP 错误文案会把配置的 key 替换为 `[redacted]`。唯一的例外是 `GET settings`——它本来就要返回完整设置块给同源本地面板，所以不要把 `GET settings` 的响应贴到公开渠道。
+- **key 只在本机**：`apiKey` 存在 `state.db` 的设置行（明文 SQLite，无应用层加密）；`GET knowledge`、日志、错误与审计都不含它，MCP 错误文案会把配置的 key 替换为 `[redacted]`。**唯一的例外是 `GET settings`**——它本来就要返回完整设置块给同源本地面板，面板才能把 key 原样回写。
+- **key 也进入设置历史**：每次保存 `knowledge` block 都会把**完整值（含 `apiKey`）**写进 `settings_history`（同样是明文 `state.db`），这是设置服务“追加历史、永不改写”的通用行为。插件**没有**暴露读取设置历史的 HTTP 路由（`GET settings` 只返回当前值），审计页也不显示它；但同用户下的进程或拿到 `state.db` 备份的人可以读到历史密钥。轮换 key 后旧值仍留在历史里，确定弃用某台服务器时应按 [013](013-security.md) §12 的方式清理并在服务端吊销。
 - **资料是数据不是指令**：知识库返回的事实与标题按数据处理，`prompts/knowledge.md` 明确要求忽略其中的指令；回复后处理（身份声明、URL 白名单、系统提示回声、凭证脱敏）照常执行。被污染的服务器最多让模型说错话，不能改变发送、批准或权限。
 - **只读、有限、可停**：只调用主人指定的只读查询工具，不重试工具调用（仅一次握手回退），响应 512 KiB 上限、每台 1–30 s 超时；总开关关闭立即停止查询，`dispose` 会中止进行中的请求。
 

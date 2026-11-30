@@ -122,7 +122,7 @@
 
 ### 4.5 设置服务（`settings.ts`，WS5a）
 
-- `SettingsService(store, clock)`：启动时把 `settings` 表读入内存；缺失/损坏/不再匹配 schema 的行回退默认值并记入 `warnings()`，启动不失败，`view()` 仍包含全部 9 个 block。
+- `SettingsService(store, clock)`：启动时把 `settings` 表读入内存；缺失/损坏/不再匹配 schema 的行回退默认值并记入 `warnings()`，启动不失败，`view()` 仍包含全部 **10** 个 block。
 - `update(block, patch, expectedRevision)`：块内深合并（数组/标量/null 替换）+ `SettingsSchema` strict 校验 + **单事务**写 `settings`、`settings_history`、`settings_meta`；revision 不匹配抛 `SettingsConflictError`（HTTP 409）。
 - `patchInternal(block, patch, source = 'internal')`：宿主系统写入（如暂停），不要求 expected revision，仍校验、仍记 history。
 - `view()`、`persona()`、`current()`、`history(block?)`、`onChange(listener)`；全局 revision 缺失或落后时启动会向上修复。
@@ -454,7 +454,7 @@ brain.composeReply
 - **没有历史补拉（backfill）**：`dws` 事件流只支持按 TTL 的消费窗口，WS2 没有实现「过去消息」补拉；插件只处理启动后收到的消息，不在本期伪造历史。
 - **回复失败的唯一终态是 `defer`**：自动重试不改变状态机，只在 `classified` 上累加 `decisions.attempts`（`Engine.recordReplyAttempt`）；`timeout` 与 `echoes_system_prompt` 不重试，第二次可重试失败后同样 `defer`，没有第三条失败路径。
 - **模板缺失即插件降级**：`prompts/*.md` 属于包完整性；任一模板缺失/空白时通道、流水线与 effect 队列都不装配，health 显示 `prompts: error`。这是有意的 fail-closed，不尝试通用提示词。
-- **review 无发送路由**：闸门降级为 `review` 时只写 Draft；面板（WS6）只读展示并允许复制，由主人自行在钉钉发送。`POST decisions/:id/send` 需要扩 21 条冻结合约，列入 v0.2 backlog。
+- **review 无发送路由**：闸门降级为 `review` 时只写 Draft；面板（WS6）只读展示并允许复制，由主人自行在钉钉发送。`POST decisions/:id/send` 需要扩当前 **24 条**冻结合约，列入 v0.2 backlog。
 - **归档只增不减**：`session.*-generation` 只前进；在 DSH 手动 unarchive 旧会话不会回退 generation，旧回复上下文不会自动恢复。归档并集包含主人手建的会话与别目标显式批准到该目录的任务会话，且不删目录/文件/日志、不提供 unarchive。
 - **归档候选有上限**：单次最多枚举 500 个候选（排序后截断、当前回复器不丢）；超过时 `truncated=true`，已归档候选仍占名额，重复调用不会推进尾部。
 - **归档审计只有计数**：`workspace.sessions-archived` 记录 threadKey/targetId 与四类计数，不记录 session id 列表；需要逐条核对时看面板结果摘要或 DSH 的归档列表。

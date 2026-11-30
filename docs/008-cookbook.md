@@ -8,7 +8,7 @@
 - pnpm 11.4.0（`packageManager` 固定；`pnpm install --frozen-lockfile` 必须可复现）。
 - Windows 10/11 为当前验证平台；macOS/Linux 未验证，见 [兼容矩阵](compatibility.md)。
 - DSH 包固定 `0.2.1-rc.5`；不要在未评估 `dsh.compatibility` 的情况下自行升级。
-- 当前全量门禁：**70 个测试文件（69 passed + 1 skipped）/ 1020 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。
+- 当前全量门禁：**70 个测试文件（69 passed + 1 skipped）/ 1021 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。
 
 ## 2. 常用命令
 

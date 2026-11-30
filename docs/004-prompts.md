@@ -191,7 +191,9 @@
 - 合并后的 `ResearchHit` 除 `facts` / `sources` 外可带一个 `knowledge: { facts, documents, degraded?, reason? }`；
   知识库关闭、未配置或空答案时该字段**整个不出现**，提示词与 v0.6.0 逐字节一致；
 - 回复缓存（LRU）的键包含 `KnowledgePort.cacheKey()`：改了 URL/tool/额外参数后不会复用旧知识库的事实；
-  改 API key 或 timeout 不会让缓存失效（不是不同语料）。
+  改 API key 或 timeout 不会让缓存失效（不是不同语料）。**降级的知识结果不写入缓存**：合并结果里
+  `knowledge.degraded=true`（`timeout`/`aborted`/`partial` 等瞬时状态）时不缓存，避免一次 KB 超时把
+  “无知识”钉住整个 TTL；网页-only 与成功的空知识答案仍按原策略缓存。
 - 知识库调用另有 **80% 软预算**（最低 100 ms；`KNOWLEDGE_SOFT_BUDGET_RATIO`）：软预算到期时知识库返回
   `degraded` 的 `timeout`/`aborted` 结果，**已完成的网页事实仍进入提示词**；这保证一台慢知识库不会
   拖垮整次检索。

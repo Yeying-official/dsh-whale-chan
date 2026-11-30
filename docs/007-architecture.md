@@ -390,7 +390,7 @@ brain.composeReply
 - 客户端不重试工具调用：唯一的第二次请求是 MCP `initialize` 握手回退（仅当服务端回答 `-32002`“会话未初始化”，或 400/404/405 且提示含 initialize/session 时），成功后才重发原请求一次；通用 `-32600`、超时、401/403、3xx、非法响应与工具级错误都不重试。
 - 重定向不跟随（`redirect: 'manual'`）：3xx 以 `http_error` 失败，避免把认证头转发到未配置的目标。
 - 响应体上限 `DEFAULT_MAX_RESPONSE_BYTES = 512 KiB`；超过即 `too_large`，不截断使用。
-- 状态缓存（`GET knowledge`）由 `runtime` 启动后预热一次，并在 `knowledge` block 保存时 `invalidate()` + 重新 `refresh()`；单飞、可中止，失败只记录不抛出。
+- 状态缓存（`GET knowledge`）由 `runtime` 启动后预热一次，并在 `knowledge` block 保存时 `invalidate()` + 重新 `refresh()`；单飞、可中止，失败只记录不抛出。**回复缓存不缓存降级结果**：`research()` 只在 `knowledge.degraded !== true` 时写 LRU，瞬时 KB 超时/中止/部分失败不会把“无知识”钉住整个 TTL；网页-only 与成功空答案仍可缓存。
 - `dispose()` 中止全部进行中的检索与预热；之后 `search` 返回 `aborted`，不再发请求。
 - `KnowledgePort` 是**未来接入宿主原生 MCP 的扩展点**：如果 DSH 提供宿主级 MCP 客户端，只需再实现一个 `KnowledgePort`（或替换 `KnowledgeService` 的 reader），`brain`、`app` 与面板都不需要改；当前实现只覆盖 HTTP JSON-RPC/SSE，不含 stdio、OAuth 与 resources（见 [015](015-knowledge-mcp.md)）。
 - 依赖方向由 `tests/contract.spec.ts` 强制：`src/knowledge` 只能 import `node:*`、`./…`、`../brain/…` 与 `../shared/…`；它不 import 宿主包，也不 import app/channel/executor/client。

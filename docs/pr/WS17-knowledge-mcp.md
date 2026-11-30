@@ -58,9 +58,9 @@
 
 自动化（详见 [WS17 报告](../test-reports/WS17.md)）：
 
-- 全量 **70 files（69 passed + 1 skipped）/ 1020 passed / 3 skipped**（基线 v0.6.0：63 files / 894 passed；+7 files、+126 passed）。
+- 全量 **70 files（69 passed + 1 skipped）/ 1021 passed / 3 skipped**（基线 v0.6.0：63 files / 894 passed；+7 files、+127 passed）。
 - 6 个知识库 spec 共 90 条：`knowledge-mcp-client` 16、`knowledge-normalize` 10、`knowledge-reader` 18、`knowledge-service` 18、`knowledge-research` 11、`client-knowledge` 17；加上默认跳过的 `knowledge-live` 3 条。
-- 既有 spec 的增量：`api-routes` 40（三条路由、400/404/503/405、key 不序列化、重复 id）、`pipeline-chat` 29（知识库与网页并行）、`settings` 23（`knowledge` 默认、strict 与重复 id）、`runtime-pipeline` 21（装配/释放）、`brain-research` 23（合并与提示段）、`contract` 14（24 条路由 + `src/knowledge` 分层）、`client-shell` 8（8 页签）。
+- 既有 spec 的增量：`api-routes` 40（三条路由、400/404/503/405、key 不序列化、重复 id）、`pipeline-chat` 29（知识库与网页并行）、`settings` 23（`knowledge` 默认、strict 与重复 id）、`runtime-pipeline` 21（装配/释放）、`brain-research` 24（合并与提示段、降级结果不缓存）、`contract` 14（24 条路由 + `src/knowledge` 分层）、`client-shell` 8（8 页签）。
 
 真机（定向，2026-11-30，真实本地 OntoRAG）：
 
@@ -73,17 +73,18 @@
 
 独立评审在合并前发现了一组问题，已作为 `fix(knowledge)` / `fix(settings)` 提交合入并各有回归测试：
 
-| 级别     | 问题                                                                                 | 修复                                                                                                                                                                                          |
-| -------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **阻塞** | 回复缓存的键没有取到网关的**实时**知识配置，改 URL/tool/开关后可能复用旧服务器的事实 | `KnowledgeGateway.cacheKey()` 变为必选并委托给 reader；键包含 `id`/`url`/`auth`/`authHeader`/`tool`/`queryArgument`/`extraArguments`/`maxFacts`，**不含 key 与 timeout**（不是不同语料/预算） |
-| 高       | HTTP 重定向会把配置的认证头转发到未配置的目标                                        | `fetch` 使用 `redirect: 'manual'`；3xx → `http_error`，不跟随、不解包 `Location`                                                                                                              |
-| 高       | 重复的服务器 id 会让一台的行遮蔽另一台                                               | `KnowledgeSchema.superRefine` 拒绝重复 id，`400 invalid_settings` 的 issue 指向后一行                                                                                                         |
-| 高       | 通用 JSON-RPC `-32600` 被当成握手信号，可能重发 `tools/call` 导致工具**重复执行**    | 只有 `-32002`（或 400/404/405 且提示含 initialize/session）触发一次 `initialize` 回退                                                                                                         |
-| 高       | 慢知识库服务器会耗尽整次检索的时间，已完成的网页事实一起丢失                         | 知识库调用加 **80% 软预算**（最低 100 ms）；到期返回 `degraded` 的 `timeout`/`aborted`，网页事实保留                                                                                          |
-| 中       | `sources`/`documents` 的列表项是裸字符串时被忽略                                     | 归一化接受对象行或裸标题字符串                                                                                                                                                                |
-| 中       | 缓存键漏了 `authHeader`：改认证头名称不会失效                                        | 键包含 `authHeader`（仍不含 key 本身）                                                                                                                                                        |
+| 级别           | 问题                                                                                 | 修复                                                                                                                                                                                          |
+| -------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **阻塞**       | 回复缓存的键没有取到网关的**实时**知识配置，改 URL/tool/开关后可能复用旧服务器的事实 | `KnowledgeGateway.cacheKey()` 变为必选并委托给 reader；键包含 `id`/`url`/`auth`/`authHeader`/`tool`/`queryArgument`/`extraArguments`/`maxFacts`，**不含 key 与 timeout**（不是不同语料/预算） |
+| 高             | HTTP 重定向会把配置的认证头转发到未配置的目标                                        | `fetch` 使用 `redirect: 'manual'`；3xx → `http_error`，不跟随、不解包 `Location`                                                                                                              |
+| 高             | 重复的服务器 id 会让一台的行遮蔽另一台                                               | `KnowledgeSchema.superRefine` 拒绝重复 id，`400 invalid_settings` 的 issue 指向后一行                                                                                                         |
+| 高             | 通用 JSON-RPC `-32600` 被当成握手信号，可能重发 `tools/call` 导致工具**重复执行**    | 只有 `-32002`（或 400/404/405 且提示含 initialize/session）触发一次 `initialize` 回退                                                                                                         |
+| 高             | 慢知识库服务器会耗尽整次检索的时间，已完成的网页事实一起丢失                         | 知识库调用加 **80% 软预算**（最低 100 ms）；到期返回 `degraded` 的 `timeout`/`aborted`，网页事实保留                                                                                          |
+| 中             | `sources`/`documents` 的列表项是裸字符串时被忽略                                     | 归一化接受对象行或裸标题字符串                                                                                                                                                                |
+| 中（最终跟进） | 降级的知识结果被写进回复缓存，一次瞬时 KB 超时会把“无知识”钉住整个 TTL               | 合并结果里 `knowledge.degraded=true` 时不写缓存；网页-only 与成功的空知识答案仍按原策略缓存；恢复后的服务器下一次查询即可返回；`brain-research` +1                                            |
+| 中             | 缓存键漏了 `authHeader`：改认证头名称不会失效                                        | 键包含 `authHeader`（仍不含 key 本身）                                                                                                                                                        |
 
-以上修复都有对应的 spec 增量（`knowledge-mcp-client` +2、`knowledge-normalize` +1、`knowledge-service` +2、`knowledge-research` +4、`settings` +1、`api-routes` +1）。
+以上修复都有对应的 spec 增量（`knowledge-mcp-client` +2、`knowledge-normalize` +1、`knowledge-service` +2、`knowledge-research` +4、`settings` +1、`api-routes` +1、`brain-research` +1），其中“降级结果不缓存”是最后一项评审跟进。
 
 ## 5. 兼容与回退
 
@@ -97,9 +98,9 @@
 
 - 基线：`a4bc132`（本分支起点）
 - 实现提交：`d5dff3a`（合约）、`1b5056d`（面板）、`d743d63`（后端）、`a4bc132`（门控真机用例）
-- 评审修复：`3fa074d`（缓存键取实时配置）、`824516b`（拒绝重定向、`-32600` 不重发）、`c394db4`（80% 软预算、裸字符串标题）、`7730871`（重复 id）
-- 集成分支上的 `--no-ff` 合并：`c6f40fb`（`chore(merge): ws17 knowledge review fixes`）
-- 文档/版本提交：`________`（本分支，`docs: document the local knowledge MCP channel` / `chore(release): v0.7.0` / `docs: record WS17 verification` / `docs: record WS17 review fixes and final counts`）
+- 评审修复：`3fa074d`（缓存键取实时配置）、`824516b`（拒绝重定向、`-32600` 不重发）、`c394db4`（80% 软预算、裸字符串标题）、`7730871`（重复 id）、`f5d0ed8`（降级知识结果不缓存）
+- 集成分支上的 `--no-ff` 合并：`c6f40fb`（`chore(merge): ws17 knowledge review fixes`）、`4095740`（`chore(merge): ws17 knowledge cache hardening`）
+- 文档/版本提交：`________`（本分支，`docs: document the local knowledge MCP channel` / `chore(release): v0.7.0` / `docs: record WS17 verification` / `docs: record WS17 review fixes and final counts` / `docs: record final WS17 cache hardening and counts`）
 - `--no-ff` 合并提交：`________`（`chore(merge): ws17 local knowledge mcp`）
 - tag：`v0.7.0`（annotated，指向合并后的发布记录提交）`________`
 - push：`________`（本分支与 tag 均未 push）

@@ -1,6 +1,6 @@
 # 012 发布
 
-> 当前状态：**v0.7.0 收口中**——实现提交在 `feat/ws17-*` 系列分支（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`、评审修复 `3fa074d`/`824516b`/`c394db4`/`7730871`，集成合并 `c6f40fb`），文档与版本收口在 `feat/ws17-docs`（worktree `wt-ws17-docs`，基线 `a4bc132`，已合入 `c6f40fb`）；本文与版本号由文档代理收口，文档提交、`--no-ff` 合并与 tag 由发布负责人复核后执行。WS0–WS17 已完成；v0.7.0 增加本地知识库 MCP 通道（`knowledge` block、3 条路由、第 8 个页签、第六份模板），管理 API 21 → **24 条**，schema 仍为 2，设置字段 58 → **60 / 10 个 block**，locale 中英各 **643** 个顶层 key（按「`meta` 除外」口径 642），`npm pack` 15 → **16 个 artifacts**。
+> 当前状态：**v0.7.0 收口中**——实现提交在 `feat/ws17-*` 系列分支（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`、评审修复 `3fa074d`/`824516b`/`c394db4`/`7730871`、缓存加固 `f5d0ed8`，集成合并 `c6f40fb`/`4095740`），文档与版本收口在 `feat/ws17-docs`（worktree `wt-ws17-docs`，基线 `a4bc132`，已合入 `c6f40fb` 与 `4095740`）；本文与版本号由文档代理收口，文档提交、`--no-ff` 合并与 tag 由发布负责人复核后执行。WS0–WS17 已完成；v0.7.0 增加本地知识库 MCP 通道（`knowledge` block、3 条路由、第 8 个页签、第六份模板），管理 API 21 → **24 条**，schema 仍为 2，设置字段 58 → **60 / 10 个 block**，locale 中英各 **643** 个顶层 key（按「`meta` 除外」口径 642），`npm pack` 15 → **16 个 artifacts**。
 >
 > 版本 `0.7.0`，日期 `2026-11-30`。`private: true`，不发布到 npm。
 >
@@ -36,14 +36,14 @@ git status --porcelain
 
 期望（**数字为本分支实测**）：
 
-- `pnpm check`：typecheck 0 错误、**1020 passed / 3 skipped / 70 files（69 passed + 1 skipped）** 全通过、build 成功（宿主 ESM + 客户端 CJS）；
+- `pnpm check`：typecheck 0 错误、**1021 passed / 3 skipped / 70 files（69 passed + 1 skipped）** 全通过、build 成功（宿主 ESM + 客户端 CJS）；
 - `pnpm format:check`：`All matched files use Prettier code style!`；
 - `check-pack`：`pack check passed: 16 artifacts, icon 711 bytes`，版本断言 `0.7.0`；
 - `pnpm docs:settings`：`wrote docs/011-settings-contract.md with 60 fields`；
 - `git diff --exit-code docs/011-settings-contract.md`：无输出（生成模板与已提交的 011 同步；任何差异都说明生成器模板落后于正文，必须先把模板改对再提交，不能靠手工改 011）；
 - `git status --porcelain`：为空。
 
-测试数相对 v0.6.0（**894 / 63**）增加 **126 passed / +7 files**：新增 6 个知识库 spec（`knowledge-mcp-client` 16、`knowledge-normalize` 10、`knowledge-reader` 18、`knowledge-service` 18、`knowledge-research` 11、`client-knowledge` 17）与默认跳过的真机 spec（`knowledge-live` 3 skipped），共 90 passed；其余 36 条新增分布在既有 spec——已核对 `api-routes` +8（40）、`pipeline-chat` +6（29）、`settings` +11（23）、`runtime-pipeline` +3（21），余下 8 条为 `contract`、`brain-research`、`brain-prompts`、`client-shell` 等既有用例的更新。评审修复（缓存键、重定向、重复 id、`-32600`、80% 软预算、裸字符串标题）的回归测试已包含在上述增量中。
+测试数相对 v0.6.0（**894 / 63**）增加 **127 passed / +7 files**：新增 6 个知识库 spec（`knowledge-mcp-client` 16、`knowledge-normalize` 10、`knowledge-reader` 18、`knowledge-service` 18、`knowledge-research` 11、`client-knowledge` 17）与默认跳过的真机 spec（`knowledge-live` 3 skipped），共 90 passed；其余 37 条新增分布在既有 spec——已核对 `api-routes` +8（40）、`pipeline-chat` +6（29）、`settings` +11（23）、`runtime-pipeline` +3（21）、`brain-research` +1（24），余下 8 条为 `contract`、`brain-prompts`、`client-shell` 等既有用例的更新。评审修复（缓存键、重定向、重复 id、`-32600`、80% 软预算、裸字符串标题、降级知识结果不缓存）的回归测试已包含在上述增量中。
 
 ## 3. 版本与变更日志
 
@@ -52,7 +52,7 @@ git status --porcelain
 - [x] `scripts/check-pack.mjs` → 版本断言 `0.7.0`
 - [x] `CHANGELOG.md` → `## [0.7.0] - 2026-11-30`，含摘要、Added / Changed / Security / Migration / Known limitations；`0.6.0` 及更早段落保留
 - [x] `docs/compatibility.md` → 适用版本 `0.7.0`、§5.6 行为变更（附加式功能、无 schema/API 破坏、回退警告、知识库可选）
-- [x] `docs/PROGRESS.md` → WS17 行、发布坐标（版本 0.7.0、70 / 1020 + 3、60 字段 / 24 路由）、快照时间 2026-11-30
+- [x] `docs/PROGRESS.md` → WS17 行、发布坐标（版本 0.7.0、70 / 1021 + 3、60 字段 / 24 路由）、快照时间 2026-11-30
 - [x] `README.md` → v0.7.0 状态、功能表「本地知识库（MCP）」、架构图 8 页签 / 24 路由 / knowledge 模块、首次配置可选知识库、安装验证版本 `0.7.0`、011 索引 60 字段、015 索引、文末当前版本
 - [x] `docs/005-panel.md` → 8 个页签、§3.7 知识库交互、locale 643 / 642、路由 24 条
 - [x] `docs/007-architecture.md` → `src/knowledge` 层与依赖规则、§6.10 知识库通道、测试索引、v1 限制
@@ -201,7 +201,7 @@ git tag -a v0.7.0 -m "dsh-whale-chan-assistant 0.7.0"
 git show --stat v0.7.0
 ```
 
-- **`v0.7.0` 尚未打 tag**：实现提交在 `feat/ws17-*`（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`、评审修复 `3fa074d`/`824516b`/`c394db4`/`7730871`，集成合并 `c6f40fb`），文档与版本收口在 `feat/ws17-docs`；合并、tag 与 push 由发布负责人执行。实现/文档代理没有执行 merge、tag 或 push。
+- **`v0.7.0` 尚未打 tag**：实现提交在 `feat/ws17-*`（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`、评审修复 `3fa074d`/`824516b`/`c394db4`/`7730871`、缓存加固 `f5d0ed8`，集成合并 `c6f40fb`/`4095740`），文档与版本收口在 `feat/ws17-docs`；合并、tag 与 push 由发布负责人执行。实现/文档代理没有执行 merge、tag 或 push。
 - tag 必须指向包含版本 bump、CHANGELOG、compatibility、PROGRESS、004/005/006/007/008/010/011/012/013/015 与 WS17 报告/PR 的提交。
 - 打 tag 后如需归档，再执行 `npm pack --ignore-scripts`；产物不入库（`.gitignore` 已忽略 `*.tgz`）。
 

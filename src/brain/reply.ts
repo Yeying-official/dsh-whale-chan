@@ -26,7 +26,7 @@ import {
 } from './format.ts'
 import { personaStyleRules, renderPersona } from './persona.ts'
 import { defaultPromptStore, render } from './prompts.ts'
-import { renderResearchGuide } from './research.ts'
+import { renderKnowledgeGuide, renderResearchGuide } from './research.ts'
 import type {
   BrainMessage,
   ClassifySuccess,
@@ -315,9 +315,13 @@ export async function composeReply(input: ComposeInput, model: ModelPort, signal
       now: options.now ?? new Date(),
     })
   const style = personaStyleRules(persona)
-  const researchGuide = input.research
+  // The local knowledge section is appended, not merged: a web fact and a
+  // knowledge fact are different evidence and the prompt treats them differently.
+  const webGuide = input.research
     ? renderResearchGuide(prompts, { facts: input.research.facts, sources: input.research.sources })
     : ''
+  const knowledgeGuide = input.research?.knowledge ? renderKnowledgeGuide(prompts, input.research.knowledge) : ''
+  const researchGuide = [webGuide, knowledgeGuide].filter((part) => part.length > 0).join('\n\n')
   const system = render(prompts.get('reply'), {
     safety: render(prompts.get('safety'), { persona_name: persona.name }),
     classification: describeClassification(input.classification),

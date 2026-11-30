@@ -16,6 +16,11 @@ import type {
   DiscoverTargetsRequest,
   DiscoverTargetsResult,
   Health,
+  KnowledgeSearchRequest,
+  KnowledgeSearchResult,
+  KnowledgeTestRequest,
+  KnowledgeTestResult,
+  KnowledgeView,
   MonitorPauseResult,
   Overview,
   PersonaView,
@@ -196,6 +201,24 @@ export interface ApiContract {
     request: Empty
     response: ChannelHealthView
   }
+  'GET knowledge': {
+    method: 'GET'
+    path: 'knowledge'
+    request: Empty
+    response: KnowledgeView
+  }
+  'POST knowledge/test': {
+    method: 'POST'
+    path: 'knowledge/test'
+    request: { body: KnowledgeTestRequest }
+    response: KnowledgeTestResult
+  }
+  'POST knowledge/search': {
+    method: 'POST'
+    path: 'knowledge/search'
+    request: { body: KnowledgeSearchRequest }
+    response: KnowledgeSearchResult
+  }
   'POST monitor/pause': {
     method: 'POST'
     path: 'monitor/pause'
@@ -241,6 +264,9 @@ export const API_ROUTES = [
   { key: 'GET persona', method: 'GET', path: 'persona' },
   { key: 'GET health', method: 'GET', path: 'health' },
   { key: 'GET channel', method: 'GET', path: 'channel' },
+  { key: 'GET knowledge', method: 'GET', path: 'knowledge' },
+  { key: 'POST knowledge/test', method: 'POST', path: 'knowledge/test' },
+  { key: 'POST knowledge/search', method: 'POST', path: 'knowledge/search' },
   { key: 'POST monitor/pause', method: 'POST', path: 'monitor/pause' },
   { key: 'GET audit', method: 'GET', path: 'audit' },
 ] as const satisfies readonly ApiRouteDefinition[]

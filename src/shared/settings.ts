@@ -6,7 +6,15 @@
  * field registry in `fields.ts` and checked by `tests/contract.spec.ts`.
  */
 import { z } from 'zod'
-import { LOG_LEVELS, LIMITS, PERMISSION_PRESETS, PERSONA_LANGUAGES, REPLY_MODES, TARGET_KINDS } from './limits.ts'
+import {
+  KNOWLEDGE_AUTH_MODES,
+  LOG_LEVELS,
+  LIMITS,
+  PERMISSION_PRESETS,
+  PERSONA_LANGUAGES,
+  REPLY_MODES,
+  TARGET_KINDS,
+} from './limits.ts'
 import { EMPTY_PERSONA } from './persona-defaults.ts'
 
 export const SETTINGS_BLOCKS = [
@@ -15,6 +23,7 @@ export const SETTINGS_BLOCKS = [
   'persona',
   'reply',
   'research',
+  'knowledge',
   'tasks',
   'models',
   'dws',
@@ -130,6 +139,55 @@ export const ResearchSchema = z
   })
   .strict()
 
+/** A URL is either intentionally blank (not configured yet) or an HTTP(S) endpoint. */
+const HTTP_URL = /^https?:\/\//
+
+/** Extra MCP arguments must be a JSON object literal; an empty string means `{}`. */
+function isJsonObject(value: string): boolean {
+  if (value.trim() === '') return true
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+  } catch {
+    return false
+  }
+}
+
+export const KnowledgeServerSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9_-]{1,32}$/, 'Expected 1-32 of A-Z a-z 0-9 _ -'),
+    name: z.string().trim().min(1).max(80).default('本地知识库'),
+    enabled: z.boolean().default(true),
+    url: z
+      .string()
+      .trim()
+      .max(2048)
+      .refine((value) => value === '' || HTTP_URL.test(value), {
+        message: 'Expected an http:// or https:// URL',
+      })
+      .default(''),
+    auth: z.enum(KNOWLEDGE_AUTH_MODES).default('header'),
+    authHeader: z.string().trim().min(1).max(64).default('X-API-Key'),
+    // The API key is a secret: it is never trimmed or otherwise rewritten.
+    apiKey: z.string().max(512).default(''),
+    tool: z.string().trim().min(1).max(80).default('query_knowledge'),
+    queryArgument: z.string().trim().min(1).max(80).default('query'),
+    extraArguments: z.string().max(4096).refine(isJsonObject, { message: 'Expected a JSON object' }).default('{}'),
+    timeoutMs: z.number().int().min(LIMITS.knowledge.timeoutMs.min).max(LIMITS.knowledge.timeoutMs.max).default(8000),
+    maxFacts: z.number().int().min(LIMITS.knowledge.maxFacts.min).max(LIMITS.knowledge.maxFacts.max).default(5),
+  })
+  .strict()
+
+export const KnowledgeSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    servers: z.array(KnowledgeServerSchema).max(LIMITS.knowledge.maxServers).default([]),
+  })
+  .strict()
+
 export const TasksSchema = z
   .object({
     enabled: z.boolean().default(true),
@@ -209,6 +267,7 @@ export const SettingsSchema = z
     persona: PersonaSchema.default(() => PersonaSchema.parse({})),
     reply: ReplySchema.default(ReplySchema.parse({})),
     research: ResearchSchema.default(ResearchSchema.parse({})),
+    knowledge: KnowledgeSchema.default(KnowledgeSchema.parse({})),
     tasks: TasksSchema.default(TasksSchema.parse({})),
     models: ModelsSchema.default(ModelsSchema.parse({})),
     dws: DwsSchema.default(DwsSchema.parse({})),
@@ -222,6 +281,7 @@ export type TargetRow = z.infer<typeof TargetRowSchema>
 export type PersonaSettings = z.infer<typeof PersonaSchema>
 export type ReplySettings = z.infer<typeof ReplySchema>
 export type ResearchSettings = z.infer<typeof ResearchSchema>
+export type KnowledgeSettings = z.infer<typeof KnowledgeSchema>
 export type TaskSettings = z.infer<typeof TasksSchema>
 export type ModelRoute = z.infer<typeof ModelRouteSchema>
 export type DwsSettings = z.infer<typeof DwsSchema>

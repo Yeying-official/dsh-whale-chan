@@ -92,6 +92,9 @@ export const FIELDS: readonly FieldSpec[] = [
   field('research', 'includeCitations', 'boolean', true),
   field('research', 'cacheMinutes', 'number', 30, { ...LIMITS.research.cacheMinutes, unit: 'minutes' }),
 
+  field('knowledge', 'enabled', 'boolean', true),
+  field('knowledge', 'servers', 'rows', []),
+
   field('tasks', 'enabled', 'boolean', true),
   field('tasks', 'approvalTtlHours', 'number', 24, { ...LIMITS.tasks.approvalTtlHours, unit: 'hours' }),
   field('tasks', 'maxOpen', 'number', 10, { ...LIMITS.tasks.maxOpen, unit: 'count' }),

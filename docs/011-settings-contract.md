@@ -1,6 +1,6 @@
 # 011 设置合约
 
-> 状态：WS0 冻结字段，WS5a 起持久化（schema v2）；WS14（v0.4.0）把管理 API 增至 20 条，WS15（v0.5.0）增至 21 条；WS16（v0.6.0）新增 `reply.autoRetry`，设置字段增至 **58 / 9**，schema 仍为 2，没有迁移。生成来源：`src/shared/fields.ts`；默认值来源：`src/shared/settings.ts`（persona 的默认值与预设定义在 `src/shared/persona-defaults.ts`）；持久化实现：`src/app/settings.ts`。
+> 状态：WS0 冻结字段，WS5a 起持久化（schema v2）；WS14（v0.4.0）把管理 API 增至 20 条，WS15（v0.5.0）增至 21 条；WS16（v0.6.0）新增 `reply.autoRetry`，设置字段增至 **60 / 10**，schema 仍为 2，没有迁移。生成来源：`src/shared/fields.ts`；默认值来源：`src/shared/settings.ts`（persona 的默认值与预设定义在 `src/shared/persona-defaults.ts`）；持久化实现：`src/app/settings.ts`。
 
 本文件是设置字段的唯一人读表格，由 `scripts/generate-settings-docs.mjs` 生成。机器可读的唯一真源是：
 
@@ -16,7 +16,7 @@ pnpm docs:settings
 
 ## 字段表
 
-按设置 block 的冻结顺序排列，共 58 个叶子字段，覆盖 9 个 block。
+按设置 block 的冻结顺序排列，共 60 个叶子字段，覆盖 10 个 block。
 
 | Key | 类型 | 默认值 | 范围 / 选项 |
 | --- | --- | --- | --- |
@@ -56,6 +56,8 @@ pnpm docs:settings
 | `research.timeoutMs` | number | `8000` | 1000–20000 milliseconds |
 | `research.includeCitations` | boolean | `true` | — |
 | `research.cacheMinutes` | number | `30` | 0–1440 minutes |
+| `knowledge.enabled` | boolean | `true` | — |
+| `knowledge.servers` | rows | `[]` | 数组（行结构见下） |
 | `tasks.enabled` | boolean | `true` | — |
 | `tasks.approvalTtlHours` | number | `24` | 1–168 hours |
 | `tasks.maxOpen` | number | `10` | 1–50 count |

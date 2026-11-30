@@ -1,10 +1,10 @@
 # 012 发布
 
-> 当前状态：**v0.7.0 收口中**——实现提交在 `feat/ws17-*` 系列分支（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`），文档与版本收口在 `feat/ws17-docs`（worktree `wt-ws17-docs`，基线 `a4bc132`）；本文与版本号由文档代理收口，文档提交、`--no-ff` 合并与 tag 由发布负责人复核后执行。WS0–WS17 已完成；v0.7.0 增加本地知识库 MCP 通道（`knowledge` block、3 条路由、第 8 个页签、第六份模板），管理 API 21 → **24 条**，schema 仍为 2，设置字段 58 → **60 / 10 个 block**，locale 中英各 **643** 个顶层 key（按「`meta` 除外」口径 642），`npm pack` 15 → **16 个 artifacts**。
+> 当前状态：**v0.7.0 收口中**——实现提交在 `feat/ws17-*` 系列分支（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`、评审修复 `3fa074d`/`824516b`/`c394db4`/`7730871`，集成合并 `c6f40fb`），文档与版本收口在 `feat/ws17-docs`（worktree `wt-ws17-docs`，基线 `a4bc132`，已合入 `c6f40fb`）；本文与版本号由文档代理收口，文档提交、`--no-ff` 合并与 tag 由发布负责人复核后执行。WS0–WS17 已完成；v0.7.0 增加本地知识库 MCP 通道（`knowledge` block、3 条路由、第 8 个页签、第六份模板），管理 API 21 → **24 条**，schema 仍为 2，设置字段 58 → **60 / 10 个 block**，locale 中英各 **643** 个顶层 key（按「`meta` 除外」口径 642），`npm pack` 15 → **16 个 artifacts**。
 >
 > 版本 `0.7.0`，日期 `2026-11-30`。`private: true`，不发布到 npm。
 >
-> 真机：**本地知识库做过一次定向验活**（真实本地 OntoRAG MCP；`WHALE_KNOWLEDGE_LIVE=1` 下 3 条通过，探测 47 ms、检索 112 ms，错误 key → 每台 `unauthorized` 且不泄漏 key）。**in-DSH 桌面端的面板复核未做**（重启会杀掉运行中的会话）；面板由组件测试、路由由 HTTP 测试覆盖。v0.5.0 的订阅/单聊与 v0.6.0 的回复预算/重试仍未真机验收，见 [WS17 验收报告](test-reports/WS17.md)。
+> 真机：**本地知识库做过一次定向验活**（真实本地 OntoRAG MCP；`WHALE_KNOWLEDGE_LIVE=1` 下 3 条通过，探测 54 ms、检索 416 ms、面板 338 ms，错误 key → 每台 `unauthorized` 且不泄漏 key）。**in-DSH 桌面端的面板复核未做**（重启会杀掉运行中的会话）；面板由组件测试、路由由 HTTP 测试覆盖。v0.5.0 的订阅/单聊与 v0.6.0 的回复预算/重试仍未真机验收，见 [WS17 验收报告](test-reports/WS17.md)。
 >
 > 历史（v0.6.0，2026-11-05）：实现提交 `18ac297` / `c0d4b39`（分支 `fix/ws16-reply-budget`），管理 API 21 条，schema 2，设置 58 / 9，测试 894 / 63；未真机验收。v0.5.0（2026-11-04）已合并到 `main` `858f6fd`，tag `v0.5.0` 已本地打（annotated，指向 `3a8c788`，本地、未 push）；其订阅/收发链路同样**未真机验收**。更早坐标：v0.4.0 已合并到 `main` `d0ed2e6`，tag `v0.4.0` 指向 `c82027a`（本地、未 push），归档链路的定向真机验活见 [WS14-live](test-reports/WS14-live.md)。
 
@@ -36,14 +36,14 @@ git status --porcelain
 
 期望（**数字为本分支实测**）：
 
-- `pnpm check`：typecheck 0 错误、**1009 passed / 3 skipped / 70 files** 全通过、build 成功（宿主 ESM + 客户端 CJS）；
+- `pnpm check`：typecheck 0 错误、**1020 passed / 3 skipped / 70 files（69 passed + 1 skipped）** 全通过、build 成功（宿主 ESM + 客户端 CJS）；
 - `pnpm format:check`：`All matched files use Prettier code style!`；
 - `check-pack`：`pack check passed: 16 artifacts, icon 711 bytes`，版本断言 `0.7.0`；
 - `pnpm docs:settings`：`wrote docs/011-settings-contract.md with 60 fields`；
 - `git diff --exit-code docs/011-settings-contract.md`：无输出（生成模板与已提交的 011 同步；任何差异都说明生成器模板落后于正文，必须先把模板改对再提交，不能靠手工改 011）；
 - `git status --porcelain`：为空。
 
-测试数相对 v0.6.0（**894 / 63**）增加 **115 passed / +7 files**：新增 6 个知识库 spec（`knowledge-mcp-client` 14、`knowledge-normalize` 9、`knowledge-reader` 18、`knowledge-service` 16、`knowledge-research` 7、`client-knowledge` 17）与默认跳过的真机 spec（`knowledge-live` 3 skipped），其余 34 条新增分布在既有 spec——已核对 `api-routes` +7（39）、`pipeline-chat` +6（29）、`settings` +10（22）、`runtime-pipeline` +3（21），余下 8 条为 `contract`、`brain-research`、`brain-prompts`、`client-shell` 等既有用例的更新。
+测试数相对 v0.6.0（**894 / 63**）增加 **126 passed / +7 files**：新增 6 个知识库 spec（`knowledge-mcp-client` 16、`knowledge-normalize` 10、`knowledge-reader` 18、`knowledge-service` 18、`knowledge-research` 11、`client-knowledge` 17）与默认跳过的真机 spec（`knowledge-live` 3 skipped），共 90 passed；其余 36 条新增分布在既有 spec——已核对 `api-routes` +8（40）、`pipeline-chat` +6（29）、`settings` +11（23）、`runtime-pipeline` +3（21），余下 8 条为 `contract`、`brain-research`、`brain-prompts`、`client-shell` 等既有用例的更新。评审修复（缓存键、重定向、重复 id、`-32600`、80% 软预算、裸字符串标题）的回归测试已包含在上述增量中。
 
 ## 3. 版本与变更日志
 
@@ -52,7 +52,7 @@ git status --porcelain
 - [x] `scripts/check-pack.mjs` → 版本断言 `0.7.0`
 - [x] `CHANGELOG.md` → `## [0.7.0] - 2026-11-30`，含摘要、Added / Changed / Security / Migration / Known limitations；`0.6.0` 及更早段落保留
 - [x] `docs/compatibility.md` → 适用版本 `0.7.0`、§5.6 行为变更（附加式功能、无 schema/API 破坏、回退警告、知识库可选）
-- [x] `docs/PROGRESS.md` → WS17 行、发布坐标（版本 0.7.0、70 / 1009 + 3、60 字段 / 24 路由）、快照时间 2026-11-30
+- [x] `docs/PROGRESS.md` → WS17 行、发布坐标（版本 0.7.0、70 / 1020 + 3、60 字段 / 24 路由）、快照时间 2026-11-30
 - [x] `README.md` → v0.7.0 状态、功能表「本地知识库（MCP）」、架构图 8 页签 / 24 路由 / knowledge 模块、首次配置可选知识库、安装验证版本 `0.7.0`、011 索引 60 字段、015 索引、文末当前版本
 - [x] `docs/005-panel.md` → 8 个页签、§3.7 知识库交互、locale 643 / 642、路由 24 条
 - [x] `docs/007-architecture.md` → `src/knowledge` 层与依赖规则、§6.10 知识库通道、测试索引、v1 限制
@@ -63,8 +63,8 @@ git status --porcelain
 - [x] `docs/010-design.md` → 状态行、可选检索来源一句话、版本/路由数
 - [x] `docs/011-settings-contract.md` → 由 `scripts/generate-settings-docs.mjs` 重新生成（60 字段，含 `knowledge`）；**未手改**
 - [x] `docs/015-knowledge-mcp.md` → 用途、字段、传输范围、OntoRAG、降级矩阵、安全、扩展点、排障
-- [x] `docs/pr/WS17-knowledge-mcp.md` → 需求、决策、文件级实现、测试/真机证据、兼容与回退、合并坐标占位
-- [x] `docs/test-reports/WS17.md` → 门禁实测输出、测试计数、真机证据摘要、覆盖缺口
+- [x] `docs/pr/WS17-knowledge-mcp.md` → 需求、决策、文件级实现、测试/真机证据、评审修复（§4.1）、兼容与回退、合并坐标占位
+- [x] `docs/test-reports/WS17.md` → 门禁实测输出、测试计数、真机证据摘要、评审修复（§4.1）、覆盖缺口
 - [ ] 合并坐标：`--no-ff` 合并提交由发布负责人执行（实现提交 `d5dff3a`/`1b5056d`/`d743d63`/`a4bc132`，文档提交待 coordinator 生成）
 - [ ] 发布 tag：`v0.7.0` 待打（annotated，由发布负责人复核后执行）
 - [ ] 真机复核：in-DSH 桌面端打开「知识库」页签一次（本版未做，重启会杀掉运行中的会话）；v0.5.0 / v0.6.0 的历史真机缺口与本版无关但仍在
@@ -149,17 +149,17 @@ locale/en.json
 
 **v0.7.0 不重跑 T0–T4；本版新增的知识库通道**已做定向验活——它只读取本机 MCP，不经过钉钉，因此不需要测试群。**in-DSH 桌面端的面板复核未做**（重启会杀掉运行中的会话），这是本版明确的残余缺口。
 
-| 级别           | 目标                                   | 本版处理                                                                                                                                                    | 证据/通过标准                                                                                      |
-| -------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| T0–T2          | 认证/发现、目标校验、单条发送          | 不重跑（通道未改）                                                                                                                                          | [WS8 报告](test-reports/WS8-live.md)；v0.5.0 的订阅/单聊待补验见 [WS15 报告](test-reports/WS15.md) |
-| T3             | 群内 @ 自动回复                        | 不重跑分类/策略（本版未改）；知识库段只在配置后追加到检索说明                                                                                               | [WS8 报告](test-reports/WS8-live.md)                                                               |
-| T4             | 任务批准与执行                         | 不重跑（执行器未改）                                                                                                                                        | 同 v0.5.0                                                                                          |
-| 知识库（HTTP） | 真实 MCP：探测、检索、错误 key、不泄漏 | **已验活（2026-11-30）**：`tools=14`、`toolFound=true`、探测 47 ms、检索 112 ms、`facts=1`、`documents=0`；错误 key → 每台 `unauthorized`；任何输出不含 key | [WS17 报告](test-reports/WS17.md)                                                                  |
-| 知识库（面板） | in-DSH 打开「知识库」页签并保存/测试   | **未做**（重启会终止运行中的会话）；页签由 `client-knowledge.spec.tsx` 覆盖，路由由 `api-routes.spec.ts` 覆盖                                               | [WS17 报告](test-reports/WS17.md) §4；发布负责人可在下次重启窗口补一次                             |
-| 回复预算/重试  | v0.6.0 遗留项                          | 未验收（沿用 v0.6.0 的待办）                                                                                                                                | [WS16 报告](test-reports/WS16.md)                                                                  |
-| 订阅/单聊      | v0.5.0 遗留项                          | 未验收（沿用 v0.5.0 的待办）                                                                                                                                | [WS15 报告](test-reports/WS15.md)                                                                  |
-| 归档/恢复      | 归档当前回复器后下一条消息换会话       | 沿用 v0.4.0 的定向真机验活                                                                                                                                  | [WS14-live](test-reports/WS14-live.md)                                                             |
-| 人设默认/预设  | 空默认、`whale-maid` 预设、面板        | 沿用 v0.3.0 的重载核对                                                                                                                                      | [WS12 报告](test-reports/WS12-persona.md)                                                          |
+| 级别           | 目标                                   | 本版处理                                                                                                                                                                                      | 证据/通过标准                                                                                      |
+| -------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| T0–T2          | 认证/发现、目标校验、单条发送          | 不重跑（通道未改）                                                                                                                                                                            | [WS8 报告](test-reports/WS8-live.md)；v0.5.0 的订阅/单聊待补验见 [WS15 报告](test-reports/WS15.md) |
+| T3             | 群内 @ 自动回复                        | 不重跑分类/策略（本版未改）；知识库段只在配置后追加到检索说明                                                                                                                                 | [WS8 报告](test-reports/WS8-live.md)                                                               |
+| T4             | 任务批准与执行                         | 不重跑（执行器未改）                                                                                                                                                                          | 同 v0.5.0                                                                                          |
+| 知识库（HTTP） | 真实 MCP：探测、检索、错误 key、不泄漏 | **已验活（2026-11-30）**：`tools=14`、`toolFound=true`、探测 54 ms、检索 416 ms、面板 338 ms、`facts` 非空、`documents=0`、`degraded=false`；错误 key → 每台 `unauthorized`；任何输出不含 key | [WS17 报告](test-reports/WS17.md)                                                                  |
+| 知识库（面板） | in-DSH 打开「知识库」页签并保存/测试   | **未做**（重启会终止运行中的会话）；页签由 `client-knowledge.spec.tsx` 覆盖，路由由 `api-routes.spec.ts` 覆盖                                                                                 | [WS17 报告](test-reports/WS17.md) §4；发布负责人可在下次重启窗口补一次                             |
+| 回复预算/重试  | v0.6.0 遗留项                          | 未验收（沿用 v0.6.0 的待办）                                                                                                                                                                  | [WS16 报告](test-reports/WS16.md)                                                                  |
+| 订阅/单聊      | v0.5.0 遗留项                          | 未验收（沿用 v0.5.0 的待办）                                                                                                                                                                  | [WS15 报告](test-reports/WS15.md)                                                                  |
+| 归档/恢复      | 归档当前回复器后下一条消息换会话       | 沿用 v0.4.0 的定向真机验活                                                                                                                                                                    | [WS14-live](test-reports/WS14-live.md)                                                             |
+| 人设默认/预设  | 空默认、`whale-maid` 预设、面板        | 沿用 v0.3.0 的重载核对                                                                                                                                                                        | [WS12 报告](test-reports/WS12-persona.md)                                                          |
 
 知识库验活的命令形状（**不含密钥**；`WHALE_KNOWLEDGE_KEY_FILE` 指向部署机上的 key 文件，文件内容形如 `{"keys":[{"key":"…"}]}`，两者都不要提交或写进报告）：
 
@@ -201,7 +201,7 @@ git tag -a v0.7.0 -m "dsh-whale-chan-assistant 0.7.0"
 git show --stat v0.7.0
 ```
 
-- **`v0.7.0` 尚未打 tag**：实现提交在 `feat/ws17-*`（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`），文档与版本收口在 `feat/ws17-docs`；合并、tag 与 push 由发布负责人执行。实现/文档代理没有执行 merge、tag 或 push。
+- **`v0.7.0` 尚未打 tag**：实现提交在 `feat/ws17-*`（合约 `d5dff3a`、面板 `1b5056d`、后端 `d743d63`、真机验收用例 `a4bc132`、评审修复 `3fa074d`/`824516b`/`c394db4`/`7730871`，集成合并 `c6f40fb`），文档与版本收口在 `feat/ws17-docs`；合并、tag 与 push 由发布负责人执行。实现/文档代理没有执行 merge、tag 或 push。
 - tag 必须指向包含版本 bump、CHANGELOG、compatibility、PROGRESS、004/005/006/007/008/010/011/012/013/015 与 WS17 报告/PR 的提交。
 - 打 tag 后如需归档，再执行 `npm pack --ignore-scripts`；产物不入库（`.gitignore` 已忽略 `*.tgz`）。
 

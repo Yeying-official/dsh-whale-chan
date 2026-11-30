@@ -192,6 +192,9 @@
   知识库关闭、未配置或空答案时该字段**整个不出现**，提示词与 v0.6.0 逐字节一致；
 - 回复缓存（LRU）的键包含 `KnowledgePort.cacheKey()`：改了 URL/tool/额外参数后不会复用旧知识库的事实；
   改 API key 或 timeout 不会让缓存失效（不是不同语料）。
+- 知识库调用另有 **80% 软预算**（最低 100 ms；`KNOWLEDGE_SOFT_BUDGET_RATIO`）：软预算到期时知识库返回
+  `degraded` 的 `timeout`/`aborted` 结果，**已完成的网页事实仍进入提示词**；这保证一台慢知识库不会
+  拖垮整次检索。
 
 知识库的详细协议、降级矩阵与安全边界见 [015 本地知识库 MCP](015-knowledge-mcp.md)。
 

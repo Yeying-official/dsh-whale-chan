@@ -89,8 +89,8 @@ pnpm docs:settings
 - `mentionOnly` 只在 `group` 目标上生效：群消息在 `targets.rows[].mentionOnly` **或** `reply.requireMentionInGroups` 任一为真时要求已 @ 助理，否则判 `not_addressed`；`at-me` 与 `dm` 恒视为已定向，该开关对它们无效（面板对非 `group` 行禁用开关并给出提示）。
 - `tasks.workspaceRoot` 是**回复器与任务共用的会话工作区根**：非空时使用它（`~` 展开，必须是绝对路径），为空时使用 `<stateDir>/workspaces`；每个会话在其下拥有 `conversation-<sha256(threadKey) 前 16 位>`。它不再表示「每个任务一个子目录」，字段名与默认值保持不变；相对路径会被记录 warning 并回退默认根。
 - `models.reply` 与 `models.worker` 的 `provider`、`model`、`effort` 为空字符串时表示使用 DSH 默认值。
-- `knowledge.servers` 的每个元素是一台本地知识库 MCP 服务器，最多 **3** 台（`LIMITS.knowledge.maxServers`）。行结构：`id`（1–32 位 `A-Za-z0-9_-`，行内唯一）、`name`（1–80）、`enabled`（默认 `true`）、`url`（http(s)，≤2048，空串表示尚未配置）、`auth`（`none` / `header` / `bearer`，默认 `header`）、`authHeader`（1–64，默认 `X-API-Key`）、`apiKey`（≤512，**从不 trim 或改写**）、`tool`（1–80，默认 `query_knowledge`）、`queryArgument`（1–80，默认 `query`）、`extraArguments`（JSON 对象字符串，≤4096，默认 `{}`）、`timeoutMs`（1000–30000，默认 8000）与 `maxFacts`（1–8，默认 5）。行对象同样 strict。
-- `knowledge.enabled` 是总开关：关闭时不查询任何知识库服务器，也不发起连接；`knowledge.servers` 为空时该功能是 no-op。`apiKey` 只随 `GET settings` 返回给本地面板，`GET knowledge` 的状态视图、日志、错误与审计都**不含**它；详见 `docs/015-knowledge-mcp.md`。
+- `knowledge.servers` 的每个元素是一台本地知识库 MCP 服务器，最多 **3** 台（`LIMITS.knowledge.maxServers`；0 台即 no-op）。行结构（**12 个字段**）：`id`（1–32 位 `A-Za-z0-9_-`，行内唯一，重复由 schema 层拒绝为 `400 invalid_settings`）、`name`（1–80）、`enabled`（默认 `true`）、`url`（http(s)，≤2048，空串表示尚未配置）、`auth`（`none` / `header` / `bearer`，默认 `header`）、`authHeader`（1–64，默认 `X-API-Key`）、`apiKey`（≤512，**从不 trim 或改写**）、`tool`（1–80，默认 `query_knowledge`）、`queryArgument`（1–80，默认 `query`）、`extraArguments`（JSON 对象字符串，≤4096，默认 `{}`）、`timeoutMs`（1000–30000，默认 8000）与 `maxFacts`（1–8，默认 5）。行对象同样 strict。
+- `knowledge.enabled` 是总开关：关闭时不查询任何知识库服务器，也不发起连接；`knowledge.servers` 为空时该功能是 no-op。`apiKey` 只随 `GET settings` 返回给本地面板，`GET knowledge` 的状态视图、日志、错误与审计都**不含**它；每次保存还会把含 key 的完整值追加进 `settings_history`（明文 `state.db`），插件没有读取设置历史的 HTTP 路由。详见 `docs/015-knowledge-mcp.md` 与 `docs/013-security.md` §12。
 - `knowledge.servers[].url`、`tool`、`queryArgument` 任一为空只表示该行“尚未配置”，不算错误；非空但非 http(s) 的 URL、非对象的 `extraArguments` 会被 strict 校验拒绝。
 - 所有对象块均为 strict：未知键会被拒绝，而不是静默保留。
 
@@ -178,7 +178,7 @@ pnpm docs:settings
 
 `tests/api-routes.spec.ts` 与 `tests/task-actions.spec.ts` 证明 24 条路由、分页边界、错误码、审批/拒绝/取消/重试与 launch effect；其中归档路由的 200/400/404/405/403/503、`stopActivity` 透传、分区与轮换由同一 spec 的归档用例覆盖，`GET channel` 的 200/503 由同一 spec 的通道用例覆盖，`GET knowledge` 的状态视图与「永不序列化 API key」、`POST knowledge/test` 的全量/单台探测与 `404 unknown_server`、`POST knowledge/search` 的 200/400 与查询长度边界由同一 spec 的知识库用例覆盖。
 
-`tests/knowledge-*.spec.ts` 与 `tests/client-knowledge.spec.tsx` 证明知识库通道：`knowledge-mcp-client`（JSON-RPC/SSE 解码、一次 initialize 回退、超时/中止/401/too_large/HTTP 错误/非法响应映射、密钥脱敏）、`knowledge-normalize`（三种返回形状、嵌套解包上限、事实/文档名清洗与去重）、`knowledge-reader`（URL 校验、auth 头、`extraArguments`、合并与降级、缓存键）、`knowledge-service`（状态缓存与签名失效、单台/全量探测、面板检索、dispose）、`knowledge-research`（与 web 检索并行、失败互不牵连、空配置 no-op）与面板知识库页（保存/revision/409、3 台上限、密码字段、探测与检索）。`tests/knowledge-live.spec.ts` 是默认跳过的真机验收用例（`WHALE_KNOWLEDGE_LIVE=1`）。
+`tests/knowledge-*.spec.ts` 与 `tests/client-knowledge.spec.tsx` 证明知识库通道：`knowledge-mcp-client`（JSON-RPC/SSE 解码、仅 `-32002` 触发一次 initialize 回退、拒绝 3xx 重定向、超时/中止/401/too_large/HTTP 错误/非法响应映射、密钥脱敏）、`knowledge-normalize`（三种返回形状、裸字符串标题、嵌套解包上限、事实/文档名清洗与去重）、`knowledge-reader`（URL 校验、auth 头、`extraArguments`、合并与降级、缓存键含 `authHeader`）、`knowledge-service`（状态缓存与签名失效、`cacheKey` 委托实时配置、单台/全量探测、面板检索、dispose）、`knowledge-research`（与 web 检索并行、失败互不牵连、空配置 no-op、80% 软预算）与面板知识库页（保存/revision/409、3 台上限、密码字段、探测与检索）。`tests/knowledge-live.spec.ts` 是默认跳过的真机验收用例（`WHALE_KNOWLEDGE_LIVE=1`）。
 
 ## 相关文档
 

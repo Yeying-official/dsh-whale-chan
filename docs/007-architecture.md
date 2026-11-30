@@ -370,12 +370,13 @@ brain.composeReply
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `KnowledgePort.search(query, {limit}, signal)` | brain 面向的检索出口；返回 `{facts, documents, degraded, reason?, servers[]}`                             |
 | `KnowledgePort.cacheKey?()`                    | 配置身份；回复缓存用它避免跨服务器复用事实                                                                |
+| `KnowledgeGateway.cacheKey()`                  | 必选：委托给 reader 的实时配置身份（含 `authHeader`，不含 key/timeout），供 `brain/research.ts` 缓存失效  |
 | `KnowledgeGateway`                             | 运行时/HTTP 面：`view()`、`test(serverId?)`、`searchForPanel()`、`refresh()`、`invalidate()`、`dispose()` |
-| `McpHttpClient`                                | 一次请求一个实例；`tools/list` 与 `tools/call`，一次 initialize 回退，响应体上限 512 KiB                  |
-| `KnowledgeService`                             | 每台服务器的最近状态缓存（按 URL/auth/tool/参数/timeout 签名失效）、单飞预热、面板探测与检索              |
-| `KnowledgeAwareResearch`                       | 把网页与本地合并成一个 `ResearchHit`；`allSettled` 保证两条来源互不拖垮                                   |
+| `McpHttpClient`                                | 一次请求一个实例；`tools/list` 与 `tools/call`，一次 initialize 回退，响应体上限 512 KiB，不跟随重定向    |
+| `KnowledgeService`                             | 每台服务器的最近状态缓存（按 URL/auth/authHeader/tool/参数/timeout 签名失效）、单飞预热、面板探测与检索   |
+| `KnowledgeAwareResearch`                       | 把网页与本地合并成一个 `ResearchHit`；`allSettled` + 80% 软预算保证两条来源互不拖垮                       |
 
-**请求路径**：回复需要检索时，`research` effect 调一次 `ResearchPort.search`；适配器并行启动网页检索与知识库检索，知识库内部再对每台启用且已配置的服务器**并发**发一次 `tools/call`（一台一台建客户端，无连接池）。合并规则：
+**请求路径**：回复需要检索时，`research` effect 调一次 `ResearchPort.search`；适配器并行启动网页检索与知识库检索，知识库内部再对每台启用且已配置的服务器**并发**发一次 `tools/call`（一台一台建客户端，无连接池）。知识库调用被包在一个 **80% 软预算**（`KNOWLEDGE_SOFT_BUDGET_RATIO`，最低 100 ms）里：到期返回 `degraded` 的 `timeout`/`aborted` 结果，网页结果照常合并，因此慢知识库不会丢掉已完成的网页事实。合并规则：
 
 - 事实与文档名分别去重（大小写不敏感）、按服务器顺序拼接；事实限 `KNOWLEDGE_MAX_FACTS`（8）与服务器 `maxFacts`（1–8）的较小值，文档名限 `KNOWLEDGE_MAX_DOCUMENTS`（5）。
 - 全部服务器失败 → `degraded=true`，reason 取第一台的失败词（`timeout`/`aborted`/`unconfigured`/`error`）。
@@ -385,8 +386,9 @@ brain.composeReply
 
 **边界与生命周期**：
 
-- 每台服务器独立的 `timeoutMs`（1–30 s）与事实上限；超时只中止该台，不取消其它服务器，也不取消网页检索。
-- 客户端不重试工具调用：唯一的第二次请求是 MCP `initialize` 握手回退（服务端回答未初始化时），成功后才重发原请求一次；超时、401/403、非法响应与工具级错误都不重试。
+- 每台服务器独立的 `timeoutMs`（1–30 s）与事实上限；超时只中止该台，不取消其它服务器，也不取消网页检索。整次知识库调用另有 **80% 软预算**（最低 100 ms），到期只让本地段缺席。
+- 客户端不重试工具调用：唯一的第二次请求是 MCP `initialize` 握手回退（仅当服务端回答 `-32002`“会话未初始化”，或 400/404/405 且提示含 initialize/session 时），成功后才重发原请求一次；通用 `-32600`、超时、401/403、3xx、非法响应与工具级错误都不重试。
+- 重定向不跟随（`redirect: 'manual'`）：3xx 以 `http_error` 失败，避免把认证头转发到未配置的目标。
 - 响应体上限 `DEFAULT_MAX_RESPONSE_BYTES = 512 KiB`；超过即 `too_large`，不截断使用。
 - 状态缓存（`GET knowledge`）由 `runtime` 启动后预热一次，并在 `knowledge` block 保存时 `invalidate()` + 重新 `refresh()`；单飞、可中止，失败只记录不抛出。
 - `dispose()` 中止全部进行中的检索与预热；之后 `search` 返回 `aborted`，不再发请求。
@@ -408,44 +410,44 @@ brain.composeReply
 
 ## 8. 测试索引
 
-| 文件                                 | 覆盖                                                                                                                                                           |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/core-engine.spec.ts`          | 领域命令、事件、会话绑定与标题；`recordReplyAttempt` 只接受 `classified`（29 条）                                                                              |
-| `tests/core-invariants.spec.ts`      | 10 条硬不变量 + 中途失败回滚 + 迟到批准 + 偏移时间与非法时间（16 条）                                                                                          |
-| `tests/store.spec.ts`                | 打开/迁移/索引/往返/回滚/唯一约束/损坏 JSON/分页/裁剪/KV（13 条）                                                                                              |
-| `tests/effects.spec.ts`              | 顺序、并发、覆盖、运行中重排、退避、上限、Later、dead、drain（10 条）                                                                                          |
-| `tests/passes.spec.ts`               | 间隔、runAtStart、单飞、异常隔离、stop、重复注册（6 条）                                                                                                       |
-| `tests/channel-*.spec.ts`            | dws 参数、解码、发送结果、重启退避、目标发现与授权（WS2）                                                                                                      |
-| `tests/brain-*.spec.ts`              | 分类、闸门、回复清洗、检索预算、人设与提示（WS3）；WS17 增补知识库合并与 `knowledge.md` 提示段                                                                 |
-| `tests/executor-task.spec.ts`        | 批准门、工作区（批准目录优先、会话工作区缺省/标题保留）、模型路由、四种结局、回调次数、并发、重试、ensureWorkspace 顺序与 worker generation（45 条）           |
-| `tests/executor-model.spec.ts`       | 提示组装与截断、串行、模型路由、轮数/空闲重建、超时与异常、dispose、每轮预检与 blocked 单次重试（32 条）                                                       |
-| `tests/workspaces.spec.ts`           | 会话目录命名/哈希/路径安全、标题、根解析、目标 ready/per-conversation、预建幂等/去重/失败隔离（26 条）                                                         |
-| `tests/session-recovery.spec.ts`     | 回复器 g0/g1 公式、generation 持久化、工作区重建/attach/轮换、预检降级、per-thread 锁、worker generation（26 条）                                              |
-| `tests/session-archive.spec.ts`      | 候选并集与路径身份、五类分区、stopActivity、轮换与幂等、审计、拒绝、500 上限、并发锁（23 条）                                                                  |
-| `tests/executor-research.spec.ts`    | 映射、上限、非 http(s) 过滤、空结果、异常与中止降级（10 条）                                                                                                   |
-| `tests/executor-session.spec.ts`     | 回合匹配、订阅/扫描竞态、超时、中止、工作区标题保留/显式改名（23 条）                                                                                          |
-| `tests/executor-role-model.spec.ts`  | 模型路由映射、空配置不注入、已有选择不覆盖、解析失败回退（12 条）                                                                                              |
-| `tests/presets.spec.ts`              | 宿主行仍在、两套 preset 的字段与工具集、中性人设前缀、无重复 id（17 条）                                                                                       |
-| `tests/contract.spec.ts`             | 分层依赖规则（含 `src/knowledge`）、共享合约（含 24 条路由与版本一致）、文档数量                                                                               |
-| `tests/settings-service.spec.ts`     | 默认值、持久化、revision、冲突、深合并、损坏降级、v1→v2、history（16 条）                                                                                      |
-| `tests/api-routes.spec.ts`           | 24 条路由、分页、错误码、audit、channel 503/400、`GET channel` 200/503、归档 200/400/404/405/403/503、知识库三路由 200/400/404/503/405 与 key 不序列化（WS17） |
-| `tests/knowledge-mcp-client.spec.ts` | JSON-RPC/SSE 解码、一次 initialize 回退、超时/中止/401/`too_large`/HTTP 错误/非法响应映射、密钥脱敏与响应上限（14 条）                                         |
-| `tests/knowledge-normalize.spec.ts`  | 三种返回形状（纯文本、JSON、嵌套 `result`）、解包深度、事实/文档名清洗、去重与上限（9 条）                                                                     |
-| `tests/knowledge-reader.spec.ts`     | URL/auth/`extraArguments` 校验、每台超时与事实预算、并发合并、降级原因、缓存键（18 条）                                                                        |
-| `tests/knowledge-service.spec.ts`    | 状态视图与签名失效、单台/全量探测、面板检索、未知服务器、预热单飞、dispose（16 条）                                                                            |
-| `tests/knowledge-research.spec.ts`   | 网页与知识库并行、`allSettled` 隔离、空配置 no-op、`cacheKey` 透出（7 条）                                                                                     |
-| `tests/client-knowledge.spec.tsx`    | 知识库页：保存/409/400、3 台上限、密码字段与条件认证、探测与检索、状态与空态（17 条）                                                                          |
-| `tests/knowledge-live.spec.ts`       | 默认跳过的真机验收（`WHALE_KNOWLEDGE_LIVE=1`）：真实 OntoRAG `tools/list` + `tools/call`、面板视图与 key 不泄漏、错误 key → `unauthorized`（3 条）             |
-| `tests/thread-state.spec.ts`         | 单聊出站目标保留 `open:` 前缀、`threadKeyOf` 去前缀、防环 SQL 三种历史写法（7 条）                                                                             |
-| `tests/task-actions.spec.ts`         | 批准/拒绝/取消/重试、会话工作区缺省、launch effect（10 条）                                                                                                    |
-| `tests/runtime-lock.spec.ts`         | 打开/持久化/锁冲突/释放/启动失败（6 条）                                                                                                                       |
-| `tests/core-outbound.spec.ts`        | `queueFollowup` 幂等/目标匹配/空值；outbound 终态与重复上报（10 条）                                                                                           |
-| `tests/rate-counters.spec.ts`        | 窗口滚动、裁剪、跨重启、gap、损坏恢复、消息窗口与回环状态（11 条）                                                                                             |
-| `tests/pipeline-chat.spec.ts`        | 自动回复、闸门降级/拒绝、检索、回声、unknown/failed 发送、一次 compose 重试与 `autoRetry` 开关、知识库与网页并行（29 条）                                      |
-| `tests/pipeline-task.spec.ts`        | 任务批准可见、批准后执行与回帖、未批准/取消/派工不符不执行、失败只通知、内部行脱敏（9 条）                                                                     |
-| `tests/runtime-pipeline.spec.ts`     | 启动授权门、暂停/恢复、防抖重启、outbox 恢复、过期/probe pass、停机顺序、ownerNick、会话式重建、知识库网关装配与释放（21 条）                                  |
-| `tests/health-view.spec.ts`          | channel 健康语义：disabled/paused/无 target 为 ok，有 target 却 stopped 为 degraded（4 条）                                                                    |
-| `tests/display-name.spec.ts`         | 显示名 DSH助理与默认人设鲸鱼酱并存：只改展示，不动包名/状态目录/API 前缀/panel 与 preset id（10 条）                                                           |
+| 文件                                 | 覆盖                                                                                                                                                            |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/core-engine.spec.ts`          | 领域命令、事件、会话绑定与标题；`recordReplyAttempt` 只接受 `classified`（29 条）                                                                               |
+| `tests/core-invariants.spec.ts`      | 10 条硬不变量 + 中途失败回滚 + 迟到批准 + 偏移时间与非法时间（16 条）                                                                                           |
+| `tests/store.spec.ts`                | 打开/迁移/索引/往返/回滚/唯一约束/损坏 JSON/分页/裁剪/KV（13 条）                                                                                               |
+| `tests/effects.spec.ts`              | 顺序、并发、覆盖、运行中重排、退避、上限、Later、dead、drain（10 条）                                                                                           |
+| `tests/passes.spec.ts`               | 间隔、runAtStart、单飞、异常隔离、stop、重复注册（6 条）                                                                                                        |
+| `tests/channel-*.spec.ts`            | dws 参数、解码、发送结果、重启退避、目标发现与授权（WS2）                                                                                                       |
+| `tests/brain-*.spec.ts`              | 分类、闸门、回复清洗、检索预算、人设与提示（WS3）；WS17 增补知识库合并与 `knowledge.md` 提示段                                                                  |
+| `tests/executor-task.spec.ts`        | 批准门、工作区（批准目录优先、会话工作区缺省/标题保留）、模型路由、四种结局、回调次数、并发、重试、ensureWorkspace 顺序与 worker generation（45 条）            |
+| `tests/executor-model.spec.ts`       | 提示组装与截断、串行、模型路由、轮数/空闲重建、超时与异常、dispose、每轮预检与 blocked 单次重试（32 条）                                                        |
+| `tests/workspaces.spec.ts`           | 会话目录命名/哈希/路径安全、标题、根解析、目标 ready/per-conversation、预建幂等/去重/失败隔离（26 条）                                                          |
+| `tests/session-recovery.spec.ts`     | 回复器 g0/g1 公式、generation 持久化、工作区重建/attach/轮换、预检降级、per-thread 锁、worker generation（26 条）                                               |
+| `tests/session-archive.spec.ts`      | 候选并集与路径身份、五类分区、stopActivity、轮换与幂等、审计、拒绝、500 上限、并发锁（23 条）                                                                   |
+| `tests/executor-research.spec.ts`    | 映射、上限、非 http(s) 过滤、空结果、异常与中止降级（10 条）                                                                                                    |
+| `tests/executor-session.spec.ts`     | 回合匹配、订阅/扫描竞态、超时、中止、工作区标题保留/显式改名（23 条）                                                                                           |
+| `tests/executor-role-model.spec.ts`  | 模型路由映射、空配置不注入、已有选择不覆盖、解析失败回退（12 条）                                                                                               |
+| `tests/presets.spec.ts`              | 宿主行仍在、两套 preset 的字段与工具集、中性人设前缀、无重复 id（17 条）                                                                                        |
+| `tests/contract.spec.ts`             | 分层依赖规则（含 `src/knowledge`）、共享合约（含 24 条路由与版本一致）、文档数量                                                                                |
+| `tests/settings-service.spec.ts`     | 默认值、持久化、revision、冲突、深合并、损坏降级、v1→v2、history（16 条）                                                                                       |
+| `tests/api-routes.spec.ts`           | 24 条路由、分页、错误码、audit、channel 503/400、`GET channel` 200/503、归档 200/400/404/405/403/503、知识库三路由 200/400/404/503/405 与 key 不序列化（WS17）  |
+| `tests/knowledge-mcp-client.spec.ts` | JSON-RPC/SSE 解码、一次 initialize 回退（仅 `-32002`）、通用 `-32600` 不重发、超时/中止/401/3xx/`too_large`/HTTP 错误/非法响应映射、密钥脱敏与响应上限（16 条） |
+| `tests/knowledge-normalize.spec.ts`  | 三种返回形状（纯文本、JSON、嵌套 `result`）、裸标题字符串、解包深度、事实/文档名清洗、去重与上限（10 条）                                                       |
+| `tests/knowledge-reader.spec.ts`     | URL/auth/`extraArguments` 校验、每台超时与事实预算、并发合并、降级原因、缓存键（含 `authHeader`）（18 条）                                                      |
+| `tests/knowledge-service.spec.ts`    | 状态视图与签名失效、`cacheKey` 委托实时配置、单台/全量探测、面板检索、未知服务器、预热单飞、dispose（18 条）                                                    |
+| `tests/knowledge-research.spec.ts`   | 网页与知识库并行、`allSettled` 隔离、空配置 no-op、`cacheKey` 透出、80% 软预算（11 条）                                                                         |
+| `tests/client-knowledge.spec.tsx`    | 知识库页：保存/409/400、3 台上限、密码字段与条件认证、探测与检索、状态与空态（17 条）                                                                           |
+| `tests/knowledge-live.spec.ts`       | 默认跳过的真机验收（`WHALE_KNOWLEDGE_LIVE=1`）：真实 OntoRAG `tools/list` + `tools/call`、面板视图与 key 不泄漏、错误 key → `unauthorized`（3 条）              |
+| `tests/thread-state.spec.ts`         | 单聊出站目标保留 `open:` 前缀、`threadKeyOf` 去前缀、防环 SQL 三种历史写法（7 条）                                                                              |
+| `tests/task-actions.spec.ts`         | 批准/拒绝/取消/重试、会话工作区缺省、launch effect（10 条）                                                                                                     |
+| `tests/runtime-lock.spec.ts`         | 打开/持久化/锁冲突/释放/启动失败（6 条）                                                                                                                        |
+| `tests/core-outbound.spec.ts`        | `queueFollowup` 幂等/目标匹配/空值；outbound 终态与重复上报（10 条）                                                                                            |
+| `tests/rate-counters.spec.ts`        | 窗口滚动、裁剪、跨重启、gap、损坏恢复、消息窗口与回环状态（11 条）                                                                                              |
+| `tests/pipeline-chat.spec.ts`        | 自动回复、闸门降级/拒绝、检索、回声、unknown/failed 发送、一次 compose 重试与 `autoRetry` 开关、知识库与网页并行（29 条）                                       |
+| `tests/pipeline-task.spec.ts`        | 任务批准可见、批准后执行与回帖、未批准/取消/派工不符不执行、失败只通知、内部行脱敏（9 条）                                                                      |
+| `tests/runtime-pipeline.spec.ts`     | 启动授权门、暂停/恢复、防抖重启、outbox 恢复、过期/probe pass、停机顺序、ownerNick、会话式重建、知识库网关装配与释放（21 条）                                   |
+| `tests/health-view.spec.ts`          | channel 健康语义：disabled/paused/无 target 为 ok，有 target 却 stopped 为 degraded（4 条）                                                                     |
+| `tests/display-name.spec.ts`         | 显示名 DSH助理与默认人设鲸鱼酱并存：只改展示，不动包名/状态目录/API 前缀/panel 与 preset id（10 条）                                                            |
 
 ## 9. v1 限制
 

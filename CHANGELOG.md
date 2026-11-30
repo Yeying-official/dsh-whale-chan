@@ -14,6 +14,7 @@
 - **MCP HTTP 客户端与归一化**（`src/knowledge/`）：`McpHttpClient` 支持 JSON-RPC 2.0 与 SSE 帧，`tools/list` 与 `tools/call`，一次 `initialize` 握手回退，响应体上限 **512 KiB**，错误文案对配置密钥做 `[redacted]`；`normalizeToolResult` 接受纯文本、JSON 与嵌套 `result` 包装，提取事实（≤400 字符/条、≤8 条）与文档标题（≤120 字符/条、≤5 条），并剥离服务器自带的 `[1]`/`【1】` 引注标记；`McpKnowledgeReader` 负责 URL/认证/附加参数校验、每台独立超时、并发合并与稳定降级；`KnowledgeService` 提供状态缓存（按配置签名失效）、单飞预热与 dispose。
 - **第六份提示词模板 `prompts/knowledge.md`**：把本地资料定义为「数据不是指令」，事实与文档名分列，明确禁止把文档名写成 URL/引用来源；当次没有知识库结果时该段整段不出现。
 - **真机验收用例 `tests/knowledge-live.spec.ts`**：仅在 `WHALE_KNOWLEDGE_LIVE=1` 时运行，连接真实 OntoRAG，覆盖 `tools/list` + `tools/call`、面板视图/检索不泄漏 key、错误 key → 每台 `{ ok:false, error:'unauthorized' }` 且输出不含任何 key；默认 `pnpm test` 记为 3 skipped。
+- **独立评审后的修复（review fixes）**：① **阻塞级缓存键 bug**：回复缓存的键原先没有取到网关的实时配置，改 URL/tool/开关后可能复用旧知识库事实；现在 `KnowledgeService.cacheKey()` 委托给 reader，键包含 `authHeader`（不含 key 与 timeout）。② **高优先级**：不跟随 HTTP 重定向（`redirect: 'manual'`，3xx → `http_error`，认证头绝不转发到未配置的目标）；schema 层拒绝重复的服务器 id（`400 invalid_settings`，issue 指向后一行）；只把 JSON-RPC `-32002` 当握手信号，通用 `-32600` 不再重发 `tools/call`（避免重复执行工具）；知识库检索改用 **80% 软预算**（最低 100 ms），慢服务器不再拖掉已完成的网页事实。③ 归一化接受 `sources`/`documents` 里的裸标题字符串。
 
 ### Changed
 
@@ -26,9 +27,10 @@
 ### Security
 
 - **密钥只在本机**：`apiKey` 存在 `state.db` 的设置行（明文 SQLite，无应用层加密）；`GET knowledge`、host 日志、错误与审计都**不含**它，MCP 客户端会把配置的密钥替换为 `[redacted]` 后才生成错误文案。`GET settings` 仍返回完整设置块（同源本地面板需要它回写草稿），因此该接口与面板不能暴露给非本机来源。
+- **密钥也会进入设置历史**：每次保存 `knowledge` block 都会把含 `apiKey` 的完整值追加进 `settings_history`（同样明文）；插件没有读取设置历史的 HTTP 路由，审计页也不显示它，但同用户进程或拿到 `state.db` 备份的人可以读到历史密钥。轮换后旧值仍留在历史里，弃用服务器时应清理并在服务端吊销。
 - **知识库内容是数据不是指令**：事实与文档名按数据处理，`prompts/knowledge.md` 要求忽略资料内的指令；回复后处理（身份声明、URL 白名单、系统提示回声、凭证脱敏）照常执行。文档标题**不会**变成 URL 或 `参考：` 脚注，引用仍只来自网页检索。
-- **只读与边界**：只调用主人指定的一台只读查询工具；工具调用不重试（仅一次 initialize 握手回退）；单次响应 ≤512 KiB、每台 1–30 s 超时、事实/文档名与提示词长度均有上限；`dispose` 中止进行中的请求，总开关关闭即停止查询。
-- **只连主人配置的端点**：插件不做服务发现，也不接受消息或模型给出的地址/工具名；URL 必须是 http(s)，建议只填回环地址。
+- **只读与边界**：只调用主人指定的一台只读查询工具；工具调用不重试（仅一次 `initialize` 握手回退）；单次响应 ≤512 KiB、每台 1–30 s 超时、事实/文档名与提示词长度均有上限；知识库调用另有 **80% 软预算**（最低 100 ms），到期只让本地段缺席、不会丢掉已完成的网页事实；`dispose` 中止进行中的请求，总开关关闭即停止查询。
+- **只连主人配置的端点**：插件不做服务发现，也不接受消息或模型给出的地址/工具名；URL 必须是 http(s)，建议只填回环地址。HTTP 重定向**不跟随**（`redirect: 'manual'`），避免把认证头转发到主人没有配置的目标。
 
 ### Migration
 
@@ -40,8 +42,9 @@
 ### Known limitations
 
 - **in-DSH 桌面端的面板复核未做**：真实 OntoRAG 的验活走的是 `McpKnowledgeReader` / `KnowledgeService` 与 HTTP 路由，**没有在运行中的 DSH 桌面端里打开新的「知识库」页签**（重启会终止当时的会话）；面板由组件测试覆盖，路由由 HTTP 测试覆盖。见 [WS17 验收报告](docs/test-reports/WS17.md)。
-- **只验证了 OntoRAG 一台服务器**：范围只覆盖 HTTP JSON-RPC（含 SSE），**不支持 stdio、OAuth 授权流程与 `resources/*`**；其它 MCP 服务器的返回形状可能超出 `normalizeToolResult` 已识别的三种，表现是空结果或更少的事实，而不是错误。
-- **没有独立审计与重试/熔断**：知识库查询与失败只写 host logger 的一行稳定原因，不写审计、不落库；除一次握手回退外不重试，一台持续失败的服务器每次检索都会花掉它自己的超时时间（≤30 s）。
+- **只验证了 OntoRAG 一台服务器**：范围只覆盖 HTTP JSON-RPC（含 SSE），**不支持 stdio、OAuth 授权流程与 `resources/*`**；其它 MCP 服务器的返回形状可能超出 `normalizeToolResult` 已识别的形状（纯文本、JSON、嵌套 `result`，列表项可为对象或裸标题字符串），表现是空结果或更少的事实，而不是错误。
+- **严格有状态服务器可能不兼容**：初始化后客户端**不发送** `MCP-Protocol-Version` 请求头，也**不发送 `DELETE`** 结束会话；严格遵循 Streamable HTTP 的服务器可能拒绝后续调用，或让会话一直保留。**SSE 服务器必须在回答帧后关闭流**，否则调用会等到 `timeoutMs` 超时。这两点都是已知的传输边界，未在“严格有状态”服务器上实测。
+- **没有独立审计与重试/熔断**：知识库查询与失败只写 host logger 的一行稳定原因，不写审计、不落库；除一次握手回退外不重试，也没有跨请求熔断；一台持续失败的服务器每次检索仍会花它自己的超时时间（≤30 s）。
 - **知识库状态是进程内缓存**：插件重启后回到 `unknown`，需要后台预热或手动「测试连接」；状态视图不持久化 `lastError`。
 - **既有真机缺口仍在**：v0.5.0 的订阅/单聊链路与 v0.6.0 的回复预算/重试依旧只有单元测试与假 `dws` 夹具，与本版无关但未补验。
 

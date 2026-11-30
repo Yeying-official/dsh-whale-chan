@@ -43,6 +43,7 @@ import {
   type TaskExecutor,
 } from '../executor/index.ts'
 import { PLUGIN_NAME, PLUGIN_VERSION, type LogLevel } from '../shared/limits.ts'
+import { KnowledgeAwareResearch, KnowledgeService, type KnowledgeGateway } from '../knowledge/index.ts'
 import type {
   ArchiveTargetSessionsRequest,
   ArchiveTargetSessionsResult,
@@ -164,6 +165,8 @@ export interface RuntimeOverrides {
   readonly channelFactory?: (owner: ChannelOwnerIdentity) => ChannelRuntime
   readonly model?: BrainModelFactory
   readonly research?: ResearchPort
+  /** Local knowledge-base gateway; production builds one, a test replaces it. */
+  readonly knowledge?: KnowledgeGateway
   readonly executor?: TaskExecutor
   readonly sessionHost?: SessionHost
   /**
@@ -339,6 +342,8 @@ export class Runtime {
   private sessionsRef: ConversationSessions | undefined
   private archiveRef: SessionArchiveService | undefined
   private promptsRef: PromptSource | undefined
+  private knowledgeRef: KnowledgeService | undefined
+  private unsubscribeKnowledge: (() => void) | undefined
   private promptsReady = false
   private promptError: string | null = null
   private auth: ChannelAuthState | undefined
@@ -405,6 +410,16 @@ export class Runtime {
   /** The management channel surface; absent on an API-only runtime. */
   get channel(): ChannelPort | undefined {
     return this.channelPortRef ?? this.managementChannel ?? this.runningChannel
+  }
+
+  /**
+   * The local knowledge-base gateway.
+   *
+   * It is built even on an API-only runtime, because the panel owns the status,
+   * probe and search routes; a test may replace it through `overrides.knowledge`.
+   */
+  get knowledge(): KnowledgeGateway | undefined {
+    return this.overrides.knowledge ?? this.knowledgeRef
   }
 
   /** Per-conversation workspaces; constructed with the settings service. */
@@ -619,6 +634,9 @@ export class Runtime {
       await this.provisionWorkspaces()
       await this.prepareChannel()
       await this.startBackgroundWork()
+      // Warm the knowledge status cache after the host is up; a slow or broken
+      // server must never delay readiness.
+      this.refreshKnowledge()
     } catch (error) {
       await this.shutdownComponents()
       await this.releaseResources()
@@ -655,10 +673,25 @@ export class Runtime {
 
   /** Build the brain, the executor and the pipeline; never start them here. */
   private async prepareServices(): Promise<void> {
+    const logger = this.executorLogger()
+    // Knowledge is an API surface too: the panel manages it even in a process
+    // that runs without a model or a task executor, so it is built before the
+    // "brain attached" guard below.
+    this.knowledgeRef = new KnowledgeService({
+      settings: () => this.settings.current().knowledge,
+      logger,
+      now: () => this.time.now(),
+    })
+    this.unsubscribeKnowledge = this.settings.onChange((change) => {
+      if (change.block !== 'knowledge') return
+      // A changed configuration must never keep serving the previous server's
+      // status; the warm-up is fire-and-forget so a settings save cannot block.
+      this.knowledge?.invalidate()
+      void this.knowledge?.refresh()
+    })
     if (this.ctx === undefined && !this.overrides.model && !this.overrides.executor) return
     if (!this.promptsReady) return
 
-    const logger = this.executorLogger()
     this.hostRef =
       this.overrides.sessionHost ?? (this.ctx === undefined ? undefined : new DshSessionHost({ ctx: this.ctx, logger }))
 
@@ -700,9 +733,9 @@ export class Runtime {
           }))
     this.wireExecutor()
 
-    const research =
-      this.overrides.research ??
-      (this.ctx === undefined ? EMPTY_RESEARCH : new DshResearch({ web: this.ctx.web, logger }))
+    const web = this.ctx === undefined ? EMPTY_RESEARCH : new DshResearch({ web: this.ctx.web, logger })
+    const knowledge = this.overrides.knowledge ?? this.require(this.knowledgeRef, 'knowledge')
+    const research = this.overrides.research ?? new KnowledgeAwareResearch({ web, knowledge })
 
     this.pipelineRef = new Pipeline({
       engine: this.engine,
@@ -841,6 +874,11 @@ export class Runtime {
       return
     }
     if (reconcile) this.requestReconcile(0)
+  }
+
+  /** Warm the local knowledge status cache; fire-and-forget, never fatal. */
+  private refreshKnowledge(): void {
+    void this.knowledge?.refresh().catch(() => undefined)
   }
 
   private onSettingsChange(block: SettingsBlock): void {
@@ -1075,6 +1113,8 @@ export class Runtime {
   private async shutdownNow(): Promise<void> {
     this.unsubscribeSettings?.()
     this.unsubscribeSettings = undefined
+    this.unsubscribeKnowledge?.()
+    this.unsubscribeKnowledge = undefined
     this.clearRestartTimer()
     try {
       await this.channelChain
@@ -1107,6 +1147,16 @@ export class Runtime {
     } catch (error) {
       this.log('warn', `dsh-whale-chan: disposing the session host failed: ${stableReason(error)}`)
     }
+    try {
+      await this.knowledgeRef?.dispose()
+    } catch (error) {
+      this.log('warn', `dsh-whale-chan: disposing the knowledge service failed: ${stableReason(error)}`)
+    }
+    try {
+      await this.overrides.knowledge?.dispose()
+    } catch (error) {
+      this.log('warn', `dsh-whale-chan: disposing the injected knowledge gateway failed: ${stableReason(error)}`)
+    }
     this.pipelineRef = undefined
     this.modelRef = undefined
     this.executorRef = undefined
@@ -1115,6 +1165,7 @@ export class Runtime {
     this.countersRef = undefined
     this.workspacesRef = undefined
     this.promptsRef = undefined
+    this.knowledgeRef = undefined
     this.managementChannel = undefined
     this.channelPortRef = undefined
   }

@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { KnowledgeService, MAX_LAST_ERROR_CHARS } from '../src/knowledge/service.ts'
+import { McpKnowledgeReader } from '../src/knowledge/reader.ts'
+import { KnowledgeAwareResearch } from '../src/knowledge/research.ts'
 import { UnknownKnowledgeServerError } from '../src/knowledge/types.ts'
 import type { KnowledgeSettings } from '../src/shared/settings.ts'
+import { ResearchCache, research as runResearch } from '../src/brain/research.ts'
 import { fakeMcpServer, type FakeMcpServer } from './fixtures/mcp-server.ts'
 import { knowledgeServer, knowledgeSettings } from './fixtures/knowledge.ts'
+import { makeSettings } from './fixtures/brain.ts'
 
 const servers: FakeMcpServer[] = []
 const FIXED_NOW = new Date('2026-11-30T00:00:00.000Z')
@@ -204,6 +208,78 @@ describe('KnowledgeService panel search', () => {
     const service = serviceFor(() => knowledgeSettings({ servers: [knowledgeServer({ url: server.url })] }))
     const outcome = await service.search('问题', { limit: 8 }, new AbortController().signal)
     expect(outcome).toMatchObject({ degraded: false, facts: ['本地事实'], documents: ['本地手册'] })
+  })
+})
+
+describe('KnowledgeService cache identity', () => {
+  it('exposes the reader identity and changes it with the live configuration', async () => {
+    const server = await start()
+    let current = knowledgeSettings({
+      servers: [knowledgeServer({ id: 'kb-main', url: server.url })],
+    })
+    const service = new KnowledgeService({ settings: () => current, now: () => FIXED_NOW })
+    const reader = new McpKnowledgeReader({ settings: () => current, now: () => FIXED_NOW })
+    const composition = new KnowledgeAwareResearch({ knowledge: service })
+
+    // The production composition must carry a real key, not the empty fallback.
+    expect(service.cacheKey()).toBe(reader.cacheKey())
+    expect(composition.cacheKey()).toBe(service.cacheKey())
+    const base = composition.cacheKey()
+    expect(base).not.toBe('')
+
+    current = knowledgeSettings({ servers: [knowledgeServer({ id: 'kb-main', url: `${server.url}?v=2` })] })
+    expect(composition.cacheKey()).not.toBe(base)
+
+    current = knowledgeSettings({ servers: [knowledgeServer({ id: 'kb-main', url: server.url, tool: 'other_tool' })] })
+    expect(composition.cacheKey()).not.toBe(base)
+
+    current = knowledgeSettings({ servers: [knowledgeServer({ id: 'kb-main', url: server.url, maxFacts: 3 })] })
+    expect(composition.cacheKey()).not.toBe(base)
+
+    current = knowledgeSettings({ servers: [knowledgeServer({ id: 'kb-main', url: server.url, enabled: false })] })
+    expect(composition.cacheKey()).toBe('kb:off')
+
+    current = knowledgeSettings({
+      enabled: false,
+      servers: [knowledgeServer({ id: 'kb-main', url: server.url })],
+    })
+    expect(composition.cacheKey()).toBe('kb:off')
+
+    await service.dispose()
+  })
+
+  it('forces a fresh knowledge query after a configuration change instead of serving the old hit', async () => {
+    const server = await start({ toolText: JSON.stringify({ facts: ['本地事实'] }) })
+    let current = knowledgeSettings({
+      servers: [knowledgeServer({ id: 'kb-main', url: server.url, maxFacts: 5 })],
+    })
+    const service = new KnowledgeService({ settings: () => current, now: () => FIXED_NOW })
+    const composition = new KnowledgeAwareResearch({ knowledge: service })
+    const cache = new ResearchCache()
+    const researchSettings = makeSettings({ research: { cacheMinutes: 30 } }).research
+    const signal = () => new AbortController().signal
+    try {
+      const first = await runResearch('问题', researchSettings, composition, signal(), { cache, now: () => 0 })
+      expect(first).toMatchObject({ cached: false, degraded: false })
+      expect(first.knowledge?.facts).toEqual(['本地事实'])
+      expect(server.requests).toHaveLength(1)
+
+      const second = await runResearch('问题', researchSettings, composition, signal(), { cache, now: () => 0 })
+      expect(second).toMatchObject({ cached: true, degraded: false })
+      expect(second.knowledge?.facts).toEqual(['本地事实'])
+      expect(server.requests).toHaveLength(1)
+
+      // The same URL and tool with a different fact budget is a different
+      // retrieval configuration, so the cached answer must not be reused.
+      current = knowledgeSettings({
+        servers: [knowledgeServer({ id: 'kb-main', url: server.url, maxFacts: 3 })],
+      })
+      const third = await runResearch('问题', researchSettings, composition, signal(), { cache, now: () => 0 })
+      expect(third.cached).toBe(false)
+      expect(server.requests).toHaveLength(2)
+    } finally {
+      await service.dispose()
+    }
   })
 })
 

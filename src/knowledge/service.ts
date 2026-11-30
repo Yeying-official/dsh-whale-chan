@@ -107,6 +107,17 @@ export class KnowledgeService implements KnowledgeGateway {
     })
   }
 
+  /**
+   * Identity of the live knowledge configuration.
+   *
+   * Delegated to the reader so the reply cache keys on exactly the fields the
+   * retrieval policy reads (servers, URL, tool, arguments, per-server fact cap)
+   * and never on the secret or the timeout.
+   */
+  cacheKey(): string {
+    return this.reader.cacheKey()
+  }
+
   /** Last known state of every configured server; never includes an API key. */
   view(): KnowledgeView {
     const settings = this.options.settings()

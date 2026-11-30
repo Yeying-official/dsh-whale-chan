@@ -66,6 +66,14 @@ export interface KnowledgePort {
  * the reply-path port; `refresh` warms the status cache in the background.
  */
 export interface KnowledgeGateway extends KnowledgePort {
+  /**
+   * Configuration identity of the underlying reader.
+   *
+   * Production always provides one so `brain/research.ts` can key its reply
+   * cache on the live knowledge configuration instead of serving stale facts
+   * after the owner changes the URL, tool or switch.
+   */
+  cacheKey(): string
   view(): KnowledgeView
   test(serverId?: string): Promise<KnowledgeTestResult>
   searchForPanel(query: string, signal?: AbortSignal): Promise<KnowledgeSearchResult>

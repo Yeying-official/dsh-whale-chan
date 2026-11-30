@@ -232,6 +232,7 @@ export class McpKnowledgeReader {
         id: server.id,
         url: server.url.trim(),
         auth: server.auth,
+        authHeader: server.authHeader.trim(),
         tool: server.tool.trim(),
         queryArgument: server.queryArgument.trim(),
         extraArguments: server.extraArguments,

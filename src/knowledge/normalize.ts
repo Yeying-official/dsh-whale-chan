@@ -137,6 +137,14 @@ export function normalizeToolResult(result: ToolResultLike, limit: number): Norm
     }
   }
 
+  /** Lists that accept either an object row or a bare title string. */
+  const visitTitleList = (value: unknown, visit: (item: string | Record<string, unknown>) => void): void => {
+    if (!Array.isArray(value)) return
+    for (const item of value) {
+      if (typeof item === 'string' || isRecord(item)) visit(item)
+    }
+  }
+
   const visitValue = (value: unknown, depth: number): void => {
     if (depth > MAX_UNWRAP_DEPTH) return
     if (Array.isArray(value)) {
@@ -153,11 +161,19 @@ export function normalizeToolResult(result: ToolResultLike, limit: number): Norm
     visitList(value['chunks'], (item) => {
       addFact(item['text'])
     })
-    visitList(value['sources'], (item) => {
+    visitTitleList(value['sources'], (item) => {
+      if (typeof item === 'string') {
+        addDocument(item)
+        return
+      }
       addFact(item['snippet'])
       addDocument(item['title'])
     })
-    visitList(value['documents'], (item) => {
+    visitTitleList(value['documents'], (item) => {
+      if (typeof item === 'string') {
+        addDocument(item)
+        return
+      }
       addDocument(item['title'] ?? item['file_path'] ?? item['name'])
     })
     const metadata = value['metadata']

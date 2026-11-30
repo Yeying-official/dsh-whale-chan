@@ -34,6 +34,8 @@ export interface FakeMcpServerOptions {
   listError: { code: number; message: string } | undefined
   /** Return an HTTP status instead of a JSON-RPC message. */
   httpStatus: number | undefined
+  /** Answer every request with a 302 to this URL, recording that it was reached. */
+  redirectTo: string | undefined
   /** Return bytes that are not JSON at all. */
   invalidJson: boolean
   /** Return a tool result whose text is far larger than a small client budget. */
@@ -69,6 +71,7 @@ const DEFAULTS: FakeMcpServerOptions = {
   rpcError: undefined,
   listError: undefined,
   httpStatus: undefined,
+  redirectTo: undefined,
   invalidJson: false,
   oversized: false,
   toolText: '{"answer":"本地知识库的回答"}',
@@ -160,6 +163,12 @@ export async function fakeMcpServer(overrides: Partial<FakeMcpServerOptions> = {
 
     await sleep(options.delayMs)
     if (closed) return
+
+    if (options.redirectTo !== undefined) {
+      response.writeHead(302, { location: options.redirectTo, 'content-type': 'text/plain' })
+      response.end('redirect')
+      return
+    }
 
     if (options.auth !== undefined) {
       const seen = request.headers[options.auth.header.toLowerCase()]

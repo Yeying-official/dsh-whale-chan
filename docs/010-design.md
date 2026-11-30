@@ -1,6 +1,6 @@
 # 010 设计摘要
 
-> 当前状态：本文是 WS0 冻结的设计基线。实现状态以 [007 架构](007-architecture.md) 与 [005 面板](005-panel.md) 为准；WS0–WS15 已完成，当前版本 `0.5.0`（2026-11-04）。Windows 真机 T0–T4 与工作区复验在 v0.2.0 完成；v0.3.0 的人设默认/预设与 v0.4.0 的会话归档/工作区恢复由自动化测试覆盖，v0.4.0 另做了一次定向真机验活（归档 → 下一条消息）；**v0.5.0 的订阅/单聊修复只有自动化测试，未真机验收**。归档/恢复与订阅健康都不改变 DSH 兼容声明（`engines.dsh` 仍 `^0.2.1-rc.5`，`dsh.compatibility` 仍只标记 `0.2.1-rc.5`，schema 仍为 2）。
+> 当前状态：本文是 WS0 冻结的设计基线。实现状态以 [007 架构](007-architecture.md) 与 [005 面板](005-panel.md) 为准；WS0–WS17 已完成，当前版本 `0.7.0`（2026-11-30）。Windows 真机 T0–T4 与工作区复验在 v0.2.0 完成；v0.3.0 的人设默认/预设与 v0.4.0 的会话归档/工作区恢复由自动化测试覆盖，v0.4.0 另做了一次定向真机验活（归档 → 下一条消息）；v0.5.0 的订阅/单聊修复与 v0.6.0 的回复预算/重试只有自动化测试，未真机验收；v0.7.0 的本地知识库 MCP 有自动化测试与一次针对真实 OntoRAG 的定向验活，但未做 in-DSH 桌面端复核。归档/恢复、订阅健康与知识库都不改变 DSH 兼容声明（`engines.dsh` 仍 `^0.2.1-rc.5`，`dsh.compatibility` 仍只标记 `0.2.1-rc.5`，schema 仍为 2）。
 
 ## 1. 产品目标
 
@@ -119,6 +119,8 @@ approved / running ── cancel ─> cancelled
 
 检索（`research`）通过 DSH 的 `web` 能力完成，不自行拼接外部搜索 API。默认只在明确问题中检索，限制结果数、超时和缓存，并保留引用；检索失败时按“无检索结果”回复，不阻塞任务流。
 
+v0.7.0 起，本地知识库（`src/knowledge`，MCP over HTTP）是**可选的第二检索来源**：它由主人在面板显式配置（最多 3 台），与网页检索并行、互不阻塞；未配置或关闭时该功能是 no-op，回复提示词与之前逐字节一致。它只提供事实与文档标题，不提供可引用 URL，也不改变批准、发送与权限规则。
+
 ## 7. 批准只在面板
 
 批准、拒绝和取消只在 DSH Web 面板的 `whale-chan` 页面完成。钉钉侧只显示“等待批准”的状态，不提供批准按钮，也不通过聊天文本改变 Approval。
@@ -148,7 +150,7 @@ approved / running ── cancel ─> cancelled
 
 ## 10. 版本、PR 与文档同步
 
-- 包版本遵循 SemVer；当前为 `0.5.0`，管理 API 21 条，兼容的 DSH 版本写入 `dsh.compatibility.dshReleases`（归档/恢复与订阅健康都不改变该声明）。
+- 包版本遵循 SemVer；当前为 `0.7.0`，管理 API 24 条，兼容的 DSH 版本写入 `dsh.compatibility.dshReleases`（归档/恢复、订阅健康与本地知识库都不改变该声明）。
 - 分支使用 `feat/...`，提交遵循 Conventional Commits；PR 模板要求目标、方案、影响面、测试证据、风险和文档同步。
 - 任何共享合约变化必须同步：`settings.ts`、`fields.ts`、`api.ts`、`models.ts`、locale、`docs/011-settings-contract.md` 和契约测试。
 - 合并前必须有 `pnpm check`、`node scripts/check-pack.mjs` 和干净工作区；合并与安装到 profile 由人工执行，不由实现代理自动完成。

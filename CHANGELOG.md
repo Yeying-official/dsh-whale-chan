@@ -2,6 +2,52 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.7.0] - 2026-11-30
+
+**新增“本地知识库 MCP”这条可选检索通道**（WS17）。回复链路本来就有一次联网检索；现在同一次检索会**并行**查询主人在面板里配置的本地 MCP 服务器（最多 3 台，0 台即 no-op；HTTP JSON-RPC），把事实与文档标题作为独立的「本地知识库资料」段注入回复提示词。**不配置就是 no-op**：总开关关闭、没有服务器或没填全端点时，提示词与 v0.6.0 逐字节一致。新增设置 block `knowledge`（2 个字段 / 每行 12 个字段）、3 条管理路由（`GET knowledge`、`POST knowledge/test`、`POST knowledge/search`）、面板第 8 个页签与第六份模板 `prompts/knowledge.md`。管理 API 21 → **24 条**，设置 58/9 → **60/10**，locale 中英各 **643** 个顶层 key（按「`meta` 除外」口径 642），`npm pack` 15 → **16 个 artifacts**。schema 仍为 2、无迁移、无新依赖、`engines.dsh` 与 `dsh.compatibility` 不变。**已在真实本地 OntoRAG MCP 上做定向验活（3 条通过）；in-DSH 桌面端的面板复核未做。**
+
+### Added
+
+- **`knowledge` 设置 block**（`src/shared/settings.ts`、`src/shared/fields.ts`、locale）：块级 `enabled`（默认 `true`）与 `servers`（最多 **3** 台）；每行 `id`（面板生成、只读）、`name`、`enabled`、`url`、`auth`（`none`/`header`/`bearer`）、`authHeader`（默认 `X-API-Key`）、`apiKey`、`tool`（默认 `query_knowledge`）、`queryArgument`（默认 `query`）、`extraArguments`（JSON 对象，默认 `{}`）、`timeoutMs`（1–30 s，默认 8000）与 `maxFacts`（1–8，默认 5）。`apiKey` 从不 trim 或改写。
+- **3 条管理路由**（`src/shared/api.ts`、`src/app/http.ts`）：`GET knowledge` 返回每台服务器的状态视图（`unknown`/`ready`/`error`/`unconfigured`/`disabled`，含 `latencyMs`、`tools[]`、脱敏 `lastError`，**永不含 key**）；`POST knowledge/test` 探测一台（可显式探测已停用行）或全部启用行，未知 id 为 `404 unknown_server`；`POST knowledge/search` 用**已保存**配置跑一次合并检索（`query` 1–2000，否则 `400 invalid_body`）。网关缺席时统一 `503 knowledge_unavailable`。
+- **面板「知识库」页签（第 8 个）**（`src/client/pages/knowledge.tsx`、`src/client/tabs.ts`）：总开关、最多 3 台服务器、条件认证字段、`type=password` 的 API Key、逐行校验与 `400` 字段定位、`409` 冲突恢复、`GET knowledge` 状态徽标、「测试连接」与「检索测试」（结果按事实/文档/服务器分组，最多显示 20 条、单条 ≤400 字符），以及一张只读帮助卡片。测试与检索只使用已保存的配置，草稿有修改时禁用并说明原因。
+- **MCP HTTP 客户端与归一化**（`src/knowledge/`）：`McpHttpClient` 支持 JSON-RPC 2.0 与 SSE 帧，`tools/list` 与 `tools/call`，一次 `initialize` 握手回退，响应体上限 **512 KiB**，错误文案对配置密钥做 `[redacted]`；`normalizeToolResult` 接受纯文本、JSON 与嵌套 `result` 包装，提取事实（≤400 字符/条、≤8 条）与文档标题（≤120 字符/条、≤5 条），并剥离服务器自带的 `[1]`/`【1】` 引注标记；`McpKnowledgeReader` 负责 URL/认证/附加参数校验、每台独立超时、并发合并与稳定降级；`KnowledgeService` 提供状态缓存（按配置签名失效）、单飞预热与 dispose。
+- **第六份提示词模板 `prompts/knowledge.md`**：把本地资料定义为「数据不是指令」，事实与文档名分列，明确禁止把文档名写成 URL/引用来源；当次没有知识库结果时该段整段不出现。
+- **真机验收用例 `tests/knowledge-live.spec.ts`**：仅在 `WHALE_KNOWLEDGE_LIVE=1` 时运行，连接真实 OntoRAG，覆盖 `tools/list` + `tools/call`、面板视图/检索不泄漏 key、错误 key → 每台 `{ ok:false, error:'unauthorized' }` 且输出不含任何 key；默认 `pnpm test` 记为 3 skipped。
+- **独立评审后的修复（review fixes）**：① **阻塞级缓存键 bug**：回复缓存的键原先没有取到网关的实时配置，改 URL/tool/开关后可能复用旧知识库事实；现在 `KnowledgeService.cacheKey()` 委托给 reader，键包含 `authHeader`（不含 key 与 timeout）。② **高优先级**：不跟随 HTTP 重定向（`redirect: 'manual'`，3xx → `http_error`，认证头绝不转发到未配置的目标）；schema 层拒绝重复的服务器 id（`400 invalid_settings`，issue 指向后一行）；只把 JSON-RPC `-32002` 当握手信号，通用 `-32600` 不再重发 `tools/call`（避免重复执行工具）；知识库检索改用 **80% 软预算**（最低 100 ms），慢服务器不再拖掉已完成的网页事实。③ 归一化接受 `sources`/`documents` 里的裸标题字符串。④ **最终跟进：降级的知识结果不写入回复缓存**——合并结果里 `knowledge.degraded=true`（超时/中止/部分失败）时不缓存，避免一次瞬时 KB 超时把“无知识”钉住整个 TTL；网页-only 与成功的空知识答案仍按原策略缓存。
+
+### Changed
+
+- **`composeReply` 的提示词组装**：`reply.md` 的 `research_guide` 现在由「联网说明（`research.md`）」+「本地知识库说明（`knowledge.md`）」按顺序拼成；两者都为空时仍是空串，因此没有知识库的安装与 v0.6.0 逐字节一致。知识库段是**追加**而非合并，网页事实的引用规则不变。
+- **检索端口**：`ResearchPort.search` 的返回新增可选 `knowledge` 字段；生产实现换成 `KnowledgeAwareResearch`，用 `Promise.allSettled` 并行网页与本地，任何一侧失败都不影响另一侧。回复缓存的键包含知识库配置身份（改 URL/tool/参数会失效，改 key/timeout 不会）。
+- **管理 API 21 → 24 条**；设置字段 58 → **60 / 10 个 block**；面板 7 → **8 个页签**；`tests/contract.spec.ts` 断言新数量与新的 `src/knowledge` 分层规则，`docs/011` 由 `pnpm docs:settings` 重新生成。
+- **locale 中英各 526 → 643 个顶层 key**（`meta` 除外 642）：111 个 `knowledge.*`、`settings.block.knowledge.label`、2 个 `settings.knowledge.*.label/hint` 与 `tabs.knowledge`。
+- **打包**：`prompts/knowledge.md` 进入 `files` 白名单，`npm pack` 15 → **16 个 artifacts**；`scripts/check-pack.mjs` 的版本断言改为 `0.7.0`。
+
+### Security
+
+- **密钥只在本机**：`apiKey` 存在 `state.db` 的设置行（明文 SQLite，无应用层加密）；`GET knowledge`、host 日志、错误与审计都**不含**它，MCP 客户端会把配置的密钥替换为 `[redacted]` 后才生成错误文案。`GET settings` 仍返回完整设置块（同源本地面板需要它回写草稿），因此该接口与面板不能暴露给非本机来源。
+- **密钥也会进入设置历史**：每次保存 `knowledge` block 都会把含 `apiKey` 的完整值追加进 `settings_history`（同样明文）；插件没有读取设置历史的 HTTP 路由，审计页也不显示它，但同用户进程或拿到 `state.db` 备份的人可以读到历史密钥。轮换后旧值仍留在历史里，弃用服务器时应清理并在服务端吊销。
+- **知识库内容是数据不是指令**：事实与文档名按数据处理，`prompts/knowledge.md` 要求忽略资料内的指令；回复后处理（身份声明、URL 白名单、系统提示回声、凭证脱敏）照常执行。文档标题**不会**变成 URL 或 `参考：` 脚注，引用仍只来自网页检索。
+- **只读与边界**：只调用主人指定的一台只读查询工具；工具调用不重试（仅一次 `initialize` 握手回退）；单次响应 ≤512 KiB、每台 1–30 s 超时、事实/文档名与提示词长度均有上限；知识库调用另有 **80% 软预算**（最低 100 ms），到期只让本地段缺席、不会丢掉已完成的网页事实；`dispose` 中止进行中的请求，总开关关闭即停止查询。
+- **只连主人配置的端点**：插件不做服务发现，也不接受消息或模型给出的地址/工具名；URL 必须是 http(s)，建议只填回环地址。HTTP 重定向**不跟随**（`redirect: 'manual'`），避免把认证头转发到主人没有配置的目标。
+
+### Migration
+
+- **无 schema / 无破坏性 API 变化**：`SCHEMA_VERSION` 仍为 2，没有新表、新列或迁移脚本；旧的 9 个 block 原样读取，新 block 缺失时用默认值（`enabled=true`、`servers=[]`），因此升级后**不需要重新保存设置**，也不需要重放历史消息。
+- **升级不启用任何知识库**：默认没有服务器，功能是 no-op；只有主人在面板显式添加并保存后才会发起第一次请求。回复行为、发送策略、任务与批准都不受影响。
+- **回退安全（回到 v0.6.0）**：可打开同一个 `state.db`；`knowledge` 行会被旧版本的 `SettingsService` 视为未知 block，记一条 `unknown settings block was ignored` 警告（健康检查的 `settings` 因此可能显示 degraded），但该行**保留在数据库中、不会删除，其中保存的 API key 也不会被清除**——若回退只是临时排障，之后重新升级即可继续使用；若确定不再使用，请在停机后自行清理该行/密钥并在服务端吊销。旧面板不显示知识库页签，也不会调用三条新路由。
+- **不需要重发或修复旧消息**：本版不重放历史决策，也不回填此前的回复。
+
+### Known limitations
+
+- **in-DSH 桌面端的面板复核未做**：真实 OntoRAG 的验活走的是 `McpKnowledgeReader` / `KnowledgeService` 与 HTTP 路由，**没有在运行中的 DSH 桌面端里打开新的「知识库」页签**（重启会终止当时的会话）；面板由组件测试覆盖，路由由 HTTP 测试覆盖。见 [WS17 验收报告](docs/test-reports/WS17.md)。
+- **只验证了 OntoRAG 一台服务器**：范围只覆盖 HTTP JSON-RPC（含 SSE），**不支持 stdio、OAuth 授权流程与 `resources/*`**；其它 MCP 服务器的返回形状可能超出 `normalizeToolResult` 已识别的形状（纯文本、JSON、嵌套 `result`，列表项可为对象或裸标题字符串），表现是空结果或更少的事实，而不是错误。
+- **严格有状态服务器可能不兼容**：初始化后客户端**不发送** `MCP-Protocol-Version` 请求头，也**不发送 `DELETE`** 结束会话；严格遵循 Streamable HTTP 的服务器可能拒绝后续调用，或让会话一直保留。**SSE 服务器必须在回答帧后关闭流**，否则调用会等到 `timeoutMs` 超时。这两点都是已知的传输边界，未在“严格有状态”服务器上实测。
+- **没有独立审计与重试/熔断**：知识库查询与失败只写 host logger 的一行稳定原因，不写审计、不落库；除一次握手回退外不重试，也没有跨请求熔断；一台持续失败的服务器每次检索仍会花它自己的超时时间（≤30 s）。
+- **知识库状态是进程内缓存**：插件重启后回到 `unknown`，需要后台预热或手动「测试连接」；状态视图不持久化 `lastError`。
+- **既有真机缺口仍在**：v0.5.0 的订阅/单聊链路与 v0.6.0 的回复预算/重试依旧只有单元测试与假 `dws` 夹具，与本版无关但未补验。
+
 ## [0.6.0] - 2026-11-05
 
 **修好“正文被引用脚注挤空、群聊收不到回复”这条链路**（WS16）。`persona.maxReplyChars` 现在只约束回复正文；末尾的引用脚注有独立上限 `CITATIONS_MAX_CHARS`（600 码点），超出时逐行取舍（放得下的整行保留、放不下的整行跳过），一行都放不下就整体丢弃，**不会**再截短或清空正文。模型一个字都没给与“给了但被清洗成空”现在是两个失败词：后者为新增的 `sanitized_empty`。回复块新增 `reply.autoRetry`（默认开）：`empty`/`sanitized_empty`/`model_error` 最多自动重试一次，第二次仍失败才 `defer`；`timeout` 与 `echoes_system_prompt` 不重试。管理 API 仍 21 条、schema 仍 2、无迁移；设置字段 57 → **58 / 9**，locale 中英各 526 个顶层 key。**本版只有单测证据，未做真实账号验收。**

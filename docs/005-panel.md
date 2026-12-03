@@ -1,6 +1,6 @@
-# 005 面板
+﻿# 005 面板
 
-> 状态：WS6 已实现管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示；WS17 新增**「知识库」页签**（第 8 个页签），并把管理 API 增至 24 条；WS18 在目标表增加「审批模式」列与按模式的警示文案。入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 24 条冻结路由，不导入宿主实现层。
+> 状态：WS6 已实现管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示；WS17 新增**「知识库」页签**（第 8 个页签），并把管理 API 增至 24 条；WS18 在目标表增加「审批模式」列与按模式的警示文案；WS19 在设置页增加「任务成果投递」block，并在任务详情增加只读投递区块。入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 24 条冻结路由，不导入宿主实现层。
 
 面板是DSH助理**唯一的人工入口**：查看运行状态、浏览只读会话、批准/拒绝/取消/重试任务、维护目标与人设、配置本地知识库 MCP、按块修改设置、核对审计记录。它不发送钉钉消息，也不直接写数据库。
 
@@ -28,16 +28,16 @@ main(whale-chan)
 | ------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 概览   | 监控开关、通道状态、待批准/运行中/会话/启用目标计数、健康检查、最近 5 条审计、快捷入口 | `GET overview`（5s）、`GET health`（壳层 5s）、`GET tasks?status=running&limit=100`、`GET audit?limit=5`、`POST monitor/pause`                                                                          |
 | 会话   | 只读会话列表 → 消息详情；加载更早消息                                                  | `GET threads?offset&limit=20`、`GET threads/:key?before&limit=50`                                                                                                                                       |
-| 任务   | 状态筛选、任务详情、审批与动作弹窗                                                     | `GET tasks?status&offset&limit=20`、`GET tasks/:id`、`POST tasks/:id/{approve,reject,cancel,retry}`、`GET settings`（仅取 `tasks.workspaceRoot` 提示）                                                  |
+| 任务   | 状态筛选、任务详情、审批与动作弹窗、结果投递区块                                       | `GET tasks?status&offset&limit=20`、`GET tasks/:id`、`POST tasks/:id/{approve,reject,cancel,retry}`、`GET settings`（仅取 `tasks.workspaceRoot` 提示）                                                  |
 | 目标   | 目标表编辑、发现、校验、逐块保存、归档会话、订阅状态、审批模式                         | `GET targets`、`GET settings`（取 `targets` 的 revision）、`POST targets/discover`、`POST targets/validate`、`POST targets/:id/archive-sessions`、`PUT settings/targets`、`GET channel`（只读订阅状态） |
 | 人设   | 注册表驱动的表单 + 本地实时预览                                                        | `GET persona`、`PUT settings/persona`                                                                                                                                                                   |
 | 知识库 | 知识库总开关、最多 3 台 MCP 服务器、连接探测、检索测试、只读状态                       | `GET settings`、`GET knowledge`、`POST knowledge/test`、`POST knowledge/search`、`PUT settings/knowledge`                                                                                               |
-| 设置   | monitor/reply/research/tasks/models/dws/advanced 七个 block 的注册表表单               | `GET settings`、`PUT settings/:block`                                                                                                                                                                   |
+| 设置   | monitor/reply/research/tasks/delivery/models/dws/advanced 八个 block 的注册表表单      | `GET settings`、`PUT settings/:block`                                                                                                                                                                   |
 | 审计   | 时间/类型/摘要表格，加载更多                                                           | `GET audit?offset&limit=50`                                                                                                                                                                             |
 
 轮询只在概览与壳层健康徽标上启用（5s）；其余页签首次加载后手动刷新。所有请求都有 `AbortController`、15s 超时与卸载取消，卸载后不会再有状态写入。
 
-`targets`、`persona` 与 `knowledge` 有独立页签，所以设置页只渲染其余七个 block；字段顺序、类型、范围与 label/hint 全部来自 `src/shared/fields.ts` 的 `FIELDS`，没有第二份表单定义。回复 block（WS16 起）含 `autoRetry`（失败时自动重试一次，默认开）；它和其它布尔字段一样由字段表渲染，不额外写表单。知识库 block 是唯一**手写表单**的 block：服务器行是 `rows` 之外的结构化数组，字段表只能描述整块，因此行编辑器在 `src/client/pages/knowledge.tsx` 中按 `LIMITS` 与 schema 的同一组边界实现；保存仍发 `PUT settings/knowledge`，不是第二条写路径。
+`targets`、`persona` 与 `knowledge` 有独立页签，所以设置页只渲染其余**八个** block；字段顺序、类型、范围与 label/hint 全部来自 `src/shared/fields.ts` 的 `FIELDS`，没有第二份表单定义。WS19 新增的「任务成果投递」（`delivery`）就是这八个之一：`enabled`、`maxRecipients`、`maxFiles` 与 `maxFileBytes` 四个字段全部由字段表渲染，没有手写表单；总开关默认开，但只有 worker 输出清单才会发送。回复 block（WS16 起）含 `autoRetry`（失败时自动重试一次，默认开）；它和其它布尔字段一样由字段表渲染，不额外写表单。知识库 block 是唯一**手写表单**的 block：服务器行是 `rows` 之外的结构化数组，字段表只能描述整块，因此行编辑器在 `src/client/pages/knowledge.tsx` 中按 `LIMITS` 与 schema 的同一组边界实现；保存仍发 `PUT settings/knowledge`，不是第二条写路径。
 
 ## 3. 交互规则
 
@@ -60,7 +60,7 @@ main(whale-chan)
 - **批准**弹窗：工作区（可选）+ 备注（可选）。工作区留空时任务使用该会话的共用工作区（见 3.4）；非空必须是绝对路径（`C:\…`、`/…`、`\\…` 或 `~/…`），否则本地拦截。填写会覆盖并脱离共用工作区，属人工例外。提交体为 `{ approvalId?, workspace?, note? }`。
 - **重试**仅失败任务可用，提交 `{ workspace? }`；**拒绝/取消**可填理由。审批已过期时显示只读提示，批准/拒绝保持禁用。
 - 动作成功后关闭弹窗、提示、重拉详情与列表；`409`（如 `alreadyDecided`、`notAwaitingApproval`）或 `404` 会立即重拉详情纠正状态。`400 invalidWorkspace` 等错误定位到弹窗字段。
-- 详情接口当前不返回派工/结果/会话 ID；若响应中出现 `assignment.sessionId`（或顶层 `sessionId`），面板显示「打开执行会话」并调用 `uiWorkspace.openSession`，会话目录未就绪/未列出时给出本地化错误；否则明确显示「宿主未提供执行会话 ID」。
+- 详情接口返回任务、批准、最近消息与只读 `delivery`（WS19；没有投递记录时为 `null`），但不返回派工/结果/会话 ID；若响应中出现 `assignment.sessionId`（或顶层 `sessionId`），面板显示「打开执行会话」并调用 `uiWorkspace.openSession`，会话目录未就绪/未列出时给出本地化错误；否则明确显示「宿主未提供执行会话 ID」。
 
 ### 3.3 设置与 revision 冲突
 
@@ -125,6 +125,19 @@ main(whale-chan)
 
 详细的协议范围、OntoRAG 接入步骤、降级矩阵与安全边界见 [015 本地知识库 MCP](015-knowledge-mcp.md)。
 
+### 3.8 任务成果投递（WS19）
+
+任务详情在「结果」卡片下方增加一个**只读**的投递区块，数据来自 `GET tasks/:id` 的 `delivery` 字段。它只展示宿主已经写下的记录，不提供重发、删除或编辑入口。
+
+- **没有记录就完全不渲染**：任务没写清单、没成功或投递尚未入队时，`delivery` 为 `null`，页面与 v0.8.0 完全一样（不显示空区块，也不暗示“应该有一次投递”）。
+- **状态徽标**：整体状态 `done`（已完成，绿色）/ `skipped`（已跳过，中性）/ `failed`（失败，红色）。`failed` 与 `skipped` 额外显示一条说明（`role=alert` / `role=status`）：文件没有送达，或这次根本没有尝试。
+- **计数与清单**：只显示大于 0 的计数桶（已发送/未确认/失败/已失效/已跳过）；「接收人」按 `user`/`group` 徽标加名字列出，「文件」列出工作区**相对路径**；整次原因（如 `delivery_disabled`、`delivery_invalid_json`、`workspace_missing`）显示在「原因」一行。
+- **逐项表格**：每行是 (收件人, 文件, 状态, 错误)。收件人解析失败的文件列显示 `*`；错误列把稳定码翻译成中文/英文文案，未知码原样显示（来自更新宿主的码不会被吞掉）。
+- **状态语义**：`unknown` 表示通道无法证明是否送达，**不会重发**；`gone` 表示目标会话已失效，同样是失败；`skipped` 不是成功也不是失败，通常来自 `delivery.enabled=false`、清单被拒绝或 `dryRun`。
+- **错误码覆盖**：`delivery_disabled`、7 个 `delivery_*` 解析/上限码、`file_outside_workspace`、`file_missing`、`file_not_regular`、`file_too_large`、`workspace_missing`、`recipient_not_found`、`recipient_ambiguous`、`recipient_unresolved`、`send_failed`、`delivery_unproven` 都有本地化文案；`delivery_refused` 兜底未知/防御性原因。
+
+设置页的「任务成果投递」block 与这个区块是两条独立路径：前者保存 `delivery` 设置（走 `PUT settings/delivery` 与 revision），后者只读任务记录；两者都不改任务状态。
+
 ## 4. 错误、加载与空态
 
 | 情况                             | 表现                                                                                                                       |
@@ -147,7 +160,7 @@ main(whale-chan)
 
 ## 5. i18n
 
-- 全部 UI 文案来自 `ctx.locale` 的 `dshWhaleChan` 命名空间；`locale/zh.json` 与 `locale/en.json` 各 **649 个顶层 key**（含 `meta`；按「`meta` 除外」口径为 **648**），key 集合由测试强制一致。WS14 新增 25 个 key（21 个 `targets.archive.*`、`targets.workspace.actions`、3 个 `errors.archive*`）；WS15 再新增 17 个（9 个 `targets.health.*`、`targets.discover.queryPlaceholderDm`、`settings.rows.idPlaceholder.*` 2 个、`settings.rows.idHint.*` 2 个、`settings.rows.mentionOnly.*` 3 个）；WS16 再新增 2 个（`settings.reply.autoRetry.label` / `.hint`），并把 `settings.persona.maxReplyChars.hint` 从“超过后截断或重新生成”改为“只约束正文，末尾引用链接不计入”；WS17 再新增 **117 个**：111 个 `knowledge.*`（服务器卡片、状态徽标、错误文案、检索结果、帮助卡片）、`settings.block.knowledge.label`、`settings.knowledge.enabled.label/hint`、`settings.knowledge.servers.label/hint` 与 `tabs.knowledge`；WS18 再新增 **6 个**：`targets.approvalMode.manual` / `.auto-approve` / `.auto-reject`、`settings.rows.approvalMode`、`settings.rows.approvalModeApproveWarning`、`settings.rows.approvalModeRejectWarning`。
+- 全部 UI 文案来自 `ctx.locale` 的 `dshWhaleChan` 命名空间；`locale/zh.json` 与 `locale/en.json` 各 **705 个顶层 key**（含 `meta`；按「`meta` 除外」口径为 **704**），key 集合由测试强制一致。WS14 新增 25 个 key（21 个 `targets.archive.*`、`targets.workspace.actions`、3 个 `errors.archive*`）；WS15 再新增 17 个（9 个 `targets.health.*`、`targets.discover.queryPlaceholderDm`、`settings.rows.idPlaceholder.*` 2 个、`settings.rows.idHint.*` 2 个、`settings.rows.mentionOnly.*` 3 个）；WS16 再新增 2 个（`settings.reply.autoRetry.label` / `.hint`），并把 `settings.persona.maxReplyChars.hint` 从“超过后截断或重新生成”改为“只约束正文，末尾引用链接不计入”；WS17 再新增 **117 个**：111 个 `knowledge.*`（服务器卡片、状态徽标、错误文案、检索结果、帮助卡片）、`settings.block.knowledge.label`、`settings.knowledge.enabled.label/hint`、`settings.knowledge.servers.label/hint` 与 `tabs.knowledge`；WS18 再新增 **6 个**：`targets.approvalMode.manual` / `.auto-approve` / `.auto-reject`、`settings.rows.approvalMode`、`settings.rows.approvalModeApproveWarning`、`settings.rows.approvalModeRejectWarning`；WS19 再新增 **56 个**：`settings.block.delivery.label`、4 个 `settings.delivery.*` 字段的 label/hint（8 个）、`settings.unit.bytes`，以及 46 个 `tasks.delivery.*`（投递区块标题/状态/提示/计数/表头/逐项状态与 19 个稳定原因文案）。
 - 覆盖页签、按钮、字段 label/hint、空态、错误、确认、成功/失败提示、危险项说明、无障碍标签；`src/client/**` 不含中文字面量（测试扫描），英文词典不含中文。
 - 插值沿用 DSH locale 的 `{name}` 语法（如 `{status}`、`{count}`、`{block}`、`{root}`）。
 - 宿主返回的检查详情、事件类型、目标 ID 是数据而非文案，按原样显示；事件类型使用等宽字体，避免伪装成翻译。
@@ -169,7 +182,7 @@ main(whale-chan)
 2. **review 模式草稿没有面板入口**：闸门降级为 `review` 时后端只生成草稿、不自动发送；24 条冻结路由中没有 `decisions/*` 或发送动作，`GET threads/:key` 也只返回收到的消息。因此面板无法展示或确认草稿，主人需在钉钉中手动处理；扩展该能力需要新增路由与共享视图（v0.2 backlog）。
 3. **无实时推送**：概览与健康每 5s 轮询，其余页签手动刷新；没有 WebSocket 或 SSE。轮询在卸载时取消，不泄漏。
 4. **会话详情字段有限**：`MessageView` 没有「是否 @」与决策/草稿状态，v1 只展示发送者、方向、时间、正文；接口扩展后才能补齐。
-5. **任务详情字段有限**：`TaskDetail` 只有 task/approval/messages，没有派工、结果与会话 ID；面板对可选的 `assignment`/`sessionId` 做前向兼容读取，缺失时明确提示。
+5. **任务详情字段有限**：`TaskDetail` 有 task/approval/messages 与只读 `delivery`（WS19），仍没有派工、结果与会话 ID；面板对可选的 `assignment`/`sessionId` 做前向兼容读取，缺失时明确提示。
 6. **运行中任务计数**：`GET overview.counts` 没有 running 字段，面板用 `GET tasks?status=running&limit=100` 统计；达到 100 时显示「100+」，不是精确总数。
 7. **目标发现/校验依赖通道**：WS5a 未接入通道时返回 503，面板只解释不可用，不伪造结果。
 8. **草稿生命周期**：切换主页签会卸载页面并丢弃未保存草稿；同一设置页内切换 block 保留草稿。
@@ -177,6 +190,8 @@ main(whale-chan)
 10. **知识库页只调用已保存的配置**：草稿有未保存修改时不能测试或检索（按钮禁用并说明原因），不做“先用草稿试一下”的隐式写入；服务器 **ID 由面板生成且只读**（新增时建议 `mcp-N`），主人不能改名，重复 id 只可能来自载入的旧值并由校验拦下。检索结果在面板里最多 20 条，事实与文档名都按宿主上限截断；面板不展示原始 JSON 响应或服务器错误体。
 11. **知识库状态是进程内缓存**：`GET knowledge` 只显示最近一次探测/检索留下的状态，`unconfigured` 与 `disabled` 由配置推导；插件重启后状态回到 `unknown`，打开页面不会自动探测（后台预热与手动「测试连接」会）。
 12. **审批模式看不到“自动还是人工”**：目标页只负责编辑 `approvalMode`；任务详情与审计页的 `decidedBy`/actor 仍按既有映射显示 `owner`，自动批准与人工批准在 UI 上不可区分。机器可读信号只在 `approvals.decided_by`，面板尚未展示它。
+13. **投递区块只能看、不能操作**：没有逐文件重发、删除记录或“标记已处理”的入口；`unknown`/`failed`/`gone` 都不会自动重试，投递失败后需要重新发起任务。记录没有 TTL，旧任务的区块会一直保留。
+14. **投递状态不能证明送达**：`unknown` 只表示通道无法证明，面板不会把它显示成成功或失败；收件人只给名字时，只有唯一精确匹配才发送，同名/昵称差异会显示为解析失败。
 
 ## 8. 相关文档
 
@@ -194,3 +209,5 @@ main(whale-chan)
 - [WS17 测试报告](test-reports/WS17.md)
 - [WS18 PR](pr/WS18-self-dm-approval-modes.md)
 - [WS18 测试报告](test-reports/WS18.md)
+- [WS19 PR](pr/WS19-delivery.md)
+- [WS19 测试报告](test-reports/WS19.md)

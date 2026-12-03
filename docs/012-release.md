@@ -1,26 +1,26 @@
 # 012 发布
 
-> 当前状态：**v0.8.0 已收口完成**——已以 `--no-ff` 合并到 `main` `fbc0bf4`（`chore(merge): ws18 self dm and approval modes`），annotated tag `v0.8.0` 打在 `fbc0bf4` 上（本地、未 push）。WS18 已完成（自聊单通道例外、目标级审批模式、目标页面板列三个分支，集成链 `9187fb0` → `e4f3fe4` → `36b6a19` → `04a1874`）。管理 API 仍 **24 条**，schema 仍 **2**，设置仍 **60 字段 / 10 block**（`approvalMode` 是 `targets.rows` 的行内字段，不是新的叶子字段），locale 中英各 **649** 个顶层 key（较 v0.7.0 的 643 增加 6 个），`npm pack` 仍 **16 个 artifacts**，全量 **70 files（69 passed + 1 skipped）/ 1048 passed / 3 skipped**（较 v0.7.0 的 1021 passed 增加 27）。
+> 当前状态：**v0.9.0 文档与版本已收口，等待协调者合并与打 tag**——WS19 的实现提交为 `7a684db` + `b42d13e`（A：设置块、清单解析、worker 提示词、执行器剥离清单）、`d1e6529` + `30d4030`（B：`sendFile`、`deliver` effect、`DeliveryStore`、任务详情 `delivery` 视图、失败语义与队列回收）、`847434a`（C：设置页与任务详情面板、i18n）。分支 `feat/ws19-task-delivery`。管理 API 仍 **24 条**（不新增路由，`GET tasks/:id` 增加只读 `delivery` 字段），schema 仍 **2**、无迁移，设置 **64 字段 / 11 block**（新增 `delivery` block 的 4 个叶子字段），locale 中英各 **705** 个顶层 key（较 v0.8.0 的 649 增加 56），`npm pack` 仍 **16 个 artifacts**（icon 711 bytes），全量 **73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**（较 v0.8.0 的 70 files / 1048 passed 增加 3 files / 130 passed）。
 >
-> 合并坐标：`fbc0bf4`（`--no-ff` 合并 `dsh-409ab061-a28b` 到 `main`，parents `51e67d5` + `04a1874`，43 files / +1488 −361）；tag `v0.8.0`（annotated，打在 `fbc0bf4`，本地、未 push）。
+> 合并坐标：**待协调者合并后回填**（合并提交、parents、文件数/增删行、tag `v0.9.0` 都尚未产生）。本文件只记录分支内的门禁实测坐标：`feat/ws19-task-delivery`，基线 `0.8.0` 的 `fbc0bf4`，实现到 `847434a`，文档收口提交由协调者统一创建。
 >
-> 版本 `0.8.0`，日期 `2026-12-03`。`private: true`，不发布到 npm。
+> 版本 `0.9.0`，日期 `2026-12-03`。`private: true`，不发布到 npm。
 >
-> 真机：**本版未做真实账号验收**（没有真实消息往返，也没有真实任务的自动批准/拒绝）。**发布后已由用户于 2026-12-03 手动重启 DSH 桌面端并重载插件**：宿主与客户端均为 `0.8.0`，`state`/`health`/`channel` 接口通过，健康检查全 ok，自聊单订阅 `ready`，`GET targets` 四行都带 `approvalMode`，自聊单行的 `auto-approve` 被 0.8.0 的 strict 行 schema 接受（说明面板保存路径含新字段可用；未现场点击、未截图）。**真实账号的消息往返与自动任务执行仍未验证。** v0.5.0 的订阅/单聊与 v0.6.0 的回复预算/重试仍未真机验收，v0.7.0 的知识库面板页签仍未在 DSH 内复核，见 [WS18 验收报告](test-reports/WS18.md)。
+> 真机：**本版未做真实账号验收**（没有真实消息往返，也没有真实文件经由 `dws` 发出）。WS19 的任务成果外发只有单元/集成测试与 fake `dws` 夹具证据：清单解析、`deliver` effect、文件校验、收件人解析、面板投递区块与 i18n 都由测试覆盖；**真实 `dws chat +messages-send --msg-type file` 的上传、大小限制与回执字段未验证**。v0.5.0 的订阅/单聊、v0.6.0 的回复预算/重试、v0.7.0 的知识库面板、v0.8.0 的自聊单/审批模式仍未真机验收，见 [WS19 验收报告](test-reports/WS19.md)。
 >
-> 历史（v0.7.0，2026-11-30）：已以 `--no-ff` 合并到 `main` `d3fc481`（`chore(merge): ws17 local knowledge mcp`），annotated tag `v0.7.0` 打在 `d3fc481` 上（本地、未 push）；管理 API 24 条，schema 2，设置 60 / 10，测试 1021 / 70（+3 skipped），16 artifacts；知识库 HTTP 路径做过定向验活（真实 OntoRAG，3 条通过），in-DSH 面板未复核。v0.6.0（2026-11-05）实现提交 `18ac297` / `c0d4b39`，未合并、未打 tag。v0.5.0（2026-11-04）已合并到 `main` `858f6fd`，tag `v0.5.0` 已本地打（annotated，指向 `3a8c788`，本地、未 push）。更早坐标：v0.4.0 已合并到 `main` `d0ed2e6`，tag `v0.4.0` 指向 `c82027a`（本地、未 push）；归档链路的定向真机验活见 [WS14-live](test-reports/WS14-live.md)。
+> 历史（v0.8.0，2026-12-03）：已以 `--no-ff` 合并到 `main` `fbc0bf4`（`chore(merge): ws18 self dm and approval modes`），annotated tag `v0.8.0` 打在 `fbc0bf4` 上（本地、未 push）；管理 API 24 条，schema 2，设置 60 / 10，测试 1048 / 70（+3 skipped），16 artifacts；发布后由用户手动重启 DSH 并重载插件（0.8.0 接口、健康检查全 ok、自聊单订阅 ready、`GET targets` 带 `approvalMode`），但自聊单与自动审批仍无真实账号消息/任务证据。历史（v0.7.0，2026-11-30）：已以 `--no-ff` 合并到 `main` `d3fc481`（`chore(merge): ws17 local knowledge mcp`），annotated tag `v0.7.0` 打在 `d3fc481` 上（本地、未 push）；管理 API 24 条，schema 2，设置 60 / 10，测试 1021 / 70（+3 skipped），16 artifacts；知识库 HTTP 路径做过定向验活（真实 OntoRAG，3 条通过），in-DSH 面板未复核。v0.6.0（2026-11-05）实现提交 `18ac297` / `c0d4b39`，未合并、未打 tag。v0.5.0（2026-11-04）已合并到 `main` `858f6fd`，tag `v0.5.0` 已本地打（annotated，指向 `3a8c788`，本地、未 push）。更早坐标：v0.4.0 已合并到 `main` `d0ed2e6`，tag `v0.4.0` 指向 `c82027a`（本地、未 push）；归档链路的定向真机验活见 [WS14-live](test-reports/WS14-live.md)。
 
 ## 1. 发布决策
 
-| 项         | 规则                                                                                                                                                                                                          |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 版本       | `0.8.0`；`package.json`、`src/shared/limits.ts` 的 `PLUGIN_VERSION`、`scripts/check-pack.mjs` 三处一致                                                                                                        |
-| 版本真源   | `tests/contract.spec.ts` 断言 manifest 版本等于 `PLUGIN_VERSION`；`check-pack` 再断言一次                                                                                                                     |
-| 合约       | 管理 API 仍 **24 条**（本版不加路由）；设置仍 **60 字段 / 10 block**（`targets.rows[].approvalMode` 是行内字段，不新增叶子字段）；schema 仍 2；`engines` 与 `dsh.compatibility` 不变（仍只标记 `0.2.1-rc.5`） |
-| 发布渠道   | `private: true`，**不发 npm**；以本地目录或归档 bundle 安装到 DSH                                                                                                                                             |
-| 产物       | `pnpm build` 生成 `lib/`；`npm pack --dry-run` 为 **16 个 artifacts**（与 v0.7.0 相同），icon 711 bytes                                                                                                       |
-| 文档       | `docs/` 与 `CHANGELOG.md` **只在仓库/发行页**；npm 包只含 `README.md` 与运行产物，README 里的 docs 链接包内不可达                                                                                             |
-| 合并与发布 | 本版已由 `lead` 于 2026-12-03 完成 `--no-ff` 合并（`main` `fbc0bf4`）与本地 annotated tag `v0.8.0`（均未 push）；profile 安装仍未执行                                                                         |
+| 项         | 规则                                                                                                                                                                                                                                   |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 版本       | `0.9.0`；`package.json`、`src/shared/limits.ts` 的 `PLUGIN_VERSION`、`scripts/check-pack.mjs` 三处一致                                                                                                                                 |
+| 版本真源   | `tests/contract.spec.ts` 断言 manifest 版本等于 `PLUGIN_VERSION`；`check-pack` 再断言一次                                                                                                                                              |
+| 合约       | 管理 API 仍 **24 条**（本版不加路由，`GET tasks/:id` 只多一个只读 `delivery` 字段）；设置 **64 字段 / 11 block**（新增 `delivery` block 的 4 个叶子字段）；schema 仍 2；`engines` 与 `dsh.compatibility` 不变（仍只标记 `0.2.1-rc.5`） |
+| 发布渠道   | `private: true`，**不发 npm**；以本地目录或归档 bundle 安装到 DSH                                                                                                                                                                      |
+| 产物       | `pnpm build` 生成 `lib/`；`npm pack --dry-run` 为 **16 个 artifacts**（与 v0.8.0 相同），icon 711 bytes                                                                                                                                |
+| 文档       | `docs/` 与 `CHANGELOG.md` **只在仓库/发行页**；npm 包只含 `README.md` 与运行产物，README 里的 docs 链接包内不可达                                                                                                                      |
+| 合并与发布 | **未执行**：文档收口完成后由协调者统一提交、以 `--no-ff` 合并并打 annotated tag `v0.9.0`；合并坐标与 tag 待回填                                                                                                                        |
 
 ## 2. 发布门禁
 
@@ -37,52 +37,53 @@ git diff --exit-code docs/011-settings-contract.md
 git status --porcelain
 ```
 
-本次收口在 WS18 工作树（`docs/ws18`，基线 `36b6a19`）用等价的 Node 入口执行：`node <vitest>/vitest.mjs run`、`node <typescript>/bin/tsc --noEmit`、`node <prettier>/bin/prettier.cjs --check .`、`node <tsdown>/dist/run.mjs`、`node scripts/generate-settings-docs.mjs`、`node scripts/check-pack.mjs`；数字与 `pnpm check` / `pnpm format:check` 相同。期望（**数字为本分支实测，2026-12-03**）：
+本次收口在 WS19 工作树（`dsh-60606bdd-c634`，分支 `feat/ws19-task-delivery`，实现到 `847434a`）实跑：`pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm pack:check`、`pnpm format:check`、`pnpm docs:settings`；数字如下（**本分支实测，2026-12-03**）：
 
-- `pnpm check`：typecheck 0 错误、**1048 passed / 3 skipped / 70 files（69 passed + 1 skipped）** 全通过、build 成功（宿主 ESM + 客户端 CJS）；
+- `pnpm typecheck`：0 错误；
+- `pnpm test`：**73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped** 全通过（跳过的是 `tests/knowledge-live.spec.ts` 的 3 条真机用例）；
+- `pnpm build`：成功（宿主 ESM + 客户端 CJS）；
 - `pnpm format:check`：`All matched files use Prettier code style!`；
-- `check-pack`：`pack check passed: 16 artifacts, icon 711 bytes`，版本断言 `0.8.0`；
-- `pnpm docs:settings`：`wrote docs/011-settings-contract.md with 60 fields`；
-- `git diff --exit-code docs/011-settings-contract.md`：无输出（生成模板与已提交的 011 同步；任何差异都说明生成器模板落后于正文，必须先把模板改对再提交，不能靠手工改 011）；
-- `git status --porcelain`：为空。
+- `pnpm pack:check`：`pack check passed: 16 artifacts, icon 711 bytes`，版本断言 `0.9.0`；
+- `pnpm docs:settings`：`wrote docs/011-settings-contract.md with 64 fields`；
+- `git diff --exit-code docs/011-settings-contract.md`：在已提交 011 的工作区里无输出（生成模板与已提交的 011 同步；任何差异都说明生成器模板落后于正文，必须先把模板改对再提交，不能靠手工改 011）；本工作树尚未提交，因此用“再次生成后哈希不变 + 与生成器输出逐字节一致”证明稳定性，协调者提交后按原命令复核；
+- `git diff --check`：无空白错误；`git status --porcelain` 在协调者提交前不为空，这是预期的收口状态。
 
-测试数相对 v0.7.0（**1021 / 70**）增加 **27 passed**，文件数仍 70（没有新增 spec 文件）：`channel-normalize` 22 → 28（+6，自聊单例外与边界）、`brain-policy` 27 → 34（+7，`findTargetRow` / `approvalModeFor` 优先级与默认值）、`settings` 23 → 26（+3，旧行读成 `manual`、三值枚举、拒绝未知值）、`pipeline-chat` 29 → 30（+1，分类前回声短路）、`pipeline-task` 9 → 14（+5，自动批准/拒绝、过期通知、已决定静默、幂等）、`client-targets` 25 → 30（+5，列、两档警示、缺失字段按 `manual`、保存携带字段）。`api-routes` 仍 40 条，但目标夹具改为断言 `GET targets` 输出 `approvalMode`。
+测试数相对 v0.8.0（**70 files / 1048 passed**）增加 **130 passed、3 files**：新增 `delivery-manifest`（36）、`effects-delivery`（41）、`channel-file-send`（16）三个 spec；`executor-task` 45 → 54、`settings` 26 → 30、`effects` 10 → 14、`api-routes` 40 → 45、`pipeline-task` 14 → 18、`client-tasks` 12 → 20、`client-settings` 10 → 11、`client-i18n` 7 → 8、`channel-facade` 8 → 9。逐项清单见 [WS19 报告](test-reports/WS19.md)。
 
 ## 3. 版本与变更日志
 
-- [x] `package.json` → `"version": "0.8.0"`
-- [x] `src/shared/limits.ts` → `PLUGIN_VERSION = '0.8.0'`（同一常量也导出 `ApprovalMode` / `APPROVAL_MODES`）
-- [x] `scripts/check-pack.mjs` → 版本断言 `0.8.0`
-- [x] `CHANGELOG.md` → `## [0.8.0] - 2026-12-03`，含摘要、Added / Changed / Security / Migration / Known limitations；`0.7.0` 及更早段落保留
-- [x] `docs/compatibility.md` → 适用版本 `0.8.0`、最后核对 2026-12-03、§5.7 审批模式与 §5.8 自聊单（行为、默认、回退）、回退到 0.7.0 的 strict schema 后果
-- [x] `docs/PROGRESS.md` → 标题/快照时间 2026-12-03、状态段（WS18 完成、合并坐标 `fbc0bf4` 与 tag `v0.8.0`）、§1 新增 WS18 行、§2 发布门禁数字（70 / 1048 + 3、60 字段 / 24 路由、16 artifacts）
-- [x] `README.md` → v0.8.0 状态、功能表「目标级审批模式」与「自聊单」、架构计数仍 8 页签 / 24 路由 / 60 字段、安装验证版本 `0.8.0`、011 索引 60 字段、WS18 PR/报告索引、文末当前版本
-- [x] `docs/002-authorization.md` → §5.1 自聊单通道例外及边界、§7 审批模式小节、§8 设置映射
-- [x] `docs/003-execution.md` → §2 批准门：三值模式、`decide` 效果、捕获时解析、过期/已决定语义、与 HTTP 批准共用 launch
-- [x] `docs/005-panel.md` → §3.4 审批模式列、三条文案、两条按模式警示、保存语义、老宿主缺字段按 `manual`
-- [x] `docs/006-deployment.md` → §10.5 升级到 0.8.0：无需迁移、需重载插件/重启 DSH、回退注意
-- [x] `docs/007-architecture.md` → §5.1 effect 表新增 `decide`、§6.2 `findTargetRow` / `approvalModeFor`、§6.6 `TaskEffectDeps.workspaceFor`、`ApprovalActor`
-- [x] `docs/010-design.md` → §7 批准语义（默认人工、目标级自动模式是显式选择）、§10 版本 `0.8.0`
-- [x] `docs/013-security.md` → §2 人工批准控制的口径与 §7 风险表述（自动模式是显式豁免）
-- [x] `docs/011-settings-contract.md` → 由 `scripts/generate-settings-docs.mjs` 重新生成（60 字段）；生成器头部叙述更新到 WS18/v0.8.0，**未手改 011**
-- [x] `docs/pr/WS18-self-dm-approval-modes.md` → 需求、决策、文件级实现、测试证据、评审修复、兼容/回退、已知限制、合并坐标（`fbc0bf4` / `v0.8.0`）
-- [x] `docs/test-reports/WS18.md` → 实际命令、逐 spec 数字、全量结果、tsc/build/prettier/check-pack/docs-diff、覆盖矩阵、未覆盖项
-- [x] 合并坐标：`--no-ff` 合并到 `main` `fbc0bf4`（`chore(merge): ws18 self dm and approval modes`，parents `51e67d5` + `04a1874`，43 files / +1488 −361）
-- [x] 发布 tag：`v0.8.0`（annotated，打在 `fbc0bf4`，本地、未 push）
-- [x] 活体重载（发布后）：2026-12-03 由用户手动重启 DSH 桌面端并重载插件；宿主与客户端均为 `0.8.0`，`GET state` / `GET health` / `GET channel` 通过，健康检查全 ok，自聊单订阅 `ready`
-- [x] 面板保存路径（发布后）：`GET targets` 四行都带 `approvalMode`，自聊单行 `auto-approve` 被 0.8.0 的 strict 行 schema 接受（未现场点击、未截图）
-- [ ] 真机复核：真实账号自聊单一次（消息往返 + `defer(reason=echo)`）、自动批准/自动拒绝各一次（本版仍未做）
-- [ ] 发布复核人确认“真实账号的消息往返与自动任务执行仍未验证”的表述与 [WS18 报告](test-reports/WS18.md) 一致（CHANGELOG 的“未做活体验收”是 tag 时的快照，不随发布后复核回改）
+- [x] `package.json` → `"version": "0.9.0"`
+- [x] `src/shared/limits.ts` → `PLUGIN_VERSION = '0.9.0'`（同时新增 `LIMITS.delivery` 的接收人/文件/字节边界）
+- [x] `scripts/check-pack.mjs` → 版本断言 `0.9.0`
+- [x] `CHANGELOG.md` → `## [0.9.0] - 2026-12-03`，含摘要、Added / Changed / Security / Migration / Known limitations；`0.8.0` 及更早段落保留
+- [x] `docs/compatibility.md` → 适用版本 `0.9.0`、最后核对 2026-12-03、§5.9 任务成果外发（行为、默认/触发、回退到 0.8.0 的后果）、回退说明
+- [x] `docs/PROGRESS.md` → 标题/快照时间 2026-12-03、状态段（WS19 完成、合并坐标待回填）、§1 新增 WS19 行、§2 发布门禁数字（73 / 1178 + 3、64 字段 / 24 路由、16 artifacts）
+- [x] `README.md` → v0.9.0 状态、功能表「任务成果外发」、架构图 `deliver` / `DeliveryStore` / `channel.sendFile` / `TaskDetail.delivery`、安装验证版本 `0.9.0`、011 索引 64 字段、WS19 PR/报告索引、文末当前版本
+- [x] `docs/003-execution.md` → §4.1 `ExecutorResult.delivery/deliveryError`、§4.3 清单解析、§8.2 链路图、新增 §8.3「任务成果投递」
+- [x] `docs/005-panel.md` → 设置页 delivery block、任务详情投递区块（§3.8）、i18n 增量与总数、已知限制
+- [x] `docs/006-deployment.md` → §10.5 升级到 0.9.0：无迁移、需重载、回退注意、先开 dryRun 的建议
+- [x] `docs/007-architecture.md` → §5.1 effect 表新增 `deliver`、§6.11「任务成果投递」、KV 键、分层与依赖、测试索引与 v1 限制
+- [x] `docs/009-dws-protocol.md` → §5.3「文件发送」：命令形状、basename + `cwd`、不得 `--wait-delivery`、回执分类、180 s、幂等键、证据标记与未验证清单
+- [x] `docs/010-design.md` → §7.1 投递原则（批准即授权、工作区、失败可见、无清单零动作）、§8 最小权限、§10 版本 `0.9.0`
+- [x] `docs/013-security.md` → §1.3 风险表、§2 控制表、新增 §13 任务成果投递威胁模型与防护
+- [x] `docs/008-cookbook.md` → 门禁数字、测试策略、16 artifacts、新增 block 的步骤与生成器历史句注意事项
+- [x] `docs/011-settings-contract.md` → 由 `scripts/generate-settings-docs.mjs` 重新生成（64 字段）；生成器头部叙述修复为 WS17/WS18 的 60/10 与 WS19 的 64/11，**未手改 011**
+- [x] `docs/pr/WS19-delivery.md` → 需求（用户确认两点）、决策、清单格式、文件级实现、数据/合约、失败语义、安全、测试证据、三轮评审修复、兼容/回退、已知限制、合并坐标（待回填）
+- [x] `docs/test-reports/WS19.md` → 实际命令、逐 spec 数字、全量结果、tsc/build/prettier/check-pack/docs 稳定性、覆盖矩阵、未覆盖项
+- [ ] 合并坐标：`--no-ff` 合并到 `main` 与合并提交（待协调者执行后回填）
+- [ ] 发布 tag：`v0.9.0`（annotated，待协调者在合并提交上执行；本地、未 push）
+- [ ] 真机复核：真实账号跑一次任务成果投递（清单 → 文件发送 → 回执），以及面板投递区块的现场观察（本版未做）
+- [ ] 发布后活体复核：重启 DSH 并重载 0.9.0 插件，确认设置页 block 与 `GET tasks/:id` 的 `delivery` 字段（本版未做）
 
 ## 4. 安装与卸载
 
-命令与 v0.7.0 相同，本版**没有**安装方式变化（不新增 profile 步骤，不改 bundle 结构，不改依赖）。自聊单与审批模式都是安装后的**可选**配置：不添加“目标 id = 自己 userId”的单聊行、不给目标选自动模式时，行为与 v0.7.0 一致。
+命令与 v0.8.0 相同，本版**没有**安装方式变化（不新增 profile 步骤，不改 bundle 结构，不改依赖）。任务成果外发是安装后的**默认可用但不会自动触发**的能力：只有任务说明要求外发且 worker 输出清单时才会发送；不想要时把设置页「任务成果投递」的总开关关掉即可。
 
 ### 4.1 桌面端（推荐）
 
 1. 启动 DSH Desktop `0.2.1-rc.5`，打开侧栏「插件」→「添加插件」。
 2. 选择「安装第三方插件」，在「包名或地址」填本仓库的绝对路径（本地目录会以 `link:` 依赖写入 `desktop` profile）。
-3. 安装完成后按提示重启 DSH；侧栏出现「DSH助理」，面板显示 `0.8.0`。
+3. 安装完成后按提示重启 DSH；侧栏出现「DSH助理」，面板显示 `0.9.0`。
 4. 卸载/停用：「插件」→「已安装」→ 停用或卸载，重启 DSH。状态目录与工作区目录**不会**自动删除。
 
 ### 4.2 自建 profile（CLI）
@@ -99,7 +100,9 @@ dsh plugin --profile <name> remove dsh-whale-chan-assistant
 
 ### 4.3 安装后验证
 
-- `GET /whale-chan/api/state` 返回 200，版本 `0.8.0`；管理请求带 `x-whale-chan-request: 1`。
+- `GET /whale-chan/api/state` 返回 200，版本 `0.9.0`；管理请求带 `x-whale-chan-request: 1`。
+- `GET /whale-chan/api/settings` 的 `delivery` block 为 `{ enabled: true, maxRecipients: 5, maxFiles: 5, maxFileBytes: 20971520 }`（若从未保存过）；设置页出现「任务成果投递」block，可保存并回读 revision。
+- `GET /whale-chan/api/tasks/:id` 的 `delivery` 在没有投递记录时为 `null`；有记录时返回 `{ state, counts, recipients, files, items, startedAt?, finishedAt?, reason? }`，`files` 只含工作区相对路径。
 - `GET /whale-chan/api/channel` 返回 `{ state, running, targets }`；未配置目标时 `state` 为 `stopped`、`targets` 为空数组。运行时未就绪时该路由返回 `503 state_unavailable`，这是正常启动窗口。
 - `GET /whale-chan/api/targets` 的每一行带 `approvalMode`（`manual` / `auto-approve` / `auto-reject`）；未配置过目标的安装里 `targets` 为空数组，跳过这一条。
 - `GET /whale-chan/api/knowledge` 返回 `{ enabled, servers, checkedAt }`：默认 `enabled=true`、`servers=[]`、`checkedAt=null`；`GET knowledge` 的任何响应都**不含** `apiKey`。
@@ -108,13 +111,17 @@ dsh plugin --profile <name> remove dsh-whale-chan-assistant
 - 面板有**八个页签**，顺序为概览、会话、任务、目标、人设、知识库、设置、审计；「知识库」页可添加/删除服务器（最多 3 台）、保存、测试连接与检索。
 - 「设置 → 回复」块末尾出现 **「失败时自动重试一次」**（`reply.autoRetry`，默认开）；「设置 → 人设」的字数上限 hint 为“单条回复正文的最大字符数；末尾的引用链接不计入该上限”。
 - 「目标」页：表格右侧有只读「订阅」列（`GET channel` 不可用时只出提示条）；`dm` 行提示 `userId` 或 `open:<openDingtalkId>`，「仅 @」开关在非 `group` 行禁用。
+- 「设置 → 任务成果投递」块出现四个字段：总开关（默认开）、接收人上限（默认 5）、文件上限（默认 5）、单文件上限（默认 20 MiB）；保存后再次打开仍是同一组值。
+- 「任务」页的详情在有投递记录时出现只读投递区块（状态徽标、计数、接收人、相对路径文件、逐项结果），没有记录时**完全不出现**；该区块没有任何发送/重试按钮。
 - 「目标」页新增 **「审批模式」** 列：每行下拉为 人工审批 / 自动批准 / 自动拒绝，默认「人工审批」；选自动批准或自动拒绝时，该单元格下方出现对应警示（自动批准会在任务捕获后直接执行、自动拒绝会在捕获后直接拒绝，都不再人工确认）。
 - 「目标」页的「工作区」区块显示已启用目标的具体目录（`ready`）或「按会话创建」（`per-conversation`）；`ready` 行右侧有「归档会话」按钮，`per-conversation` 行没有。
 - 归档一次后 `GET /whale-chan/api/targets` 的 `workspace` 仍可用；「审计」页出现 `workspace.sessions-archived`（`actor=owner`）。
 - 「人设」页两个动作可用且**不会自动保存**：恢复默认只清草稿，载入预设只填草稿；写入仍需点保存。
 - `cordis.patch.yml` 已生效：面板出现，两套 preset 行 active（日志无 `agent-preset/not-found`）。
 
-> v0.8.0 的自聊单与自动审批**没有真实账号证据**：它们只由单元/集成测试覆盖（`channel-normalize`、`pipeline-chat`、`pipeline-task`、`client-targets`）。**发布后（2026-12-03）已由用户手动重启 DSH 并重载插件**：`GET state` 返回 `0.8.0`、健康检查全 ok、自聊单订阅 `ready`，`GET targets` 的 `approvalMode` 证明面板保存路径可用；上面列的是安装后**应当看到**的形态，面板下拉与警示文案本身仍未现场点击观察。真实账号的消息往返与自动任务派工仍未验证，详见 [WS18 验收报告](test-reports/WS18.md)。
+> v0.9.0 的任务成果外发**没有真实账号证据**：清单解析、投递 effect、文件校验、收件人解析与面板区块只由单元/集成测试与 fake `dws` 覆盖（`delivery-manifest`、`effects-delivery`、`channel-file-send`、`executor-task`、`pipeline-task`、`client-tasks`）。上面列的是安装后**应当看到**的形态；本版**没有**在运行中的 DSH 桌面端重载插件，也没有用真实账号发送过文件。真实 `dws` 文件上传、大小限制与回执字段都未验证，详见 [WS19 验收报告](test-reports/WS19.md)。
+>
+> v0.8.0 的自聊单与自动审批**没有真实账号证据**：它们只由单元/集成测试覆盖（`channel-normalize`、`pipeline-chat`、`pipeline-task`、`client-targets`）。**发布后（2026-12-03）已由用户手动重启 DSH 并重载插件**：`GET state` 返回 `0.8.0`、健康检查全 ok、自聊单订阅 `ready`，`GET targets` 的 `approvalMode` 证明面板保存路径可用；真实账号的消息往返与自动任务派工仍未验证，详见 [WS18 验收报告](test-reports/WS18.md)。
 >
 > v0.7.0 的知识库验活走的是 `McpKnowledgeReader` / `KnowledgeService` 与 HTTP 路由（真实 OntoRAG，3 条通过），**没有在运行中的 DSH 桌面端里打开「知识库」页签复核**。面板显示页签只证明 bundle 安装成功，页签本身由 `tests/client-knowledge.spec.tsx` 覆盖。
 >
@@ -127,7 +134,7 @@ pnpm build
 npm pack --dry-run --json --ignore-scripts
 ```
 
-16 个 artifacts（与 v0.7.0 相同；列表自 v0.7.0 新增 `prompts/knowledge.md` 后未变）：
+16 个 artifacts（与 v0.8.0 相同；列表自 v0.7.0 新增 `prompts/knowledge.md` 后未变；WS19 没有新增打包文件，`src/shared/delivery.ts` 打进 `lib/index.js`）：
 
 ```text
 package.json
@@ -155,27 +162,31 @@ locale/en.json
 
 真机只允许在测试群进行，按级别放行；每级失败都停在该级，不跳级。
 
-**v0.8.0 不重跑 T0–T4；本版新增的自聊单与审批模式都还缺真实账号证据（消息往返、自动派工/拒绝）。** 运行中的插件已于 2026-12-03 由用户手动重启并重载，接口与健康检查通过（见 §9），但还没有真实消息经过它；自动化证据见 [WS18 报告](test-reports/WS18.md)；v0.7.0 的知识库定向验活与 v0.4.0 的归档验活是历史结论，本版没有复跑。
+**v0.9.0 不重跑 T0–T4；本版新增的任务成果外发还缺真实账号的文件发送证据。** 运行中的插件**没有**在 2026-12-03 为 0.9.0 重载，自动化证据见 [WS19 报告](test-reports/WS19.md)；v0.8.0 的活体重载与 v0.7.0 的知识库定向验活是历史结论，本版没有复跑。
 
-| 级别           | 目标                                   | 本版处理                                                                                                                                                                                        | 证据/通过标准                                                                                      |
-| -------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| T0–T2          | 认证/发现、目标校验、单条发送          | 不重跑（通道发送逻辑未改；只改了入站 self 过滤）                                                                                                                                                | [WS8 报告](test-reports/WS8-live.md)；v0.5.0 的订阅/单聊待补验见 [WS15 报告](test-reports/WS15.md) |
-| T3             | 群内 @ 自动回复                        | 不重跑分类/策略（本版未改）                                                                                                                                                                     | [WS8 报告](test-reports/WS8-live.md)                                                               |
-| T4             | 任务批准与执行                         | 不重跑（执行器未改；自动模式复用同一条批准/派工链路）                                                                                                                                           | 同 v0.5.0；批准备注与 `decided_by` 由自动化测试覆盖                                                |
-| 自聊单         | 主人本人账号给自己发消息，能收到回复   | **未做**：插件已重载（2026-12-03），但没有真实账号给本人单聊发消息，回声 `defer(reason=echo)` 未在真实事件上观察；由 `channel-normalize` / `pipeline-chat` 覆盖                                 | [WS18 报告](test-reports/WS18.md) §5                                                               |
-| 审批模式       | 自动批准派工、自动拒绝、过期通知       | **未做**：插件已重载，但没有真实任务触发 `decide`，自动批准派工、自动拒绝与 `approvals.decided_by` 落库均未在真实库确认；由 `pipeline-task` / `brain-policy` 覆盖                               | [WS18 报告](test-reports/WS18.md) §5                                                               |
-| 知识库（HTTP） | 真实 MCP：探测、检索、错误 key、不泄漏 | 历史（v0.7.0，2026-11-30）：`tools=14`、`toolFound=true`、探测 54 ms、检索 416 ms、面板 338 ms、`facts` 非空、`documents=0`、`degraded=false`；错误 key → 每台 `unauthorized`；任何输出不含 key | [WS17 报告](test-reports/WS17.md)                                                                  |
-| 知识库（面板） | in-DSH 打开「知识库」页签并保存/测试   | 历史遗留，仍未做（重启会终止运行中的会话）                                                                                                                                                      | [WS17 报告](test-reports/WS17.md) §4                                                               |
-| 回复预算/重试  | v0.6.0 遗留项                          | 未验收（沿用 v0.6.0 的待办）                                                                                                                                                                    | [WS16 报告](test-reports/WS16.md)                                                                  |
-| 订阅/单聊      | v0.5.0 遗留项                          | 未验收（沿用 v0.5.0 的待办）                                                                                                                                                                    | [WS15 报告](test-reports/WS15.md)                                                                  |
-| 归档/恢复      | 归档当前回复器后下一条消息换会话       | 沿用 v0.4.0 的定向真机验活                                                                                                                                                                      | [WS14-live](test-reports/WS14-live.md)                                                             |
-| 人设默认/预设  | 空默认、`whale-maid` 预设、面板        | 沿用 v0.3.0 的重载核对                                                                                                                                                                          | [WS12 报告](test-reports/WS12-persona.md)                                                          |
+| 级别           | 目标                                    | 本版处理                                                                                                                                                                                        | 证据/通过标准                                                                                      |
+| -------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| T0–T2          | 认证/发现、目标校验、单条文本发送       | 不重跑（文本发送逻辑未改）；文件发送是新增路径，见下一行                                                                                                                                        | [WS8 报告](test-reports/WS8-live.md)；v0.5.0 的订阅/单聊待补验见 [WS15 报告](test-reports/WS15.md) |
+| T3             | 群内 @ 自动回复                         | 不重跑分类/策略（本版未改）                                                                                                                                                                     | [WS8 报告](test-reports/WS8-live.md)                                                               |
+| T4             | 任务批准与执行                          | 不重跑（执行器运行逻辑未改；新增的是成功后的清单解析与投递）                                                                                                                                    | 同 v0.5.0；清单解析由 `executor-task` 覆盖                                                         |
+| 任务成果外发   | 真实任务写清单 → 文件经 `dws` 发到人/群 | **未做**：没有真实账号发送过文件，`--msg-type file` 的上传、大小限制与回执字段都未在真机确认；由 `delivery-manifest` / `effects-delivery` / `channel-file-send` 与 fake `dws` 覆盖              | [WS19 报告](test-reports/WS19.md) §5                                                               |
+| 投递面板区块   | 有记录时显示、无记录时不显示、失败可视  | **未做**：没有在运行中的 DSH 桌面端重载 0.9.0 观察；由 `client-tasks` / `api-routes` 覆盖                                                                                                       | [WS19 报告](test-reports/WS19.md) §5                                                               |
+| 自聊单         | 主人本人账号给自己发消息，能收到回复    | 历史（v0.8.0）：未做真实账号消息往返；插件已于 2026-12-03 重载，但本版未复跑                                                                                                                    | [WS18 报告](test-reports/WS18.md) §5                                                               |
+| 审批模式       | 自动批准派工、自动拒绝、过期通知        | 历史（v0.8.0）：未做真实任务触发 `decide`；由 `pipeline-task` / `brain-policy` 覆盖                                                                                                             | [WS18 报告](test-reports/WS18.md) §5                                                               |
+| 知识库（HTTP） | 真实 MCP：探测、检索、错误 key、不泄漏  | 历史（v0.7.0，2026-11-30）：`tools=14`、`toolFound=true`、探测 54 ms、检索 416 ms、面板 338 ms、`facts` 非空、`documents=0`、`degraded=false`；错误 key → 每台 `unauthorized`；任何输出不含 key | [WS17 报告](test-reports/WS17.md)                                                                  |
+| 知识库（面板） | in-DSH 打开「知识库」页签并保存/测试    | 历史遗留，仍未做（重启会终止运行中的会话）                                                                                                                                                      | [WS17 报告](test-reports/WS17.md) §4                                                               |
+| 回复预算/重试  | v0.6.0 遗留项                           | 未验收（沿用 v0.6.0 的待办）                                                                                                                                                                    | [WS16 报告](test-reports/WS16.md)                                                                  |
+| 订阅/单聊      | v0.5.0 遗留项                           | 未验收（沿用 v0.5.0 的待办）                                                                                                                                                                    | [WS15 报告](test-reports/WS15.md)                                                                  |
+| 归档/恢复      | 归档当前回复器后下一条消息换会话        | 沿用 v0.4.0 的定向真机验活                                                                                                                                                                      | [WS14-live](test-reports/WS14-live.md)                                                             |
+| 人设默认/预设  | 空默认、`whale-maid` 预设、面板         | 沿用 v0.3.0 的重载核对                                                                                                                                                                          | [WS12 报告](test-reports/WS12-persona.md)                                                          |
 
-v0.8.0 下次真机窗口建议按这个顺序补验（不要把结果提前写成既成事实）：
+v0.9.0 下次真机窗口建议按这个顺序补验（不要把结果提前写成既成事实）：
 
-1. **自聊单**：在目标页新增 `dm` 行，id 填主人的 `userId`（不要用 `open:` 形态），启用；用主人账号给这个单聊发一条普通消息，确认收到回复，并确认助手自己的回复回到会话后只留下 `defer(reason=echo)` 的决策、没有分类调用。
-2. **审批模式**：把测试群目标行改为 `auto-approve` 保存，发一条可执行任务，确认任务从 `awaiting-approval` 直接进入执行，`approvals.decided_by = 'approval-mode'`、审计 actor 仍是 `owner`；再改为 `auto-reject`，确认新任务被立即拒绝。验完把目标行改回 `manual`。
-3. 其它级别沿用历史结论；补验前先备份 `stateDir`，只在测试群执行。
+1. **演练模式看清单**：打开 `advanced.dryRun`，发一条明确要求“把报告发给某人”的任务，确认 worker 写了 `whale-delivery` 清单、任务详情出现投递区块且状态为 `skipped`（文件发送被 dry run 跳过），群回复里**没有** JSON 块。验完关掉 dryRun。
+2. **真实文件发送**：给一个测试群目标或主人自己的单聊发同样的任务，确认文件以一条消息一个文件发出、收件人正确、任务详情显示 `done`、审计有 `delivery.sent`；记录 `dws` 的真实回执字段（尤其是否仍带 `openMessageId`/`deliveryStatus`）。
+3. **失败路径**：让清单指向一个不存在或超出工作区的文件，确认整次投递显示 `failed`、任务仍是 `succeeded`、群回复照常；确认没有文件被发出。
+4. **无清单对照**：发一条不要求外发的任务，确认任务详情没有投递区块、没有 `deliver` effect、没有新增记录。
+5. 其它级别沿用历史结论；补验前先备份 `stateDir`，只在测试群或自己的单聊执行。
 
 历史：v0.7.0 知识库验活的命令形状（**本版不重跑**，**不含密钥**；`WHALE_KNOWLEDGE_KEY_FILE` 指向部署机上的 key 文件，文件内容形如 `{"keys":[{"key":"…"}]}`，两者都不要提交或写进报告）：
 
@@ -197,15 +208,15 @@ node node_modules/vitest/vitest.mjs run tests/knowledge-live.spec.ts
 
 记录要求：
 
-- 证据写入 `docs/test-reports/WS18.md`；真机验收完成后在**同一文件**追加“真机结论”小节（不要改写成既成事实）。日期、DSH 版本、`dws` 版本、OS、Node、目标类型（不要写真实群名/账号）、命令、脱敏输出与结论齐全；自聊单证据不要贴主人的 `userId`，用占位符代替。
+- 证据写入 `docs/test-reports/WS19.md`；真机验收完成后在**同一文件**追加“真机结论”小节（不要改写成既成事实）。日期、DSH 版本、`dws` 版本、OS、Node、目标类型（不要写真实群名/账号）、命令、脱敏输出与结论齐全；文件投递证据不要贴真实收件人 id 或工作区绝对路径，用占位符与相对文件名代替。
 - 知识库证据（历史 v0.7.0）只记录延迟、事实数、文档数与 ≤120 字符的预览；错误 key 用伪造值；key 文件路径与真实 key 都不进入输出。
 - 截图必须裁掉真实群名、成员昵称、账号 id 与消息正文；本版未新增浏览器截图，页面行为由组件测试覆盖。
-- 验收后把测试群目标设为 `enabled=false`（保留该行与工作区），让通道回到 `idle: no enabled targets`；审批模式目标改回 `manual`；知识库若只用于验活，验完把总开关或该行 `enabled` 关掉即可（配置与 key 保留在 `state.db`）。
-- v0.5.0/v0.6.0 需要补的历史真机清单不变：① 单聊订阅与单聊出站回复；② 长引用正文完整、脚注最多 3 条且没有被截半；③ 可重试失败只重试一次后 `defer`，`decisions.attempts` +1；④ 关掉 `reply.autoRetry` 后同样的失败直接 `defer`。补验前先备份 `stateDir`，只在测试群执行。
+- 验收后把测试群目标设为 `enabled=false`（保留该行与工作区），让通道回到 `idle: no enabled targets`；审批模式目标改回 `manual`；投递验完把 `delivery.enabled` 按需关掉或保留，但不要留下指向真实工作区外的清单；知识库若只用于验活，验完把总开关或该行 `enabled` 关掉即可（配置与 key 保留在 `state.db`）。
+- v0.8.0 的历史真机待办（自聊单消息往返、自动批准/拒绝）与 v0.5.0/v0.6.0 的历史待办不变：① 单聊订阅与单聊出站回复；② 长引用正文完整、脚注最多 3 条且没有被截半；③ 可重试失败只重试一次后 `defer`，`decisions.attempts` +1；④ 关掉 `reply.autoRetry` 后同样的失败直接 `defer`。补验前先备份 `stateDir`，只在测试群执行。
 
-## 7. 打 tag（已执行）
+## 7. 打 tag（待执行）
 
-`v0.8.0` 的合并与 tag 已由发布负责人（`lead`）于 2026-12-03 执行：`--no-ff` 合并到 `main` `fbc0bf4`，annotated tag `v0.8.0` 打在该提交上（本地、未 push）。
+`v0.9.0` 的合并与 tag **尚未执行**，由协调者在文档收口提交后统一完成。命令形状与 v0.8.0 相同：
 
 ```bash
 # 最终门禁（干净工作区）
@@ -215,15 +226,13 @@ node scripts/check-pack.mjs
 git status --porcelain
 
 # annotated tag（合并提交产生后执行）
-git tag -a v0.8.0 -m "v0.8.0: self dm channel exception and per-target approval modes"
-git show --stat v0.8.0
+git tag -a v0.9.0 -m "v0.9.0: task result delivery through dws file sends"
+git show --stat v0.9.0
 ```
 
-本版实际执行的就是这条命令；tag 对象为 annotated，tagger 2026-12-03 +0800，本地未 push。
-
-- **`v0.8.0` 已打 annotated tag**（本地、未 push）：合并提交与 tag 坐标均为 `fbc0bf4`（见文首与 §3）。
-- 实现提交：WS18-A（自聊单通道例外与回声短路）`9810cca`、`80d6477`、`07dba8e`，集成合并 `9187fb0`；WS18-B（审批模式后端）`c53b715`、`75054fb`、`392c5f6`、`305f66b`，集成合并 `e4f3fe4`；WS18-C（面板列）`409f6b6`、`936486f`、`e954d80`，集成合并 `36b6a19`。
-- tag 指向的提交包含版本 bump、CHANGELOG、compatibility、PROGRESS、README、002/003/005/006/007/010/013、011 生成结果与 WS18 报告/PR。
+- **`v0.9.0` 待打 annotated tag**（本地、未 push）：合并提交、parents、文件数/增删行与 tag 坐标都待协调者回填（见文首）。
+- 实现提交：WS19-A `7a684db`（设置块与清单合约）、`b42d13e`（CommonMark 围栏解析）；WS19-B `d1e6529`（文件发送与 `deliver` effect）、`30d4030`（恢复与可见性加固）；WS19-C `847434a`（设置页与任务详情面板、i18n）。
+- 待 tag 指向的提交应包含版本 bump、CHANGELOG、compatibility、PROGRESS、README、003/005/006/007/008/009/010/012/013、011 生成结果与 WS19 报告/PR。
 - 打 tag 后如需归档，再执行 `npm pack --ignore-scripts`；产物不入库（`.gitignore` 已忽略 `*.tgz`）。
 
 ## 8. 回滚
@@ -233,25 +242,25 @@ git show --stat v0.8.0
 1. **停用/卸载 bundle**：DSH 桌面端「插件」→ 已安装 → 停用或卸载，重启 DSH；侧栏入口消失，面板路由不再挂载。
 2. **保留状态目录**：不要卸载时顺手删 `~/.dsh-whale-chan`。其中是消息、任务、批准、审计与设置历史，删除不可恢复；会话工作区默认也在其下的 `workspaces/`。
 3. **备份**：停机后等 `state.db-wal` 消失（或已合并），复制整个 `stateDir`（含 `workspaces/`）；在线备份用 `sqlite3 state.db ".backup '<backup>.db'"`。
-4. **回退版本（回到 v0.7.0）**：重新安装上一个已知可用版本。0.8.0 **没有 schema 变更**（仍是 2），v0.7.0 可以打开同一个库；但 v0.7.0 的目标行 schema 是 strict，会把 `approvalMode` 当成未知字段，于是**整个 `targets` block 在内存中回退默认值（`rows=[]`）**，`SettingsService` 记一条“存储值不再匹配 schema，默认值生效”的 warning（健康检查的 `settings` 可能因此显示 degraded）。**回退前先记录目标行；回退期间不要重新保存目标块**——那会用空行覆盖数据库里的真实配置。库里的行不会被删除，重新升级到 0.8.0 即可恢复。
-5. **回退后的行为差异**：自聊单重新被 self 过滤（主人自己账号发的消息全部丢弃）；分类前的回声短路消失（回声仍会在 `compose` 被兜底丢弃，但每个回合会多花一次分类调用）；面板少「审批模式」一列，且 v0.7.0 的 strict schema 不接受该字段。回退期间尚未执行的 `decide` effect 因为没有处理器而停在 `waiting`——重新升级后仍会按**捕获时**的模式裁决，但 handler 只接受 `awaiting-approval`，主人已在面板决定过的任务会被静默跳过；不想让它执行就在回退前先处理该任务。消息、任务、批准、审计、归档与会话 generation 都不受影响。
-6. **回退到更早版本**：v0.6.0 及更早同样能打开同一个库（schema 仍 2），但 `targets` block 同样会因 strict schema 回退默认值，规则同第 4 条；回到 v0.6.0 还会把 `knowledge` block 视为未知 block（该行保留、API key 不清除，见 [兼容矩阵](compatibility.md) §5.6）；回到 v0.3.0 时 `session.*-generation` 行不被识别，会按 `g0` 解析会话，已被 v0.4.0+ 归档的 `g0` 会话会被归档闸门挡住。优先只在未归档过的工作区继续使用。
+4. **回退版本（回到 v0.8.0）**：重新安装上一个已知可用版本。0.9.0 **没有 schema 变更**（仍是 2），v0.8.0 可以打开同一个库；新增的 `delivery` 设置行对 v0.8.0 是**未知 block**，会被忽略并记一条 warning（健康检查的 `settings` 可能因此显示 degraded），但**行保留、不会被清除**；回退期间不要重新保存设置。已经发出的文件不能撤回。
+5. **回退后的行为差异**：成果投递完全停止（v0.8.0 没有 `deliver` handler 与 `channel.sendFile`），任务成功后不会再发文件；已经排队的 `deliver` effect 会停在 `waiting`（v0.8.0 不认识这个 kind），重新升级到 0.9.0 后会按 KV 里的摘要与槽位幂等继续，已发送的不会重发。**清单剥离也消失**：如果 worker 仍写出了 `whale-delivery` 块（任务原文要求它输出 JSON 时可能发生），v0.8.0 的执行器不会剥离，JSON 会留在 `summary` 并可能进入群回复。v0.9.0 已经写入的任务结果在回退前已剥离，不受影响；面板也少投递区块。消息、任务、批准、审计、归档与会话 generation 都不受影响。
+6. **回退到更早版本**：v0.7.0 及更早同样能打开同一个库（schema 仍 2），但 `targets` block 会因 strict schema 回退默认值（`approvalMode` 是未知字段，规则同 v0.8.0 的回退说明）；回到 v0.7.0 还会把 `knowledge` 视为可用、把 `delivery` 视为未知 block（行保留、文件投递停止，见 [兼容矩阵](compatibility.md) §5.6/§5.9）；回到 v0.3.0 时 `session.*-generation` 行不被识别，会按 `g0` 解析会话，已被 v0.4.0+ 归档的 `g0` 会话会被归档闸门挡住。优先只在未归档过的工作区继续使用。
 7. **恢复**：把备份放回一个没有 `.lock` 的目录；确认没有进程占用后再启动。
-8. **通知**：在发布记录与 CHANGELOG 中写明回滚原因、影响版本与数据处置（尤其是“回退到 v0.7.0 会让 `targets` 在内存中回退默认值、回退期间不要重新保存目标块”这一点，避免误以为目标配置已经丢失）。
+8. **通知**：在发布记录与 CHANGELOG 中写明回滚原因、影响版本与数据处置（尤其是“回退到 v0.8.0 会让成果投递停止、已排队的 `deliver` 停在 `waiting`，且清单不再被剥离、JSON 可能进入群回复”这一点，避免误以为投递会继续或历史记录已丢失）。
 
 ## 9. 发布后验证
 
-- **2026-12-03 发布后活体复核（只读）**：用户手动重启 DSH 桌面端并重载插件；`GET state` → 200 `version 0.8.0`、`startedAt 2026-12-03T05:39:35.403Z`；`GET health` → 200 `status: ok`（settings 全部 block 从 `state.db` 载入、database schema v2、channel ready / 1 target、effects 0 pending / 0 dead、auth 有效、executor idle）；`GET channel` → `ready`、`running: true`，自聊单 `restarts: 0`；`GET targets` 四行都带 `approvalMode`，自聊单行 `auto-approve`。**仍未验证**：真实账号的消息往返（自聊单收发与回声）、自动批准/自动拒绝的真实任务执行，以及面板下拉/警示的现场交互。
-- 面板显示版本 `0.8.0`，健康检查全绿或仅 channel idle（未配置目标）；页签为 8 个。
-- `GET /whale-chan/api/state` 版本 `0.8.0`；`API_ROUTES` 仍为 24 条（本版不加路由）。
-- `GET /whale-chan/api/targets` 的每一行带 `approvalMode`，默认 `manual`；PUT 一个未知模式返回 `400 invalid_settings`，issue 指向 `targets.rows.N.approvalMode`。
-- 「目标」页出现「审批模式」列；切到自动批准/自动拒绝时下方出现对应警示，保存后 `GET /whale-chan/api/settings` 的 `targets.rows[]` 保留该值。
-- 自聊单（真实账号）：给本人 `userId` 单聊发一条消息能收到回复；助手自己的回复回来时留下 `defer(reason=echo)`，`effects` 中没有多余的分类调用。
-- 审批模式（真实任务）：`auto-approve` 下任务直接进入执行，`approvals.decided_by = 'approval-mode'`，审计 actor 仍为 `owner`；`auto-reject` 下任务立即被拒绝；模式在捕获后改设置不影响已捕获任务。
-- `GET /whale-chan/api/knowledge` 返回 `{ enabled, servers, checkedAt }` 且**不含 `apiKey`**；`POST knowledge/test` 对一个未配置的 id 返回 `404 unknown_server`（v0.7.0 回归）。
-- `GET /whale-chan/api/settings` 的 `knowledge` block 为 `{ enabled: true, servers: [] }`（若未配置）；`PUT settings/knowledge` 带错 revision 为 `409 settings_conflict`，未知字段为 `400 invalid_settings`（v0.7.0 回归）。
-- 检查 `state.db` 的 schema 仍为 2、`effects` 无 dead 行；`approvals.decided_by` 列仍是 TEXT，允许 `approval-mode`。
+**v0.9.0 尚未做发布后活体复核**（插件没有为 0.9.0 重载）。协调者打 tag 并安装后，按下面清单核对；在完成前不要把它写成既成事实：
+
+- 面板显示版本 `0.9.0`，健康检查全绿或仅 channel idle（未配置目标）；页签仍为 8 个。
+- `GET /whale-chan/api/state` 版本 `0.9.0`；`API_ROUTES` 仍为 24 条（本版不加路由）。
+- `GET /whale-chan/api/settings` 的 `delivery` block 为默认 `{ enabled: true, maxRecipients: 5, maxFiles: 5, maxFileBytes: 20971520 }`；`PUT settings/delivery` 带错 revision 为 `409 settings_conflict`，未知字段为 `400 invalid_settings`；「设置」页出现「任务成果投递」block。
+- 一个没有清单的任务结束后，`GET /whale-chan/api/tasks/:id` 的 `delivery` 为 `null`、详情页没有投递区块、`effects` 中没有 `deliver` 行——这是默认路径。
+- 一个带清单的任务结束后，`delivery` 返回摘要且 `files` 只有相对路径；`state.db` 的 schema 仍为 2，`kv` 表出现 `delivery.item:*` / `delivery.task:*`。
+- 检查 `effects` 无 dead 行；若打开过 `dryRun`，投递应为 `skipped` 且没有 spawn `dws`。
 - 记录发布日期、tag、安装来源与验证人；更新 `docs/PROGRESS.md` 的发布坐标。
+
+历史（v0.8.0，2026-12-03 发布后活体复核，只读）：用户手动重启 DSH 桌面端并重载插件；`GET state` → 200 `version 0.8.0`；`GET health` → 200 `status: ok`（settings 全部 block 从 `state.db` 载入、database schema v2、channel ready / 1 target、effects 0 pending / 0 dead）；`GET channel` → `ready`；`GET targets` 四行都带 `approvalMode`。**仍未验证**：真实账号的消息往返（自聊单收发与回声）与自动批准/自动拒绝的真实任务执行。
 
 ## 相关文档
 
@@ -275,6 +284,8 @@ git show --stat v0.8.0
 - [WS17 PR](pr/WS17-knowledge-mcp.md)
 - [WS18 验收报告](test-reports/WS18.md)
 - [WS18 PR](pr/WS18-self-dm-approval-modes.md)
+- [WS19 验收报告](test-reports/WS19.md)
+- [WS19 PR](pr/WS19-delivery.md)
 - [WS12 人设报告](test-reports/WS12-persona.md)
 - [WS9/WS10 真机报告](test-reports/WS9-10.md)
 - [WS8 真机报告](test-reports/WS8-live.md)

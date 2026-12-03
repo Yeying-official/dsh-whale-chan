@@ -1,6 +1,6 @@
 # 009 DWS 协议（个人授权通道）
 
-> 当前状态：WS2 实现完成；WS15 补齐服务端拒绝的可观测性、单聊发现与 `open:` 出站规则。本文描述 `src/channel` 如何调用本机 `dws`（v1.0.66 help 实测契约 + 实现），并逐项标注证据等级。
+> 当前状态：WS2 实现完成；WS15 补齐服务端拒绝的可观测性、单聊发现与 `open:` 出站规则；WS19 增加任务成果的文件发送（`+messages-send --msg-type file`）。本文描述 `src/channel` 如何调用本机 `dws`（v1.0.66 help 实测契约 + 实现），并逐项标注证据等级。
 >
 > 证据标记：
 >
@@ -229,6 +229,32 @@ dws chat +messages-send --as user --ai-tag --idempotency-key <key> --wait-delive
 
 **重复 key 的语义（T2 实测）**：同一幂等键第二次发送时，dws 返回 exit 1 与 `{"error":{"category":"api","server_error_code":"CONFLICT_ERROR","reason":"business_error","message":"Request is repeated with uuid '<key>'"}}`。这证明第一次请求已被受理，不是失败也不是新的发送；通道映射为 `unknown`（detail=`duplicate idempotency key`），上层不得重发，应按 Outbox 记录对账。
 
+### 5.3 文件发送（WS19）**[H]** + **[F]**
+
+任务成果的文件投递复用同一条 `chat +messages-send`，只把消息类型换成文件：
+
+```text
+dws chat +messages-send --as user --ai-tag --idempotency-key <key> -f json --yes
+    --msg-type file --file <basename>
+    [--chat-id <openConversationId> | --user <userId> | --open-dingtalk-id <openDingTalkId>]
+    [--profile <profile>]
+```
+
+- **`--file` 只传 basename**：`dws` 按**自己的工作目录**解析文件名，所以 `sendFileDetailed` 用 `cwd = dirname(filePath)` 启动子进程。调用方的绝对路径不出现在 argv、日志或错误里；文件名必须是单个安全路径段（空、`.`、`..`、含分隔符或以 `-` 开头都在本地拒绝，后者会被 `dws` 当成参数）。
+- **不发送 `--wait-delivery`**：`dws` 的 help 只对文本/引用回复承诺该回执；给文件发送加它会在上传前被拒绝。因此文件的结果分类与文本一致：exit 0 + 可识别回执 → `sent`；超时、无回执或无法分类 → `unknown`（**禁止重发**）；明确拒绝 → `failed`；目标不存在/不是成员 → `gone`。
+- **单文件一条消息**：一次 `sendFile` 只发一个文件；一个任务有 N 个文件 × M 个收件人就是 N×M 条消息，**串行**执行（没有并行上传）。幂等键为 `task-deliver:<taskId>:<assignmentId>:<recipientIndex>:<fileIndex>`，逐槽位固定，重试不会复用别的文件/收件人。
+- **超时 180 秒**（`FILE_SEND_TIMEOUT_MS`）：文件先上传后发消息，20–100 MiB 的文件可能比文本慢得多；超时按 `unknown` 处理，绝不重发。
+- **参数顺序**：文件相关参数在前，目标与 `--profile` 在后，保证文件名是 `--file` 的值而不是被误读的选项。
+- **`advanced.dryRun`**：`ChannelRuntime.sendFile` 在 dry run 下不 spawn `dws`，返回 `skipped`；上层把它记为投递跳过，不是失败。
+
+**证据标记**：命令形状与参数语义为 **[H]**（`dws` v1.0.66 help）；参数构造、目录/文件名/目标/幂等键的本地拒绝、`cwd`、`--wait-delivery` 缺席、回执分类与超时由 `tests/channel-file-send.spec.ts` 的 fake `dws` 夹具覆盖 **[F]**。以下仍是 **[P]/未验证**：
+
+1. `--msg-type file` 在真实登录态下的字段集合与大小上限；
+2. `--file` 是否接受 180 秒内的慢速上传，以及超时后服务端是否会完成上传（因此只能记 `unknown`）；
+3. 文件回执是否与文本一样带 `openMessageId`/`deliveryStatus`/`idempotencyKey`，还是会返回另一组字段；
+4. 同一条消息里文件名包含空格、中文或超长时的服务端行为（本地只限制 260 字符与路径安全）；
+5. 群与单聊对文件消息的权限差异（是否需要管理员授权）。
+
 ## 6. 停止、信号与订阅生命周期
 
 `DwsProcess.stop()` 的顺序 **[F]**：
@@ -296,6 +322,7 @@ dws contact user search --query <姓名> --format json
 11. `contact user search` 的**同名/重名联系人排序**与分页语义；字段形状只在一次实测中确认（含 `userId` 与 `openDingTalkId`），别名容错未经真机逐项核对。
 12. `dws` 侧 `personal_subscription_attempts.json` 的冷却窗口与清理方式：来自修复前的排查记录，本轮未重新验证；实现不读写该文件，只保证不绕过它。
 13. 服务端拒绝里的 `retry_after_seconds`：实现只接受正数字（秒）并按 `max(指数退避, 该值)` 且封顶 `dws.restartBackoffMaxSeconds`；其它单位的真实表现未验证。
+14. **文件发送（WS19）**：`--msg-type file` 的真实字段集合、大小上限、回执字段（是否仍带 `openMessageId`/`deliveryStatus`）、群/单聊权限差异与慢速上传行为都未验证；命令形状来自 help，参数构造与回执分类由 fake `dws` 覆盖。见 §5.3 与 [WS19 报告](test-reports/WS19.md)。
 
 ## 相关文档
 

@@ -8,7 +8,7 @@
 - pnpm 11.4.0（`packageManager` 固定；`pnpm install --frozen-lockfile` 必须可复现）。
 - Windows 10/11 为当前验证平台；macOS/Linux 未验证，见 [兼容矩阵](compatibility.md)。
 - DSH 包固定 `0.2.1-rc.5`；不要在未评估 `dsh.compatibility` 的情况下自行升级。
-- 当前全量门禁：**70 个测试文件（69 passed + 1 skipped）/ 1021 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。
+- 当前全量门禁：**73 个测试文件（72 passed + 1 skipped）/ 1178 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。
 
 ## 2. 常用命令
 
@@ -57,6 +57,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 4. `pnpm docs:settings` 重新生成 `docs/011-settings-contract.md`。
 5. 跑 `pnpm test`：契约测试会检查 schema ↔ fields ↔ locale ↔ 文档一一对应；设置服务测试会检查默认值与 revision。
 6. 如果字段影响运行时行为，补对应单元/集成测试；不要只改 schema。
+7. 新增的是**整个 block**（如 WS19 的 `delivery`）时，还要：在 `src/shared/settings.ts` 的 `SETTINGS_BLOCKS` 与 `SettingsSchema` 里加块、在 `tests/__snapshots__/settings.spec.ts.snap` 接受默认值快照、在 `src/client/pages/settings.tsx` 的 `FORM_BLOCKS` 里注册表单；**并手动更新 `scripts/generate-settings-docs.mjs` 头部叙述**——那里是历史字面量（WS17/WS18 的 60 / 10、WS19 的 64 / 11），不会自动随 `FIELDS.length` 变化，写错就会出现“WS17 增至 64/11”这类史实错误。改完重新 `pnpm docs:settings` 并再跑一次确认无 diff。
 
 ## 6. 新增一条管理 API
 
@@ -65,7 +66,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 3. `src/app/http.ts`：实现 handler，统一错误码映射（`missing` 404、`invalid` 400、`refused` 409、未就绪 503）。
 4. `src/app/store-read.ts`：只读查询加分页与行映射；写操作必须走 `Engine` 命令，不在 handler 里直接写库。
 5. `tests/api-routes.spec.ts` / `tests/task-actions.spec.ts`：覆盖成功、分页、错误码与同源守卫。
-6. 更新 `docs/011` 的“管理 API 变更”与 `docs/005` 的页签路由表。24 条是当前冻结数量（WS14 新增 `POST targets/:id/archive-sessions`，WS15 新增只读 `GET channel`，WS17 新增 `GET knowledge` / `POST knowledge/test` / `POST knowledge/search`，可对照 [WS17 PR](pr/WS17-knowledge-mcp.md)）；新增端点属于合约变更，需要评审。
+6. 更新 `docs/011` 的“管理 API 变更”与 `docs/005` 的页签路由表。24 条是当前冻结数量（WS14 新增 `POST targets/:id/archive-sessions`，WS15 新增只读 `GET channel`，WS17 新增 `GET knowledge` / `POST knowledge/test` / `POST knowledge/search`；WS18 与 WS19 都不新增路由，WS19 只在 `GET tasks/:id` 增加只读 `delivery` 字段），可对照 [WS17 PR](pr/WS17-knowledge-mcp.md)；新增端点属于合约变更，需要评审。
 
 ### 6.1 新增一台知识库 MCP 服务器（WS17）
 
@@ -87,7 +88,8 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 - **领域/存储**：纯内存或临时 SQLite；断言事务、幂等、状态机与回滚。
 - **通道**：`tests/fixtures/fake-dws.mjs` 模拟 NDJSON/退出码/回执；不启动真实 `dws`，不发真实消息。
 - **brain**：stub `ModelPort` / `ResearchPort`；覆盖分类失败、低置信、回复清洗、限流、防环、静默。
-- **执行器**：fake `SessionHost`；覆盖批准门、工作区、模型路由、超时/取消、重试、回调次数。
+- **执行器**：fake `SessionHost`；覆盖批准门、工作区、模型路由、超时/取消、重试、回调次数、清单解析与 `summary` 剥离。
+- **投递**：`delivery-manifest`（纯解析，不需要宿主）、`effects-delivery`（fake channel + 临时 KV/Store）、`channel-file-send`（fake `dws` 夹具），覆盖工作区越界、大小/数量上限、名字歧义、`unknown` 不重发与崩溃槽位。真实 `dws` 文件发送不在自动化范围内，见 [WS19 报告](test-reports/WS19.md)。
 - **API**：真实 handler + 临时 Store；覆盖 24 条路由、错误码、分页、同源头；知识库三条路由用 fake `KnowledgeGateway` 覆盖 200/400/404/503/405 与“永不序列化 API key”。
 - **知识库**：`tests/fixtures/mcp-server.ts` 起一个真实的本地 HTTP JSON-RPC 服务器（不是 mock `fetch`），覆盖 tools/list、tools/call、SSE、401、超大响应与超时；`knowledge-*.spec.ts` 不访问外网，`knowledge-live.spec.ts` 默认跳过，只有显式 `WHALE_KNOWLEDGE_LIVE=1` 才连真实 OntoRAG。
 - **会话身份/归档**：`tests/session-recovery.spec.ts` 与 `tests/session-archive.spec.ts` 用 fake registry、persistence 与 `SessionHost` 覆盖 generation、工作区重建、候选并集与轮换；归档的破坏性边界（不删目录、不 unarchive）由这些 spec 钉住，不要改成真实文件系统删除。
@@ -97,7 +99,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 ## 9. 打包与发布
 
 - `package.json.files` 只发布 `lib`、`assets`、`prompts`、`locale/*.json`、`cordis.patch.yml`、`README.md`、`LICENSE`；`src`/`tests`/`docs` 不随包。
-- 当前 `npm pack` 为 16 个 artifacts（WS17 新增 `prompts/knowledge.md`）；改 `files` 必须同步 `scripts/check-pack.mjs` 的期望与文档。
+- 当前 `npm pack` 为 16 个 artifacts（WS17 新增 `prompts/knowledge.md`；WS19 没有新增打包文件，`src/shared/delivery.ts` 打进 `lib/index.js`）；改 `files` 必须同步 `scripts/check-pack.mjs` 的期望与文档。
 - `cordis.patch.yml` 同时声明宿主行与两套 agent preset；改 preset 的工具集要更新 `tests/presets.spec.ts` 与 `docs/006` §5。
 - 版本 bump、tag、干净 profile 安装与回滚见 [012 发布](012-release.md)；本文不重复发布步骤。
 
@@ -106,6 +108,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 - 改设置字段 → [011 设置合约](011-settings-contract.md)；
 - 改协议/事件/发送 → [009 DWS 协议](009-dws-protocol.md)；
 - 改面板 → [005 面板](005-panel.md)；
+- 改任务成果外发（清单、`deliver` effect、文件发送） → [003 执行](003-execution.md) §8.3、[007 架构](007-architecture.md) §6.11、[009 DWS 协议](009-dws-protocol.md) §5.3 与 [WS19 PR](pr/WS19-delivery.md)；
 - 改知识库 MCP / 知识库页 → [015 本地知识库 MCP](015-knowledge-mcp.md)；
 - 改分层/effect/outbox → [007 架构](007-architecture.md)；
 - 改安全边界 → [013 安全基线](013-security.md)；

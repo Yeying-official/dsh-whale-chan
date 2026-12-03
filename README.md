@@ -2,9 +2,9 @@
 
 > **DSH Assistant · DingTalk Assistant** — a DeepSeek Harness desktop plugin that replies as you, in your own DingTalk account, within a persona you define.
 > It watches @-mentions, selected groups and DMs, answers with web research when needed, and turns actionable requests into tasks that you approve in the DSH panel (or that a target's explicitly chosen approval mode decides).
-> Status: v0.8.0 (2026-12-03), WS0–WS18 complete including Windows real-device acceptance (v0.3.0 and earlier), a post-release targeted live check of v0.4.0 session archiving, and a targeted live check of the v0.7.0 local knowledge MCP channel against a real local OntoRAG server. v0.8.0 adds a self-DM channel exception and per-target approval modes; both are covered by unit/integration tests only — no real account was used and no plugin was reloaded inside a running DSH desktop. v0.5.0 target-subscription fixes and v0.6.0 reply-budget/single-retry changes remain covered by unit tests and a fake `dws` fixture only, and the v0.7.0 knowledge tab was not re-checked inside a running DSH desktop. The v0.5.0 release tag is local and not pushed.
+> Status: v0.9.0 (2026-12-03), WS0–WS19 complete including Windows real-device acceptance (v0.3.0 and earlier), a post-release targeted live check of v0.4.0 session archiving, and a targeted live check of the v0.7.0 local knowledge MCP channel against a real local OntoRAG server. v0.8.0 added a self-DM channel exception and per-target approval modes; v0.9.0 adds task-result delivery — a worker that is asked to hand a result to someone names the recipients and workspace files in a `whale-delivery` fenced JSON manifest, and the plugin validates and sends those files through `dws` after the task succeeds. v0.9.0 is covered by unit/integration tests and a fake `dws` fixture only: no real account was used to send a file, and the new delivery UI has not been reloaded inside a running DSH desktop. v0.5.0 target-subscription fixes and v0.6.0 reply-budget/single-retry changes remain covered by unit tests and a fake `dws` fixture only, and the v0.7.0 knowledge tab was not re-checked inside a running DSH desktop. The v0.5.0 release tag is local and not pushed.
 
-DSH助理是运行在 DSH 桌面端里的**个人钉钉助理**：用主人本人的钉钉账号（`dws` 个人授权，不是机器人），按主人写的人设回复 @我、指定群与指定单聊；需要动手的事先变成任务，只有主人在面板里批准后，才会在 DSH 会话中执行，结果再回到原会话。
+DSH助理是运行在 DSH 桌面端里的**个人钉钉助理**：用主人本人的钉钉账号（`dws` 个人授权，不是机器人），按主人写的人设回复 @我、指定群与指定单聊；需要动手的事先变成任务，只有主人在面板里批准后，才会在 DSH 会话中执行，结果再回到原会话。任务成果需要交给别人时，worker 在最终汇报末尾写一份清单，插件在任务成功后把任务工作区里的文件发给指定的人或群。
 
 它不追求“全自动群机器人”，而是把三件事做稳：**少打扰**（提及/私聊/白名单才响应）、**可解释**（每条回复与任务都能追溯到消息、决策和批准记录）、**可停止**（暂停、关自动回复、拒绝任务、卸载插件都是一等操作）。
 
@@ -12,25 +12,26 @@ DSH助理是运行在 DSH 桌面端里的**个人钉钉助理**：用主人本�
 
 ## 功能
 
-| 能力               | 当前实现                                                                                                                                                                                                                                                                                                                                                 |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 个人账号事件订阅   | `dws event consume` 长连接，支持 `@我`、指定群、指定单聊三类目标；目标只用显式 ID，名称不参与订阅                                                                                                                                                                                                                                                        |
-| 人设化回复         | 默认空人设（仅保留名字「鲸鱼酱」）；可选「蓝白鲸鱼女仆」预设，一键载入后保存；名字、身份、语气、语言、签名、行为规则、背景知识与示例均可编辑；回复长度 1–800 字，人设总长 6000 字符；**正文上限与引用脚注预算分离**（引用另有 600 码点上限，只取舍引用、不动正文），生成失败可**自动重试一次**（`reply.autoRetry`，默认开）                              |
-| 消息分类           | `chat` / `question` / `task` / `ignore` 四类；JSON 严格校验，低置信、超时、非法输出一律降级，不发送                                                                                                                                                                                                                                                      |
-| 联网检索           | 只对问题类消息检索，结果数、超时、缓存与引用可配；检索失败按“没有资料”处理，不阻塞回复                                                                                                                                                                                                                                                                   |
-| 本地知识库（MCP）  | 问题类检索**并行**查询主人在「知识库」页配置的本地 MCP 服务器（最多 3 台，0 台即 no-op；HTTP JSON-RPC）；未配置即 no-op，提示词与 v0.6.0 逐字节一致；事实与文档标题进入提示词，文档名**永不**变成 URL 或引用来源；只调一个只读查询工具，响应 ≤512 KiB、每台 1–30 s 超时、整次调用 80% 软预算（慢知识库不丢网页事实），key 不进 `GET knowledge`/日志/错误 |
-| 静默时段 / 限速    | 默认 22:00–08:00 不自动回复；每会话每小时上限、最小间隔、连续 AI 回复 3 条防环；触发限制落草稿而不是硬拒                                                                                                                                                                                                                                                 |
-| 任务捕获与批准     | 消息里的待办先进入 `awaiting-approval`；默认只有面板批准才创建 DSH worker 会话，迟到批准、重复批准、取消后复活都会被拒绝；目标行可显式改成自动模式（见下一行）                                                                                                                                                                                           |
-| 目标级审批模式     | 目标行 `approvalMode`：人工审批（默认）/ 自动批准 / 自动拒绝。自动批准在任务**捕获后立即**批准并派工（与面板批准共用同一条 `launch` 链路与工作区），自动拒绝立即拒绝；自动决定记录 `decided_by=approval-mode`，审计 actor 仍显示 `owner`；模式在捕获时解析，之后改设置不回溯                                                                             |
-| 自聊单             | 目标为 `dm` 且 id 等于主人自己的 `userId` 时，主人账号发出的消息不再被 self 过滤；群、@我、其它单聊与 `open:` 形态仍过滤。助手自己的回复回到自聊单时在分类前按回声丢弃（每回合一次决策、零分类调用）；需要显式添加该目标行才生效                                                                                                                         |
-| 任务执行与回帖     | 每任务一个 `dsh-whale-chan-worker` 会话；默认落在该会话的共享工作区（`<stateDir>/workspaces/conversation-<digest>`）；成功才把摘要回原会话，失败只写审计                                                                                                                                                                                                 |
-| 会话归档与自愈     | 目标页一键归档该目标工作区的全部会话（确认弹窗、可选停止运行中会话）；当前回复会话被归档后下一条消息换新回复器会话，任务会话被归档或工作区被移除后下一次运行换新 worker 会话并重建记录；v0.4.0 已在 Windows 真机定向验活（归档 → 下一条消息）                                                                                                            |
-| 订阅健康与单聊修复 | 每个目标一条 `dws event consume` 子进程，`GET channel` 与目标页「订阅」列显示 `state`/`restarts`/`lastError`；服务端拒绝按 `retry_after_seconds` 退避、连续 3 次无重试提示即停止重启；单聊改由通讯录按姓名发现，只接受 `userId` 或 `open:<openDingtalkId>`，出站保留 `open:` 前缀走 `--open-dingtalk-id`                                                 |
-| 管理 API           | 24 条 `/whale-chan/api/*` 冻结路由；同源头校验、分页、稳定错误码、设置 revision 乐观并发                                                                                                                                                                                                                                                                 |
-| 八页签面板         | 概览、会话、任务、目标、人设、知识库、设置、审计；中英双语、深色主题、键盘与读屏可用、移动端单列                                                                                                                                                                                                                                                         |
-| 持久化             | SQLite `state.db`（schema v2，13 张表，WAL）；设置历史、审计事件、effect 队列与 outbox 都在本地                                                                                                                                                                                                                                                          |
-| 单实例与健康检查   | `stateDir/.lock` 锁；第二个实例启动失败；健康检查覆盖目录、数据库、锁、设置、模板、授权、通道、effect、执行器                                                                                                                                                                                                                                            |
-| Windows 命令解析   | 自动解析 npm 全局 `dws.cmd`（PATH、`%APPDATA%\npm`、Node 安装目录），也可用 `dws.binaryPath` 显式覆盖                                                                                                                                                                                                                                                    |
+| 能力               | 当前实现                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 个人账号事件订阅   | `dws event consume` 长连接，支持 `@我`、指定群、指定单聊三类目标；目标只用显式 ID，名称不参与订阅                                                                                                                                                                                                                                                                                                                                                                                           |
+| 人设化回复         | 默认空人设（仅保留名字「鲸鱼酱」）；可选「蓝白鲸鱼女仆」预设，一键载入后保存；名字、身份、语气、语言、签名、行为规则、背景知识与示例均可编辑；回复长度 1–800 字，人设总长 6000 字符；**正文上限与引用脚注预算分离**（引用另有 600 码点上限，只取舍引用、不动正文），生成失败可**自动重试一次**（`reply.autoRetry`，默认开）                                                                                                                                                                 |
+| 消息分类           | `chat` / `question` / `task` / `ignore` 四类；JSON 严格校验，低置信、超时、非法输出一律降级，不发送                                                                                                                                                                                                                                                                                                                                                                                         |
+| 联网检索           | 只对问题类消息检索，结果数、超时、缓存与引用可配；检索失败按“没有资料”处理，不阻塞回复                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 本地知识库（MCP）  | 问题类检索**并行**查询主人在「知识库」页配置的本地 MCP 服务器（最多 3 台，0 台即 no-op；HTTP JSON-RPC）；未配置即 no-op，提示词与 v0.6.0 逐字节一致；事实与文档标题进入提示词，文档名**永不**变成 URL 或引用来源；只调一个只读查询工具，响应 ≤512 KiB、每台 1–30 s 超时、整次调用 80% 软预算（慢知识库不丢网页事实），key 不进 `GET knowledge`/日志/错误                                                                                                                                    |
+| 静默时段 / 限速    | 默认 22:00–08:00 不自动回复；每会话每小时上限、最小间隔、连续 AI 回复 3 条防环；触发限制落草稿而不是硬拒                                                                                                                                                                                                                                                                                                                                                                                    |
+| 任务捕获与批准     | 消息里的待办先进入 `awaiting-approval`；默认只有面板批准才创建 DSH worker 会话，迟到批准、重复批准、取消后复活都会被拒绝；目标行可显式改成自动模式（见下一行）                                                                                                                                                                                                                                                                                                                              |
+| 目标级审批模式     | 目标行 `approvalMode`：人工审批（默认）/ 自动批准 / 自动拒绝。自动批准在任务**捕获后立即**批准并派工（与面板批准共用同一条 `launch` 链路与工作区），自动拒绝立即拒绝；自动决定记录 `decided_by=approval-mode`，审计 actor 仍显示 `owner`；模式在捕获时解析，之后改设置不回溯                                                                                                                                                                                                                |
+| 自聊单             | 目标为 `dm` 且 id 等于主人自己的 `userId` 时，主人账号发出的消息不再被 self 过滤；群、@我、其它单聊与 `open:` 形态仍过滤。助手自己的回复回到自聊单时在分类前按回声丢弃（每回合一次决策、零分类调用）；需要显式添加该目标行才生效                                                                                                                                                                                                                                                            |
+| 任务执行与回帖     | 每任务一个 `dsh-whale-chan-worker` 会话；默认落在该会话的共享工作区（`<stateDir>/workspaces/conversation-<digest>`）；成功才把摘要回原会话，失败只写审计                                                                                                                                                                                                                                                                                                                                    |
+| 任务成果外发       | 任务说明要求把成果交给指定人/群时，worker 在最终汇报末尾写一份 `whale-delivery` fenced JSON 清单（收件人 + 工作区内相对路径文件）；任务成功且清单有效时，插件先校验文件（真实位于任务工作区内、普通文件、默认单文件 ≤20 MiB、默认 ≤5 个，均可在设置里调整），再经 `dws chat +messages-send --msg-type file` 逐个发送。任务批准即视为对清单的授权；**默认开启，但没有清单的任务零动作**；失败、未确认、文件缺失/越界、收件人无法唯一解析都在任务详情可见且不改变任务状态；`unknown` 永不重发 |
+| 会话归档与自愈     | 目标页一键归档该目标工作区的全部会话（确认弹窗、可选停止运行中会话）；当前回复会话被归档后下一条消息换新回复器会话，任务会话被归档或工作区被移除后下一次运行换新 worker 会话并重建记录；v0.4.0 已在 Windows 真机定向验活（归档 → 下一条消息）                                                                                                                                                                                                                                               |
+| 订阅健康与单聊修复 | 每个目标一条 `dws event consume` 子进程，`GET channel` 与目标页「订阅」列显示 `state`/`restarts`/`lastError`；服务端拒绝按 `retry_after_seconds` 退避、连续 3 次无重试提示即停止重启；单聊改由通讯录按姓名发现，只接受 `userId` 或 `open:<openDingtalkId>`，出站保留 `open:` 前缀走 `--open-dingtalk-id`                                                                                                                                                                                    |
+| 管理 API           | 24 条 `/whale-chan/api/*` 冻结路由；同源头校验、分页、稳定错误码、设置 revision 乐观并发                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 八页签面板         | 概览、会话、任务、目标、人设、知识库、设置、审计；中英双语、深色主题、键盘与读屏可用、移动端单列                                                                                                                                                                                                                                                                                                                                                                                            |
+| 持久化             | SQLite `state.db`（schema v2，13 张表，WAL）；设置历史、审计事件、effect 队列与 outbox 都在本地                                                                                                                                                                                                                                                                                                                                                                                             |
+| 单实例与健康检查   | `stateDir/.lock` 锁；第二个实例启动失败；健康检查覆盖目录、数据库、锁、设置、模板、授权、通道、effect、执行器                                                                                                                                                                                                                                                                                                                                                                               |
+| Windows 命令解析   | 自动解析 npm 全局 `dws.cmd`（PATH、`%APPDATA%\npm`、Node 安装目录），也可用 `dws.binaryPath` 显式覆盖                                                                                                                                                                                                                                                                                                                                                                                       |
 
 ## 面板
 
@@ -74,26 +75,28 @@ flowchart TB
   RT --> PASS["Passes<br/>批准过期 / 授权探测"]
   EFF --> FLOW["回复流水线<br/>classify → research → compose → send"]
   EFF --> TASK["任务流水线<br/>launch → finish → send"]
+  EFF --> DELIVER["app · deliver effect<br/>清单校验 / 文件发送"]
   FLOW --> CORE["core · Engine 状态机"]
   TASK --> CORE
-  CORE <--> DB[("SQLite state.db<br/>schema v2 · 13 张表")]
+  CORE <--> DB[("SQLite state.db<br/>schema v2 · 13 张表<br/>含 KV 投递记录")]
   FLOW --> BRAIN["brain · 人设 / 策略 / 检索"]
   BRAIN --> KB["knowledge · 本地 MCP 客户端<br/>(最多 3 台, 可选)"]
   KB -.-> MCP["本地 MCP 服务器<br/>(HTTP JSON-RPC)"]
   TASK --> EXEC["executor · DSH worker 会话"]
   FLOW --> CH["channel · dws 子进程"]
   TASK --> CH
+  DELIVER --> CH
   CH <--> DWS["dws 个人授权"]
   EXEC <--> SESS["DSH 会话"]
   PASS --> CORE
 ```
 
 - 浏览器只经 HTTP 合约读状态、发命令；面板不导入宿主实现，也不直接发钉钉消息。
-- `effects` 是唯一的异步驱动者：分类、检索、生成、发送、任务启动与结果回帖都是持久 effect；崩溃后只恢复 `pending` 的 outbox。
-- `channel` 是唯一启动 `dws` 子进程的层；`executor` 不写领域存储、不直接发消息；任务结果统一走 outbox。
+- `effects` 是唯一的异步驱动者：分类、检索、生成、发送、任务启动与结果回帖都是持久 effect；任务成功后如果 worker 留了清单，`deliver` 是又一个持久 effect，崩溃后只恢复 `pending` 的 outbox 与未完成的投递。
+- `channel` 是唯一启动 `dws` 子进程的层；`executor` 不写领域存储、不直接发消息；任务结果统一走 outbox，成果文件走 `channel.sendFile`（`+messages-send --msg-type file`）。
 - `knowledge` 只是 `brain` 检索出口的一个实现：它把网页与本地 MCP 的结果合并，未配置时对主流程零影响；它不写库、不建会话、不发消息。
-- 目标行的 `approvalMode` 只决定“任务捕获后怎么裁决”：`decide` 是又一个持久 effect，自动批准仍先写 Approval 再走与面板批准相同的 `launch`，没有第二条执行入口；自动模式默认关闭。面板仍是 8 个页签、管理 API 仍 24 条、设置仍 60 字段 / 10 block。
-- 详细依赖方向、表结构与 effect 语义见 [007 架构](docs/007-architecture.md)。
+- 目标行的 `approvalMode` 只决定“任务捕获后怎么裁决”：`decide` 是又一个持久 effect，自动批准仍先写 Approval 再走与面板批准相同的 `launch`，没有第二条执行入口；自动模式默认关闭。面板仍是 8 个页签、管理 API 仍 24 条、设置 **64 字段 / 11 block**。
+- 任务成果投递不新增表与路由：每个 (任务, 收件人, 文件) 的尝试记录与整次投递摘要存在 `state.db` 的 KV 表（`delivery.item:*` / `delivery.task:*`），`GET tasks/:id` 多了只读的 `delivery` 字段；任务状态机不变，投递失败只单独记为 failed。详细依赖方向、表结构与 effect 语义见 [007 架构](docs/007-architecture.md) §6.11。
 
 ## 系统要求
 
@@ -126,7 +129,7 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
 2. 打开「插件」→「添加插件」；选择「安装第三方插件」（不同版本可能直接打开输入框）。
 3. 在「包名或地址」中填入**本仓库的绝对路径**，例如 `E:\DSHWork\dsh-Whale-chan-Assistant`。安装器支持 npm 包、Git 仓库和本地目录；本地目录会以 `link:` 依赖写入 profile。
 4. 点击安装，等待完成。界面提示「请重启 DSH」时重启桌面端。
-5. 重启后侧栏出现「DSH助理」，打开面板应看到「已连接」与版本 `0.8.0`。
+5. 重启后侧栏出现「DSH助理」，打开面板应看到「已连接」与版本 `0.9.0`。
 
 > 桌面端的 `desktop` profile 由桌面端保留，命令行 `dsh plugin --profile desktop ...` 不用于管理它；请使用上面的 GUI 入口。自建 profile 可以用 `dsh plugin --profile <name> add <本地路径>`，该命令由 DSH CLI 转发给 profile 内的 pnpm。
 
@@ -136,8 +139,10 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
 
 ### 4. 验证
 
-- 侧栏「DSH助理」面板能打开，概览显示版本 `0.8.0` 与状态目录。
-- `GET /whale-chan/api/state` 返回 200；管理请求必须带 `x-whale-chan-request: 1`。管理 API 仍为 **24 条**（v0.8.0 不新增路由；v0.7.0 的三条知识库路由仍在）。
+- 侧栏「DSH助理」面板能打开，概览显示版本 `0.9.0` 与状态目录。
+- `GET /whale-chan/api/state` 返回 200；管理请求必须带 `x-whale-chan-request: 1`。管理 API 仍为 **24 条**（v0.9.0 不新增路由；v0.7.0 的三条知识库路由仍在）。
+- 设置页出现**「任务成果投递」**block（`delivery`）：总开关默认开，接收人/文件上限各 1–10（默认 5），单文件上限 1 MiB–100 MiB（默认 20 MiB）；保存后 `GET /whale-chan/api/settings` 的 `delivery` 块与界面一致。
+- 任务详情在结果卡片下方出现**投递区块**（有投递记录时）：状态徽标（已完成/已跳过/失败）、计数、收件人、工作区相对路径文件与逐项结果；没有清单的任务详情**没有这个区块**，行为与 v0.8.0 一致（零动作）。
 - `GET /whale-chan/api/targets` 的每一行带 `approvalMode`（默认 `manual`）；「目标」页出现「审批模式」列，切到自动批准/自动拒绝时下方有对应警示。
 - 概览的健康检查里 `stateDir`、`database`、`lock`、`settings`、`prompts` 为正常；`channel` 在未配置目标时为 idle，这是正常状态。
 - 「目标」页的「工作区」区块能显示：已启用的群/单聊给出具体目录（「已创建」，可复制路径），`@我`/`open:` 单聊显示「按会话创建」。该区块只读，路径与 `GET /whale-chan/api/targets` 的 `workspace.path` 一致；`ready` 行右侧还有「归档会话」按钮，点开先确认、再归档。
@@ -181,6 +186,7 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
    - 回复：`autoReply`、群聊是否必须 @、允许/屏蔽发送者、每小时上限与最小间隔、`autoRetry`（失败时自动重试一次，默认开）。
    - 模型：回复器与执行器可分别指定 provider/model/effort；留空使用宿主默认。
    - 任务：批准有效期、并发上限、超时与默认工作区根目录。
+   - 任务成果投递：总开关（默认开）、每次最多接收人/文件数与单文件字节上限（默认 20 MiB）。默认开启不等于会发送：只有任务说明要求外发、且 worker 输出了清单才会投递。
    - 高级：首次联调可打开 `dryRun`，此时发送只返回 `skipped`，不真正发出。
 
 5. **（可选）接入本地知识库**
@@ -209,6 +215,24 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
 3. 批准后 DSH 创建 `whale-task-<taskId>-<后缀>` 会话，按 `tasks.permissionPreset`（默认 `workspace-write`）运行；任务消息只投递一次。
 4. 成功时把摘要回到原会话；失败、超时、取消只写审计通知，不发钉钉消息。`failed` 任务可以重试（新派工、新会话）；`cancelled` 不会自动重试。
 5. 拒绝、取消、过期都是终态；迟到的批准无效。
+
+### 任务成果外发（v0.9.0）
+
+- **触发条件**：只有任务说明明确要求“把成果交给某个人或某个群”时，worker 才在最终汇报的**最后**写一份清单；任务没有要求时完全不写，插件零动作。默认 `delivery.enabled=true` 只是允许这条链路，不是“每个任务都发文件”。
+- **清单格式**：一个语言标记为 `whale-delivery` 的 fenced JSON 代码块，例如：
+
+  ````text
+  ```whale-delivery
+  {"recipients":[{"kind":"user","name":"张三"},{"kind":"group","name":"项目群"}],"files":["report.md"]}
+  ```
+  ````
+
+  `recipients` 的 `kind` 只能是 `user` 或 `group`；任务原文给了标识就照抄 `userId`/`openDingTalkId`/`conversationId`，只知道名字时写 `name`（只有**唯一精确匹配**才发送）。`files` 必须是任务工作区内的相对路径；绝对路径、盘符、`..` 越界与超长路径会被拒绝。
+
+- **授权与发送**：任务批准即视为对清单收件人与文件的授权，不再二次确认。任务成功后插件先逐个校验文件（`realpath` 必须在任务工作区内、普通文件、数量与单文件大小不超上限），全部通过后才经 `dws chat +messages-send --msg-type file` 一个文件一条消息地发送；`--file` 只传文件名，工作目录设为文件所在目录，绝对路径不出现在命令行与日志里。插件在把汇报展示给发起人之前移除清单块，所以群回复里不会有这段 JSON。
+- **失败可见、任务不变**：投递失败、结果未确认、文件缺失/越界、收件人无法唯一解析，都会在任务详情的投递区块里逐项显示原因，**任务本身仍是 `succeeded`**；投递是独立的一次运行（`done` / `skipped` / `failed`）。`unknown` 永不重发，`failed`/`gone` 也不自动重发。
+- **没有清单就什么都不做**：不写投递记录、不发消息、不改任务详情；这是默认路径。
+- **限制**：`delivery.enabled=false` 时整次投递记为 `skipped`（原因 `delivery_disabled`）；`dryRun` 下文件发送返回 `skipped`，不算失败；文件发送单条超时 180 秒；一个任务的投递记录没有 TTL。**本版只有单元/集成测试与 fake `dws` 夹具证据，真实 `dws` 文件发送未验证**，见 [WS19 验收报告](docs/test-reports/WS19.md)。
 
 ### 工作区（v0.2.0）
 
@@ -241,6 +265,9 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
 - **unknown 不重发**：退出码 0 但没有明确回执、超时或无法分类时记为 `unknown`，这是终态，不自动重发，需主人核对。
 - **日志脱敏**：默认日志不含消息正文、token、账号 id、clientSecret 或完整原始 payload；调试模式也只输出字段名与白名单字段的截断值。
 - **单人批准**：任务执行必须由主人在面板批准；批准门在领域与执行器两侧各检查一次，没有批准就不会创建会话。
+- **成果投递限制在任务工作区内**：清单里的文件必须是任务工作区内的普通文件（对解析后的真实路径做 `realpath` 校验，符号链接不能把文件带出工作区），数量与单文件大小受设置上限约束；任一文件不存在或越界就整次拒绝，不做部分发送。
+- **批准即授权，但只授权清单**：任务批准同时授权清单中的收件人与文件；清单由 worker 根据任务原文生成，主人在批准时应核对任务说明。投递不绕过批准门、不扩大工作区、不读取工作区外的文件；审计只记录收件人标签、工作区相对文件名与稳定原因，不含绝对路径。
+- **投递未确认不重发**：`unknown`（回执无法证明是否送达）永不重发，`failed`/`gone` 也不自动重试；投递失败不改变任务状态，避免“任务成功却被投递拖成失败”。
 - **工作区共享但按会话隔离**：同一会话的回复器与该会话的任务共用目录，不同会话互不可见；`@我` 与 `open:` 单聊按会话分别创建，不复用同一路径。工作区不因停用/删除目标而删除，历史属于主人。
 - **归档只隐藏、不删除**：归档会话不删目录、文件或会话日志，也不提供 unarchive；每次归档写一条 `workspace.sessions-archived`（`actor=owner`）审计。勾选「同时停止正在运行的会话」会取消运行中的回复/任务，任务可能失败，属于明确的破坏性操作。
 - **权限最小化**：worker 默认 `workspace-write`；只有显式选择 `danger-full-access` 才会放宽。工作区必须是绝对路径，`..` 越界会被拒绝。
@@ -254,25 +281,27 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
 
 ## 排障
 
-| 现象                                         | 原因 / 处理                                                                                                                                                                                     |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 健康检查 `dws` 不可用                        | 终端里 `dws --version` 正常但宿主找不到，通常是 Windows npm shim 不在宿主 `PATH`。先 `where.exe dws`，再把设置 `dws.binaryPath` 写成 `...\dws.cmd` 的绝对路径。                                 |
-| 授权失败 / `token_valid=false`               | 执行 `dws auth login` 续期；健康检查的 `auth` 会变红，插件不会启动订阅。                                                                                                                        |
-| 启动日志 `state directory is already in use` | 另一个实例持有 `<stateDir>/.lock`。停掉旧实例；崩溃后等 10 秒 stale 再启动，不要在运行时手删 `.lock`。                                                                                          |
-| 路由返回 503 `state_unavailable`             | 运行时尚未就绪或启动失败（目录不可写、迁移失败、锁冲突）。看插件启动日志与健康检查的 `stateDir`/`database`/`lock`。                                                                             |
-| `targets/discover` 或 `validate` 返回 503    | 通道尚未装配或授权不可用；健康检查 `channel`/`auth` 会给出原因，面板不伪造候选。                                                                                                                |
-| 健康检查 `prompts` 为 error                  | 安装包缺少 `prompts/*.md` 或文件为空。重新 `pnpm build` 并安装完整 bundle；不要指望通用提示词兜底。                                                                                             |
-| 通道一直 `idle`                              | 没有启用的目标、监控被关闭或主人暂停。添加并启用目标，或在概览恢复监控；`idle` 本身不是故障。                                                                                                   |
-| 目标页「订阅」列显示失败                     | 该目标订阅被服务端拒绝，单元格里的原文（`GET channel` 的 `lastError`）就是原因；`subscribeUser failed` 通常表示单聊 id 不是人。改成对端 `userId`/`open:<openDingtalkId>` 保存后会自动重新订阅。 |
-| 目标页显示「订阅状态不可用」                 | `GET /whale-chan/api/channel` 失败（运行时未就绪、超时，或旧宿主没有这条路由）。它只是只读状态：编辑、发现、校验、保存与归档都不受影响，刷新或等就绪后再看。                                    |
-| 单聊订阅立即失败 / 单聊没有回复              | v0.4.0 及更早可能把会话 ID（`cid…=`）当成 open id 存进单聊行；升级后这类行会被判 `invalid-target`。用「单聊」+ 联系人姓名重新发现，保存 `userId` 或 `open:<openDingtalkId>`。                   |
-| 订阅反复重启                                 | 连续 3 次被服务端拒绝且没有 `retry_after_seconds` 时插件停止自动重启（状态 `failed`），以免退出噪音盖住真实原因；修好 id/权限后保存目标或重启插件即可重试。                                     |
-| 任务批准后没有执行                           | 检查任务是否已过期、Approval 是否仍为 `pending`、`tasks.enabled` 是否为真，以及 `launch` effect 是否进入 dead；dead 行会显示在健康检查 `effects`。                                              |
-| 回复没有发出                                 | 目标回复模式为 `review`/`off`、静默时段、限流、防环或 `dryRun` 都会拦住发送；审计里的 `reason` 是稳定 code，可直接定位。                                                                        |
-| 「归档会话」按钮不显示                       | 该行的 `workspace.mode` 是 `per-conversation`（`@我` 或 `open:` 单聊），没有单一工作区可归档；这是预期行为，不是权限问题。                                                                      |
-| 归档后旧会话不再回复                         | 若当前回复会话被成功归档，下一条消息落在新的回复器会话；被拒绝的运行中会话仍会继续使用。旧会话不会自动 unarchive，也不会恢复回复上下文，历史仍可在 DSH 里打开。                                 |
-| 归档结果出现「运行中未归档」                 | 该会话仍在运行。等它结束后再归档，或重新打开弹窗并勾选「同时停止正在运行的会话」——后者会取消运行中的回复/任务，任务可能失败。                                                                   |
-| 状态库版本高于插件                           | 用更新版本的插件打开，或换一个新的 `stateDir`；不要手改 `PRAGMA user_version`，插件不会降级。                                                                                                   |
+| 现象                                         | 原因 / 处理                                                                                                                                                                                                              |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 健康检查 `dws` 不可用                        | 终端里 `dws --version` 正常但宿主找不到，通常是 Windows npm shim 不在宿主 `PATH`。先 `where.exe dws`，再把设置 `dws.binaryPath` 写成 `...\dws.cmd` 的绝对路径。                                                          |
+| 授权失败 / `token_valid=false`               | 执行 `dws auth login` 续期；健康检查的 `auth` 会变红，插件不会启动订阅。                                                                                                                                                 |
+| 启动日志 `state directory is already in use` | 另一个实例持有 `<stateDir>/.lock`。停掉旧实例；崩溃后等 10 秒 stale 再启动，不要在运行时手删 `.lock`。                                                                                                                   |
+| 路由返回 503 `state_unavailable`             | 运行时尚未就绪或启动失败（目录不可写、迁移失败、锁冲突）。看插件启动日志与健康检查的 `stateDir`/`database`/`lock`。                                                                                                      |
+| `targets/discover` 或 `validate` 返回 503    | 通道尚未装配或授权不可用；健康检查 `channel`/`auth` 会给出原因，面板不伪造候选。                                                                                                                                         |
+| 健康检查 `prompts` 为 error                  | 安装包缺少 `prompts/*.md` 或文件为空。重新 `pnpm build` 并安装完整 bundle；不要指望通用提示词兜底。                                                                                                                      |
+| 通道一直 `idle`                              | 没有启用的目标、监控被关闭或主人暂停。添加并启用目标，或在概览恢复监控；`idle` 本身不是故障。                                                                                                                            |
+| 目标页「订阅」列显示失败                     | 该目标订阅被服务端拒绝，单元格里的原文（`GET channel` 的 `lastError`）就是原因；`subscribeUser failed` 通常表示单聊 id 不是人。改成对端 `userId`/`open:<openDingtalkId>` 保存后会自动重新订阅。                          |
+| 目标页显示「订阅状态不可用」                 | `GET /whale-chan/api/channel` 失败（运行时未就绪、超时，或旧宿主没有这条路由）。它只是只读状态：编辑、发现、校验、保存与归档都不受影响，刷新或等就绪后再看。                                                             |
+| 单聊订阅立即失败 / 单聊没有回复              | v0.4.0 及更早可能把会话 ID（`cid…=`）当成 open id 存进单聊行；升级后这类行会被判 `invalid-target`。用「单聊」+ 联系人姓名重新发现，保存 `userId` 或 `open:<openDingtalkId>`。                                            |
+| 订阅反复重启                                 | 连续 3 次被服务端拒绝且没有 `retry_after_seconds` 时插件停止自动重启（状态 `failed`），以免退出噪音盖住真实原因；修好 id/权限后保存目标或重启插件即可重试。                                                              |
+| 任务批准后没有执行                           | 检查任务是否已过期、Approval 是否仍为 `pending`、`tasks.enabled` 是否为真，以及 `launch` effect 是否进入 dead；dead 行会显示在健康检查 `effects`。                                                                       |
+| 任务成功但没有收到文件                       | 先看任务详情有没有投递区块：没有区块说明任务说明未要求外发、worker 没写清单或清单被拒绝；有区块则看它的 `skipped`/`failed` 原因（`delivery_disabled`、`delivery_invalid_*`、`file_missing`、`recipient_not_found` 等）。 |
+| 投递区块显示 failed / unknown                | 文件缺失/越界/超限、收件人无法唯一解析、`dws` 发送失败或回执不明确。`unknown` 永不重发，`failed`/`gone` 也不自动重试；核对 `dws`、收件人与任务工作区后按新任务处理。                                                     |
+| 回复没有发出                                 | 目标回复模式为 `review`/`off`、静默时段、限流、防环或 `dryRun` 都会拦住发送；审计里的 `reason` 是稳定 code，可直接定位。                                                                                                 |
+| 「归档会话」按钮不显示                       | 该行的 `workspace.mode` 是 `per-conversation`（`@我` 或 `open:` 单聊），没有单一工作区可归档；这是预期行为，不是权限问题。                                                                                               |
+| 归档后旧会话不再回复                         | 若当前回复会话被成功归档，下一条消息落在新的回复器会话；被拒绝的运行中会话仍会继续使用。旧会话不会自动 unarchive，也不会恢复回复上下文，历史仍可在 DSH 里打开。                                                          |
+| 归档结果出现「运行中未归档」                 | 该会话仍在运行。等它结束后再归档，或重新打开弹窗并勾选「同时停止正在运行的会话」——后者会取消运行中的回复/任务，任务可能失败。                                                                                            |
+| 状态库版本高于插件                           | 用更新版本的插件打开，或换一个新的 `stateDir`；不要手改 `PRAGMA user_version`，插件不会降级。                                                                                                                            |
 
 ## 开发
 
@@ -308,7 +337,7 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
 | [008 开发手册](docs/008-cookbook.md)                    | 命令、分层、扩展字段/API/页签与测试策略                  |
 | [009 DWS 协议](docs/009-dws-protocol.md)                | 事件键、NDJSON、发送回执、provisional 字段               |
 | [010 设计摘要](docs/010-design.md)                      | WS0 冻结的产品与架构决策                                 |
-| [011 设置合约](docs/011-settings-contract.md)           | 60 个字段、默认值、范围与错误码                          |
+| [011 设置合约](docs/011-settings-contract.md)           | 64 个字段 / 11 block、默认值、范围与错误码               |
 | [012 发布](docs/012-release.md)                         | 发布门禁、干净 profile 安装、T0–T4、tag 与回滚           |
 | [013 安全基线](docs/013-security.md)                    | 威胁模型、控制、明确不防御、数据保留与事件响应           |
 | [014 人设默认值与预设](docs/014-persona-defaults.md)    | 空人设默认、蓝白鲸鱼女仆预设、来源与升级行为             |
@@ -326,13 +355,16 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
 | [WS17 设计说明](docs/pr/WS17-knowledge-mcp.md)          | 知识库需求、决策、文件级实现、证据与回退                 |
 | [WS18 验收报告](docs/test-reports/WS18.md)              | 自聊单与审批模式的门禁实测、逐 spec 数字与缺口           |
 | [WS18 设计说明](docs/pr/WS18-self-dm-approval-modes.md) | 通道例外、审批模式决策、文件级实现与回退                 |
+| [WS19 验收报告](docs/test-reports/WS19.md)              | 任务成果外发的门禁实测、逐 spec 数字、覆盖矩阵与缺口     |
+| [WS19 设计说明](docs/pr/WS19-delivery.md)               | 清单格式、投递 effect、文件级发送、安全与回退            |
 | [兼容矩阵](docs/compatibility.md)                       | DSH / `dws` / OS / Node / 模型路由的验证状态             |
 | [PROGRESS](docs/PROGRESS.md)                            | 工作流进度与恢复快照                                     |
 
 ## 状态
 
-- WS0 骨架与冻结合约、WS1 领域与持久化、WS2 `dws` 通道、WS3 人设与策略、WS4 执行器、WS5a 设置/API、WS5b 组合根、WS6 面板、WS7 文档与安全基线、WS8 真机验收、WS9 按会话工作区、WS10 目标页工作区与显示名、WS11 发布收口、WS12 空默认人设与可选预设、WS13 v0.3.0 收口、WS14 会话归档与工作区自愈、WS15 目标订阅修复与订阅健康、WS16 回复预算与单次自动重试、WS17 本地知识库 MCP、WS18 自聊单与目标级审批模式：**全部完成**（WS18 已合并到 `main` `fbc0bf4`）。
-- 当前版本 `0.8.0`（2026-12-03），管理 API **24 条**、设置 **60 字段 / 10 block**、面板 **8 个页签**；v0.2.0 工作区、v0.3.0 人设默认/预设、v0.4.0 归档会话、v0.5.0 订阅修复、v0.6.0 回复预算/重试、v0.7.0 本地知识库与 v0.8.0 自聊单/审批模式均在 Windows 上开发并由自动化测试覆盖（**70 files（69 passed + 1 skipped）/ 1048 passed / 3 skipped**，跳过的是默认不跑的真机知识库用例）。**v0.5.0 的订阅/收发链路、v0.6.0 的回复预算/重试与 v0.8.0 的自聊单/自动审批都没有真机验收**（只有单测与假 `dws` 夹具）；`v0.5.0` 已本地打 tag（annotated，指向 `3a8c788`）、**未 push**，`v0.8.0` 已以 `--no-ff` 合并到 `main` `fbc0bf4`，annotated tag `v0.8.0` 打在 `fbc0bf4` 上（本地、**未 push**）。
+- WS0 骨架与冻结合约、WS1 领域与持久化、WS2 `dws` 通道、WS3 人设与策略、WS4 执行器、WS5a 设置/API、WS5b 组合根、WS6 面板、WS7 文档与安全基线、WS8 真机验收、WS9 按会话工作区、WS10 目标页工作区与显示名、WS11 发布收口、WS12 空默认人设与可选预设、WS13 v0.3.0 收口、WS14 会话归档与工作区自愈、WS15 目标订阅修复与订阅健康、WS16 回复预算与单次自动重试、WS17 本地知识库 MCP、WS18 自聊单与目标级审批模式、WS19 任务成果外发：**全部完成**（WS18 已合并到 `main` `fbc0bf4`；WS19 实现完成，合并坐标待协调者回填）。
+- 当前版本 `0.9.0`（2026-12-03），管理 API **24 条**、设置 **64 字段 / 11 block**、面板 **8 个页签**；v0.2.0 工作区、v0.3.0 人设默认/预设、v0.4.0 归档会话、v0.5.0 订阅修复、v0.6.0 回复预算/重试、v0.7.0 本地知识库、v0.8.0 自聊单/审批模式与 v0.9.0 任务成果外发均在 Windows 上开发并由自动化测试覆盖（**73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**，跳过的是默认不跑的真机知识库用例）。**v0.5.0 的订阅/收发链路、v0.6.0 的回复预算/重试、v0.8.0 的自聊单/自动审批与 v0.9.0 的文件投递都没有真机验收**（只有单测与假 `dws` 夹具）；`v0.5.0` 已本地打 tag（annotated，指向 `3a8c788`）、**未 push**，`v0.8.0` 已以 `--no-ff` 合并到 `main` `fbc0bf4`，annotated tag `v0.8.0` 打在 `fbc0bf4` 上（本地、**未 push**）。
+- **v0.9.0 的任务成果外发只有自动化证据**：清单解析、投递 effect、文件校验、收件人解析、面板投递区块与 i18n 由 `delivery-manifest` / `effects-delivery` / `channel-file-send` / `executor-task` / `client-tasks` 等 spec 覆盖，`dws` 侧走 `tests/fixtures/fake-dws.mjs`。**没有用真实账号发送过文件，也没有在运行中的 DSH 桌面端里复核投递区块**；`dws` 的 `--msg-type file` 命令形状来自 help 与既有发送契约，回执分类沿用文本发送的规则，见 [WS19 验收报告](docs/test-reports/WS19.md)。
 - **v0.8.0 的活体重载与面板保存路径已人工验证**（2026-12-03 由用户手动重启 DSH 并重载插件）：`GET state` 返回 `0.8.0`，健康检查全 ok，自聊单订阅 `ready`，`GET targets` 四行都带 `approvalMode`（自聊单行 `auto-approve` 被 0.8.0 的 strict 行 schema 接受）。**真实账号的消息往返（自聊单收发与回声）与自动任务派工仍未验证**，面板下拉与警示文案也没有现场点击观察；见 [WS18 验收报告](docs/test-reports/WS18.md)。
 - **v0.7.0 的知识库做过一次定向真机验活**（2026-11-30，真实本地 OntoRAG MCP，HTTP 路径）：`WHALE_KNOWLEDGE_LIVE=1` 下 3 条通过，`tools=14`、`toolFound=true`、探测 54 ms、检索 416 ms、面板 338 ms；错误 key → 每台 `{ ok:false, error:'unauthorized' }`，任何输出都不含 key。**未在运行中的 DSH 桌面端里复核「知识库」页签**（重启会杀掉会话），面板由组件测试、路由由 HTTP 测试覆盖；只验证了 OntoRAG + HTTP JSON-RPC（无 stdio/OAuth/resources；严格有状态服务器与不关闭的 SSE 流是已知限制，见 015）。见 [WS17 验收报告](docs/test-reports/WS17.md)。
 - 真机范围：Windows 10/11、DSH Desktop `0.2.1-rc.5`、`dws` `1.0.66`；单聊 o2o、`@我`/`open:` 惰性工作区、macOS/Linux 未真机覆盖，见 [WS8 真机报告](docs/test-reports/WS8-live.md)、[WS9/WS10 报告](docs/test-reports/WS9-10.md)、[WS12 人设报告](docs/test-reports/WS12-persona.md) 与 [兼容矩阵](docs/compatibility.md)。**v0.4.0 已做发布后定向真机验活**（2026-11-04，Windows，归档 → 下一条消息）：归档 3 / 原本已归档 2、0 拒绝/0 失败，generation 1→2，下一条群消息新建 g2 并正常回复；`stopActivity`、worker 归档、DSH 手动移除工作区、单聊与多目标未真机覆盖，完整 T3/T4 未重跑，见 [WS14 真机验活报告](docs/test-reports/WS14-live.md)。**v0.5.0 的 `at-me` 订阅在真实 `dws` 上曾以 `--ephemeral` 探测到 ready，但 `at-me`+`group` 同群去重、单聊订阅与单聊出站回复仍未真机确认**，见 [WS15 验收报告](docs/test-reports/WS15.md)。**v0.6.0 的引用预算与自动重试同样只有单测证据**，未在真实账号上触发“长引用 + 失败重试”，见 [WS16 验收报告](docs/test-reports/WS16.md)。**v0.8.0 的自聊单与自动审批仍未做真实账号验收**（插件已于 2026-12-03 手动重载并通过运行时只读检查），见 [WS18 验收报告](docs/test-reports/WS18.md)。

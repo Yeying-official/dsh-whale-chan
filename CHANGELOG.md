@@ -1,6 +1,60 @@
-# Changelog
+﻿# Changelog
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
+
+## [0.9.0] - 2026-12-03
+
+**新增“任务成果外发”**（WS19）。任务说明明确要求把成果交给某个人或某个群时，worker 在最终汇报末尾追加一份 `whale-delivery` fenced JSON 清单（收件人 + 任务工作区内的相对路径文件）；任务成功后，`deliver` effect 校验每个文件（真实路径必须在任务工作区内、普通文件、数量与单字节上限内），解析收件人（显式 id 优先，名字只在**唯一精确匹配**时使用），再经 `dws chat +messages-send --msg-type file` 一个文件一条消息地发送。任务批准即视为对清单的授权；**没有清单的任务零动作**，任务详情也不会多出投递区块。投递失败、未确认、文件缺失/越界都可见，但**不改变任务状态**；`unknown` 永不重发。新增设置 block `delivery`（4 个字段：`enabled` 默认 `true`、`maxRecipients` 默认 5、`maxFiles` 默认 5、`maxFileBytes` 默认 20 MiB），设置 60/10 → **64 / 11**；管理 API 仍 **24 条**（不新增路由，`GET tasks/:id` 增加只读 `delivery` 字段），schema 仍 **2**、无迁移；locale 中英各 649 → **705** 个顶层 key（按「`meta` 除外」口径 648 → 704，新增 56 个）；`npm pack` 仍 **16 个 artifacts**，icon 711 bytes。全量 **73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**（v0.8.0 为 70 files / 1048 passed，本版 +3 files / +130 passed）。**本版没有真机验收：文件发送只经 fake `dws` 夹具与单元/集成测试，真实 `dws` 文件发送与真实账号收件均未验证。**
+
+### Added
+
+- **`delivery` 设置块**（`src/shared/settings.ts`、`src/shared/fields.ts`、locale）：`enabled`（默认 `true`）、`maxRecipients`（1–10，默认 5）、`maxFiles`（1–10，默认 5）与 `maxFileBytes`（1 MiB–100 MiB，默认 `20_971_520`）。块级 strict；旧数据库没有该行时用默认值解析，不需要迁移。默认开启只表示“允许投递”，不表示每个任务都会发送。
+- **`src/shared/delivery.ts`**：清单解析器（无 Node / 无 Zod，浏览器与执行器共用同一套规则）。按 CommonMark 的围栏规则扫描：0–3 空格缩进、≥3 个反引号或波浪号、语言标记大小写不敏感地等于 `whale-delivery`；嵌套在其它 fenced block 里的清单只是示例，普通代码块原样保留。只剥离清单块，汇报其余部分逐字节保留（含 CRLF）。稳定错误码：`delivery_multiple`、`delivery_unterminated`、`delivery_invalid_json`、`delivery_invalid_shape`、`delivery_too_many_recipients`、`delivery_too_many_files`、`delivery_unsafe_path`。解析失败是数据而不是异常：任务仍成功，只是投递被跳过。
+- **worker 提示词新增「成果投递」段**（`src/executor/task.ts`）：只在任务说明要求外发时写清单，放在最终汇报最后、只写一次；标明 `recipients` 的 `kind` 只能是 `user`/`group`、文件必须是工作区内相对路径、不得写绝对路径或内部实现；不需要外发时明确要求“不要写这个代码块”。
+- **`ExecutorResult.delivery` / `deliveryError`**（`src/executor/types.ts`、`src/executor/task.ts`）：执行器只解析并携带清单，不发送；`summary` 永远是剥离清单后的文本，所以群回复不会泄漏 JSON。只有 `succeeded` 才带清单或拒绝原因。
+- **`buildFileSendArgs` / `sendFileDetailed` / `sendFile`**（`src/channel/file-send.ts`）：`+messages-send --msg-type file --file <basename>`；`--file` 只传 basename，命令的工作目录设为文件所在目录，绝对路径不出现在命令行；不发送 `--wait-delivery`（dws 只对文本/引用回复承诺该回执）；单文件超时 `FILE_SEND_TIMEOUT_MS = 180_000`。
+- **`deliver` effect**（`src/app/effects-delivery.ts`）：任务成功且没有完成摘要时执行；先校验**全部**文件再上传（一个坏路径整次拒绝，避免部分发送）；收件人解析到具体地址后按地址去重；每个 (收件人, 文件) 槽位在上传前写 `sending`，再用通道回执改写；已存在的槽位（包括崩溃留下的 `sending`）永不重试，汇总为 `unknown`。通道尚未就绪时抛 `Later(30 s)` 保持 `waiting`；单项失败不抛出，只有存储层失败交给队列重试。审计事件：`delivery.sent` / `delivery.skipped` / `delivery.unknown` / `delivery.failed` / `delivery.completed`。
+- **`DeliveryStore`（KV）**（`src/app/delivery-store.ts`）：`delivery.item:<taskId>:<assignmentId>:<recipientIndex>:<fileIndex>` 记录单个文件投递，`delivery.task:<taskId>` 记录整次摘要；摘要存在即让重复 `deliver` 成为 no-op。没有新表、没有 schema 变更；只存工作区相对文件名，绝不存绝对路径。
+- **`TaskDetail.delivery` 与任务详情投递区块**（`src/shared/models.ts`、`src/app/views.ts`、`src/client/pages/tasks.tsx`）：`GET tasks/:id` 新增只读 `delivery`（`null` 表示没有记录）；面板显示整体状态（已完成/已跳过/失败）、五类计数、收件人、文件与逐项结果/错误。损坏或形状不对的 KV 行降级为 `delivery: null`，不让详情 500。
+- **`Later(delayMs)` 与启动时的 stale `running` 回收**（`src/app/effects.ts`）：`Later` 可带自定义延迟（投递在通道未就绪时等 30 秒）；实例第一次 `start()` 把上个进程遗留的 `running` 行改回 `waiting` 并记一次失败尝试，崩溃后的投递因此能继续，同时崩溃循环仍会达到上限变 `dead`。
+- **i18n**：中英各新增 56 个 key（`settings.block.delivery.label`、4 个字段的 label/hint、任务详情投递区块的标题/状态/计数/表头/逐项状态与 19 个稳定原因文案等）。
+
+### Changed
+
+- **任务成功后的发送链路**：`onFinished` → `assignmentEnded`（写任务结果）→ 解析清单 → enqueue `deliver`。任务结果回帖（`finish` → `send`）与成果投递（`deliver` → `sendFile`）互相独立：回帖失败不影响投递，投递失败也不改变回帖与任务状态。成功摘要中的清单块由执行器剥离，回帖文本不再可能带 JSON。
+- **effect 队列的启动语义**：第一次 `start()` 增加 stale `running` 回收（每个崩溃消耗一次 attempts），并支持 `Later` 的自定义延迟；既有 `Later()` 调用仍按 1 秒处理。
+- **`FILE_SEND_TIMEOUT_MS` 180 秒**：文件先上传后发消息，20–100 MiB 的文件可能比文本发送慢得多；超时按 `unknown` 处理，绝不重发。
+- **channel 的 dryRun 语义覆盖文件发送**：`advanced.dryRun=true` 时 `sendFile` 不 spawn `dws`、返回 `skipped`；投递摘要因此可能是 `skipped`，这不是失败，也不会被自动重试。
+- **设置页**：`FORM_BLOCKS` 从 7 个 block 增加到 8 个（新增「任务成果投递」），仍是注册表驱动的同一张表单；设置页与 `docs/011` 的字段数从 60 增至 64、block 从 10 增至 11。
+
+### Security
+
+- **批准即授权**：任务批准同时授权清单里的收件人与文件，不再二次确认；清单由 worker 根据任务原文生成，主人在批准时应核对任务说明。投递不绕过批准门、不扩大工作区、不读取工作区外的文件。
+- **文件限制在任务工作区内**：每个路径先 `resolve`，再对**真实路径**（`realpath`）判断是否严格位于工作区之下，符号链接不能把文件带出工作区；必须是普通文件；数量受 `maxFiles`、单文件受 `maxFileBytes` 约束；任一项不满足整次拒绝，不做部分发送。
+- **唯一名字解析**：显式 `userId`/`openDingTalkId`/`conversationId` 优先；只给名字时，只有 `discover` 返回**恰好一个**精确匹配（大小写不敏感）才发送，否则该收件人记为 `recipient_not_found` / `recipient_ambiguous` / `recipient_unresolved`，绝不猜测。解析后的地址还会再去重一次，避免同一个人换一种写法收两份。
+- **`unknown` 不重发**：回执无法证明送达（超时、无回执、重复幂等键）一律记为 `unknown`，永不重发；`failed`/`gone` 也不自动重试。崩溃留下的 `sending` 槽位按 `unknown` 汇总，宁可报告“不确定”也不重复上传。
+- **审计不含绝对路径**：投递记录与审计只含收件人标签、工作区相对文件名与稳定原因码；通道错误里若意外带出本机路径，写入前会被替换为 `[path]`。
+- **LLM 清单误报风险**：清单是模型输出，可能写错收件人或文件名。防护是“批准即授权 + 只发工作区内已存在的文件 + 名字必须唯一 + 失败可见”，但**不能证明清单与主人意图完全一致**；批准前应确认任务说明里写清了收件人与成果。
+
+### Migration
+
+- **无 schema / 表 / 路由变化**：`SCHEMA_VERSION` 仍为 2，没有新表、新列、新索引；管理 API 仍 24 条，`GET tasks/:id` 只是多了一个响应字段。`delivery` 的 KV 记录按需写入，旧库不需要修复或重放。
+- **旧库缺 `delivery` 行**：读取时使用块默认值（`enabled=true`、5 / 5 / 20 MiB），因此升级后**不需要重新保存设置**；没有清单的历史任务不会被补投，也不会因为默认开启而突然发送任何东西。
+- **旧客户端**：v0.8.0 的面板不认 `delivery` 设置块，也不显示任务详情的投递区块；它保存设置时只提交自己认识的 block，不会清掉 `delivery` 行。旧宿主省略 `delivery` 字段时，新面板按“无记录”处理。
+- **回退到 v0.8.0（重要）**：0.8.0 的执行器**不会剥离清单块**，worker 写出的 `whale-delivery` JSON 会留在 `summary` 里并可能进入群回复；0.8.0 也没有 `deliver` handler，已排队的投递会停在 `waiting`，重新升级后按摘要与槽位幂等继续（已发送的不会重发）。`delivery` 设置行对 0.8.0 是未知 block，会被忽略并记 warning，但行保留、重新升级后恢复；回退期间不要重新保存设置。已经在 v0.9.0 发出的文件不会撤回。
+- **更早版本**：同样能打开同一个库（schema 仍 2），行为差异同上；知识库（0.7.0）与审批模式（0.8.0）的回退说明仍适用。
+
+### Known limitations
+
+- **崩溃窗口（H2）**：`assignmentEnded` 提交后、`deliver` 入队前进程崩溃，清单会丢失——没有任何东西会重新读取执行器结果。修复需要把 outbox 行写进结束事务，本版未做。
+- **通道未就绪时的等待没有上限**：投递以 30 秒间隔抛 `Later` 等待通道，队列没有“等待超时”，因此通道长期缺席时该行会一直 `waiting`（可在 health 的 pending 计数里看到）。
+- **单文件最坏时延 180 秒**：多个收件人 × 多个文件串行上传，最坏情况是 `收件人数 × 文件数 × 180 s`；没有并行上传。
+- **`sending` 无法证明**：上传前写 `sending`，崩溃后该槽位只能汇总为 `unknown`；无法判断文件是否已经到达钉钉。
+- **名字只做精确匹配**：昵称变体、同名联系人与群名大小写差异都不会被模糊处理；`discover` 的候选质量决定成功率。
+- **投递记录没有 TTL**：KV 行随任务永久保留，不自动清理；长期运行会缓慢增长。
+- **没有真实 `dws` 文件发送验收**：`--msg-type file` 的命令形状来自 help 与既有发送契约，回执分类沿用文本发送规则；真实账号的文件上传、大小限制与回执字段都未验证。
+- **队列回收消耗 attempts**：一次崩溃算一次失败尝试；`deliver` 的 `maxAttempts` 是 2，反复崩溃可能让该行提前变 `dead`（错误留在 effect 行里）。
+- **没有文件删除与重试入口**：投递失败后不能在面板重发；需要时只能重新发起任务。任务详情也不提供逐文件重试。
 
 ## [0.8.0] - 2026-12-03
 

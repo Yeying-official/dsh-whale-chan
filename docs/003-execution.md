@@ -1,6 +1,6 @@
 # 003 执行
 
-> 当前状态：WS1 已实现领域与持久化侧（`src/core`、`src/app`）；WS4 在其上实现真正的执行器：一个已批准的任务对应一个 DSH worker 会话（`src/executor`）；WS5b 完成组合根：批准后 `launch` 真正执行，成功结果以 follow-up 消息回到原会话；WS18 增加目标级审批模式（`auto-approve` / `auto-reject`），由 `decide` effect 在捕获后调用与 HTTP 批准相同的领域命令。本文描述领域已经保证的生命周期、批准门与事务边界，以及执行器必须遵守的契约。
+> 当前状态：WS1 已实现领域与持久化侧（`src/core`、`src/app`）；WS4 在其上实现真正的执行器：一个已批准的任务对应一个 DSH worker 会话（`src/executor`）；WS5b 完成组合根：批准后 `launch` 真正执行，成功结果以 follow-up 消息回到原会话；WS18 增加目标级审批模式（`auto-approve` / `auto-reject`），由 `decide` effect 在捕获后调用与 HTTP 批准相同的领域命令；WS19 增加任务成果外发：执行器解析 worker 汇报末尾的 `whale-delivery` 清单，任务成功后由 `deliver` effect 校验任务工作区内的文件并经 `dws` 发送。本文描述领域已经保证的生命周期、批准门与事务边界，以及执行器必须遵守的契约。
 
 ## 1. 任务生命周期
 
@@ -87,10 +87,15 @@ interface ExecutorResult {
   summary: string
   sessionId: string
   error?: string
+  /** worker 在汇报末尾追加的投递清单；解析成功才有（WS19）。 */
+  delivery?: DeliveryManifest
+  /** 清单存在但被拒绝时的稳定 `delivery_*` 码；不影响任务成败。 */
+  deliveryError?: string
 }
 ```
 
-- `summary` 是 worker 会话的**最后一条 assistant 文本**，去掉首尾空白。会话没有产出时它是空串，执行器不会用「已完成」之类的文字补位：面板必须能看出 worker 什么也没说。
+- `summary` 是 worker 会话的**最后一条 assistant 文本**，去掉首尾空白，并**剥掉 `whale-delivery` 清单块**。会话没有产出时它是空串，执行器不会用「已完成」之类的文字补位：面板必须能看出 worker 什么也没说。剥离只针对清单块：普通代码块（反引号、波浪号或缩进）原样保留，因此汇报可以正常带示例代码。
+- `delivery` / `deliveryError` 只由 `succeeded` 携带：只有成功才有成果可发。没有清单时两者都不出现，任务成功后的投递链路**零动作**；清单格式错误（`delivery_multiple`、`delivery_invalid_json`、`delivery_unsafe_path` 等）只让投递被跳过，任务仍是 `succeeded`，汇报照常回帖。
 - `error` 是稳定的机器可读值：`timeout`、`cancelled`、`cancelled: <原因>`、`failed: <DSH 原因>`。
 - `sessionId` 是 DSH 侧真实使用的会话 id。宿主在 `fresh` 重建时可能返回另一个 id，此时以返回值为准。
 
@@ -109,7 +114,7 @@ interface ExecutorResult {
 5. 投递任务消息，`requestId = task:<taskId>:<assignmentId|initial>`；同一个派工重复投递不会产生第二条消息（§6）。`task.result.summary` 非空时，消息里追加「上一轮结果（供参考）」段落——重试是全新会话，这是它唯一能看到上次结论的途径。
 6. `awaitTurnEnd`，预算 `max(settings.tasks.timeoutMinutes 分钟, 90 秒)`：`tasks.timeoutMinutes` 是任务总预算，
    但单回合永远至少给 90 秒（`MODEL_TURN_TIMEOUT_MS`），否则 1 分钟的任务会在本地模型吐出首 token 前就被掐断。
-7. 读最后一条 assistant 文本作为 `summary`，映射 outcome。
+7. 读最后一条 assistant 文本，按 CommonMark 围栏规则扫描 `whale-delivery` 清单：`summary` 取剥离清单后的文本，成功时把解析结果放进 `result.delivery`（或把拒绝原因放进 `result.deliveryError`），再映射 outcome。解析失败不会改变 outcome。
 8. 无论走哪条路径，`runs` 条目都会被删除，`onFinished` 恰好触发一次。
 
 ## 5. 会话、工作区与权限
@@ -197,6 +202,12 @@ DshTaskExecutor.execute()
       ▼
 succeeded ──► effects.enqueue('finish', taskId, { assignmentId, summary, sessionId })
       │        finish handler：queueFollowup(threadKey, target, text, key)
+      │
+      ├─► effects.enqueue('deliver', taskId, { assignmentId, manifest | error })   （WS19，仅有清单时）
+      │        deliver handler：校验文件 → 解析收件人 → channel.sendFile() 逐文件发送
+      │        ├─ done     → 写投递摘要 + delivery.completed
+      │        ├─ skipped  → delivery_disabled / 清单被拒绝；写摘要，不发文件
+      │        └─ failed   → 逐项 delivery.failed/unknown + 摘要（任务仍是 succeeded）
       ▼
 Outbound(pending) ──► effects.enqueue('send', outboundId) ──► channel.send()
       │
@@ -213,6 +224,50 @@ Outbound(pending) ──► effects.enqueue('send', outboundId) ──► channe
 4. **会话 id 唯一来源**：执行器在 `assignmentStarted` 时绑定；`finish` 不再渲染 `ExecutorResult.sessionId`，该值仍由任务 `result.sessionId` 与派工记录保留，供面板/审计查询。
 5. **崩溃恢复**：`send` 只处理 `pending` 行；启动与通道恢复时把所有 `pending` Outbound 重新 enqueue。回复走 `replySent/replyUnknown/replyFailed`，任务结果走 `outboundSent/outboundUnknown/outboundFailed`，两者共用同一个 `send` handler。
 6. **并发**：`tasks.maxConcurrent` 由 `launch` handler 执行（`Later` 1 秒重试）；执行器本身只拒绝同一任务的第二次并发。
+7. **成果投递是独立的一次运行**（WS19）：`deliver` 只处理 `succeeded` 且尚无投递摘要的任务；任务结果回帖与成果投递互相独立，任一方失败都不改变任务状态与另一方。没有清单时既不写记录也不发消息（§8.3）。
+
+### 8.3 任务成果投递（WS19）
+
+任务批准即授权：批准覆盖清单里的收件人与文件，成功后由 `deliver` effect 自动发送，不再单独确认。
+
+````text
+worker 最终汇报
+  └─ ```whale-delivery {"recipients":[…],"files":[…]}```   （可选，只在任务要求外发时）
+        │
+        ▼  执行器 parseDeliveryManifest（剥离清单、校验形状/上限/路径）
+ExecutorResult{ summary（无清单）, delivery | deliveryError }
+        │
+        ▼  assignmentEnded 写任务结果后 enqueue('deliver', taskId, {assignmentId, manifest|error})
+deliver effect
+  ├─ task 不存在 / 非 succeeded / 已有摘要        → no-op
+  ├─ 无清单且无拒绝原因                          → no-op（零动作，连记录都没有）
+  ├─ delivery.enabled=false 或清单被拒绝          → 摘要 state=skipped（reason 稳定码）
+  ├─ 分配/工作区缺失                              → 摘要 state=failed（workspace_missing）
+  ├─ 通道未就绪                                   → Later(30 s)，保持 waiting
+  ├─ 校验每个文件（realpath 在工作区内、普通文件、≤maxFileBytes）→ 任一失败整次 failed
+  ├─ 解析收件人（显式 id 优先；名字唯一精确匹配）→ 失败的收件人逐项 failed
+  └─ 每个 (收件人, 文件) 一个槽位：写 sending → channel.sendFile → 回写 sent/failed/gone/unknown
+````
+
+**清单格式**（语言标记大小写不敏感为 `whale-delivery`）：
+
+````text
+```whale-delivery
+{"recipients":[{"kind":"user","name":"张三"},{"kind":"group","conversationId":"cid…"}],"files":["report.md","out/纪要.md"]}
+```
+````
+
+- `kind` 只能是 `user` / `group`；用户可带 `userId`、`openDingTalkId` 或 `name`，群可带 `conversationId` 或 `name`。至少要有一样可寻址的字段。
+- `files` 是任务工作区内的相对路径：绝对路径、盘符、UNC、`..` 越界、NUL、控制字符与超长路径在解析阶段就拒绝（`delivery_unsafe_path`）。
+- 解析器只接受**一个**清单块。清单嵌在其它 fenced block 里只是示例；未闭合的清单块记为 `delivery_unterminated`。上限取 `settings.delivery.maxRecipients` / `maxFiles`，去重后计数。
+
+**幂等与失败语义**：
+
+- `delivery.task:<taskId>` 摘要一旦写入，重复 `deliver` 就是 no-op。单个槽位 `delivery.item:<taskId>:<assignmentId>:<recipientIndex>:<fileIndex>` 在任何回执之前先写 `sending`；已存在的槽位（包括崩溃留下的 `sending`）不再重试。因此崩溃最多让结果变成 `unknown`，不会重复上传。
+- `sent` 需要通道给出可证明的回执；超时、无回执、重复幂等键都是 `unknown`，**永不重发**；`failed` 与 `gone` 也不自动重试。
+- 投递失败只影响投递摘要与审计，**不改变任务状态**：任务仍是 `succeeded`，群里的完成回帖照常发送。
+- 审计逐项写 `delivery.sent` / `delivery.skipped` / `delivery.unknown` / `delivery.failed`，整次结束写 `delivery.completed`；只含收件人标签、工作区相对文件名与稳定原因，不含绝对路径。
+- 已知窗口：`assignmentEnded` 提交后、`deliver` 入队前崩溃会丢掉清单（没有任何东西重读执行器结果）；通道长期缺席时该 effect 会一直 `waiting`。详见 [007](007-architecture.md) §6.11 与 [WS19 PR](pr/WS19-delivery.md)。
 
 ## 9. 并发
 
@@ -247,3 +302,5 @@ Outbound(pending) ──► effects.enqueue('send', outboundId) ──► channe
 - [006 部署](006-deployment.md)
 - [007 架构](007-architecture.md)
 - [010 设计摘要](010-design.md)
+- [WS19 PR](pr/WS19-delivery.md)
+- [WS19 测试报告](test-reports/WS19.md)

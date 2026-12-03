@@ -8,7 +8,8 @@ import type { ApiIssue } from './api.ts'
 import type { FieldSpec } from '../shared/fields.ts'
 import type { ChannelTargetHealthView } from '../shared/models.ts'
 import type { SettingsBlock } from '../shared/settings.ts'
-import type { ReplyMode, TargetKind } from '../shared/limits.ts'
+import { APPROVAL_MODES } from '../shared/limits.ts'
+import type { ApprovalMode, ReplyMode, TargetKind } from '../shared/limits.ts'
 
 export function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -341,6 +342,8 @@ export interface TargetRowValue {
   readonly label: string
   readonly mentionOnly: boolean
   readonly replyMode: ReplyMode
+  /** What a task captured from this target does at the approval gate. */
+  readonly approvalMode: ApprovalMode
   readonly enabled: boolean
 }
 
@@ -368,6 +371,12 @@ const MENTION_ONLY_HINTS = {
   'at-me': 'settings.rows.mentionOnly.atMe',
   group: 'settings.rows.mentionOnly.group',
   dm: 'settings.rows.mentionOnly.dm',
+} as const
+
+/** Consequence of each automatic approval mode; `manual` has no warning. */
+const APPROVAL_WARNINGS = {
+  'auto-approve': 'settings.rows.approvalModeApproveWarning',
+  'auto-reject': 'settings.rows.approvalModeRejectWarning',
 } as const
 
 /** Stack a control and its inline hint inside one table cell. */
@@ -407,14 +416,25 @@ function TargetHealthCell({ entry }: TargetHealthCellProps) {
   )
 }
 
-/** Target-row editor: kind, id, label, mention-only, reply mode and enabled. */
+/** Target-row editor: kind, id, label, mention-only, reply mode, approval mode and enabled. */
 export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: RowsFieldProps) {
   const { t } = usePanel()
   const update = (index: number, patch: Partial<TargetRowValue>) =>
     onChange(rows.map((row, position) => (position === index ? { ...row, ...patch } : row)))
   const remove = (index: number) => onChange(rows.filter((_row, position) => position !== index))
   const add = () =>
-    onChange([...rows, { kind: 'group', id: '', label: '', mentionOnly: true, replyMode: 'auto', enabled: true }])
+    onChange([
+      ...rows,
+      {
+        kind: 'group',
+        id: '',
+        label: '',
+        mentionOnly: true,
+        replyMode: 'auto',
+        approvalMode: 'manual',
+        enabled: true,
+      },
+    ])
 
   return (
     <div className="wc-rows">
@@ -429,6 +449,7 @@ export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: 
                 <th scope="col">{t('settings.rows.label')}</th>
                 <th scope="col">{t('settings.rows.mentionOnly')}</th>
                 <th scope="col">{t('settings.rows.replyMode')}</th>
+                <th scope="col">{t('settings.rows.approvalMode')}</th>
                 <th scope="col">{t('settings.rows.enabled')}</th>
                 {health ? <th scope="col">{t('targets.health.column')}</th> : null}
                 <th scope="col">{t('common.actions')}</th>
@@ -510,6 +531,26 @@ export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: 
                         </option>
                       ))}
                     </select>
+                  </td>
+                  <td>
+                    <div style={CELL_STACK}>
+                      <select
+                        className="wc-select wc-inline-select"
+                        aria-label={`${t('settings.rows.approvalMode')} ${index + 1}`}
+                        value={row.approvalMode}
+                        disabled={disabled}
+                        onChange={(event) => update(index, { approvalMode: event.target.value as ApprovalMode })}
+                      >
+                        {APPROVAL_MODES.map((mode) => (
+                          <option key={mode} value={mode}>
+                            {t(`targets.approvalMode.${mode}` as 'targets.approvalMode.manual')}
+                          </option>
+                        ))}
+                      </select>
+                      {row.approvalMode !== 'manual' ? (
+                        <span className="wc-cell-meta">{t(APPROVAL_WARNINGS[row.approvalMode])}</span>
+                      ) : null}
+                    </div>
                   </td>
                   <td>
                     <Switch

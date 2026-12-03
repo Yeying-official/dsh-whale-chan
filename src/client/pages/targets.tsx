@@ -32,6 +32,9 @@ function toRows(targets: readonly Target[]): TargetRowValue[] {
     label: target.label,
     mentionOnly: target.mentionOnly,
     replyMode: target.replyMode,
+    // A host that predates the field sends no value; manual keeps the approval
+    // gate a person operates instead of silently auto-deciding captured tasks.
+    approvalMode: target.approvalMode ?? 'manual',
     enabled: target.enabled,
   }))
 }
@@ -48,6 +51,12 @@ function rowsFromValue(value: unknown): TargetRowValue[] {
         label: typeof item['label'] === 'string' ? item['label'] : '',
         mentionOnly: item['mentionOnly'] !== false,
         replyMode: item['replyMode'] === 'review' || item['replyMode'] === 'off' ? item['replyMode'] : 'auto',
+        // Rejecting an unknown mode is safer than forwarding it: the host would
+        // refuse the whole block, and local enforcement only understands these.
+        approvalMode:
+          item['approvalMode'] === 'auto-approve' || item['approvalMode'] === 'auto-reject'
+            ? item['approvalMode']
+            : 'manual',
         enabled: item['enabled'] !== false,
       },
     ]
@@ -230,6 +239,9 @@ export function TargetsPage() {
               label: row.label.trim(),
               mentionOnly: row.mentionOnly,
               replyMode: row.replyMode,
+              // The block schema is strict, so every row must carry the field
+              // even when the host supplied no value for it.
+              approvalMode: row.approvalMode,
               enabled: row.enabled,
             })),
           },
@@ -302,6 +314,9 @@ export function TargetsPage() {
         label: candidate.label,
         mentionOnly: true,
         replyMode: 'auto',
+        // A newly discovered target starts on the human gate; auto decision is
+        // an explicit owner choice, never a side effect of adding a target.
+        approvalMode: 'manual',
         enabled: true,
       },
     ])

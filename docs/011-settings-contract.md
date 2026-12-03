@@ -83,7 +83,7 @@ pnpm docs:settings
 
 ## 结构补充
 
-- `targets.rows` 的每个元素包含 `kind`（`at-me` / `group` / `dm`）、非空 `id`、`label`、`mentionOnly`、`replyMode`（`auto` / `review` / `off`）与 `enabled`；行对象同样拒绝未知字段。
+- `targets.rows` 的每个元素包含 `kind`（`at-me` / `group` / `dm`）、非空 `id`、`label`、`mentionOnly`、`replyMode`（`auto` / `review` / `off`）、`approvalMode`（`manual` / `auto-approve` / `auto-reject`，默认 `manual`，按目标在捕获后自动裁决任务）与 `enabled`；行对象同样拒绝未知字段。
 - `targets.rows[].id` 按 `kind` 取不同形态：`group` 用 `openConversationId`；`dm` 用对端 `userId`，或 `open:<openDingtalkId>` 表示 open id（订阅走 `--open-dingtalk-id`）；`at-me` 的 `id` 只是消息标记，不参与订阅参数。
 - `dm` 的 `id` 若形如 `cid…=`（会话 ID，含 `open:cid…=`）会被通道在本地拒绝为 `invalid-target`：会话 ID 指向聊天而不是人，服务端订阅会失败；请改填对端 `userId` 或 `open:<openDingtalkId>`。
 - `mentionOnly` 只在 `group` 目标上生效：群消息在 `targets.rows[].mentionOnly` **或** `reply.requireMentionInGroups` 任一为真时要求已 @ 助理，否则判 `not_addressed`；`at-me` 与 `dm` 恒视为已定向，该开关对它们无效（面板对非 `group` 行禁用开关并给出提示）。

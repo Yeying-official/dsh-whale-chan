@@ -20,6 +20,7 @@ import type { Clock, Decision, Outbound, OutboundTarget } from '../core/index.ts
 import { UserError } from '../core/index.ts'
 import {
   HOUR_MS,
+  approvalModeFor,
   composeReply,
   gateReply,
   isEcho,
@@ -288,6 +289,19 @@ export class ChatEffects {
         decisionId,
         ...(created.taskId === null ? {} : { taskId: created.taskId }),
       })
+      if (created.taskId !== null) {
+        // Resolve the mode now, at capture: the effect payload then records the
+        // decision the owner's settings asked for, so a retry after a crash
+        // decides the same way even if the target row changed in between.
+        const approvalMode = approvalModeFor(settings, {
+          messageKind: message.kind,
+          threadKey: decision.threadKey,
+          targetId: thread.targetId,
+        })
+        if (approvalMode !== 'manual') {
+          this.deps.effects.enqueue('decide', created.taskId, { taskId: created.taskId, approvalMode })
+        }
+      }
       return
     }
 

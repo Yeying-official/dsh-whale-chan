@@ -22,10 +22,12 @@
  * mention, so the per-target switch can tighten the global default without
  * silently disabling it.
  *
- * The gate decides replies only. It grants no task authority: capturing a task
- * still ends in `awaiting-approval`, and a person approves it in the panel.
+ * The gate decides replies only. It grants no task authority: a captured task is
+ * decided by its target's `approvalMode` (`approvalModeFor` below), and this
+ * module only resolves that mode — it never approves or rejects a task itself.
  */
 import type { Settings, TargetRow } from '../shared/settings.ts'
+import type { ApprovalMode, TargetKind } from '../shared/limits.ts'
 import { consecutiveCap } from './loop-guard.ts'
 import type { GateDecision, GateInput, GateReason } from './types.ts'
 
@@ -67,6 +69,23 @@ function matchesSenderId(list: readonly string[], senderId: string): boolean {
 }
 
 /**
+ * The three identity fields that select one target row.
+ *
+ * They are separate from `GateInput` because a caller that is not gating a
+ * reply still needs the same precedence: the task path resolves a captured
+ * task's target row to its approval mode, and it must agree with the row that
+ * would have gated the reply.
+ */
+export interface TargetLookup {
+  /** How the channel classified the event that carried the message. */
+  readonly messageKind: TargetKind
+  /** The normalized conversation key, `group:<cid>` for a group thread. */
+  readonly threadKey: string
+  /** The row that created the thread. */
+  readonly targetId: string
+}
+
+/**
  * The target row governing one message, in order of specificity:
  *
  * 1. an at-me event is governed by the global at-me row when one exists, so a
@@ -79,20 +98,30 @@ function matchesSenderId(list: readonly string[], senderId: string): boolean {
  * 3. finally the row that created the thread (direct messages and any
  *    conversation without a matching group row).
  */
-function findTarget(input: GateInput): TargetRow | undefined {
-  const rows = input.settings.targets.rows
-  if (input.message.kind === 'at-me') {
+export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetRow | undefined {
+  const rows = settings.targets.rows
+  if (lookup.messageKind === 'at-me') {
     const atMe = rows.find((row) => row.kind === 'at-me')
     if (atMe) return atMe
   }
-  if (input.thread.key.startsWith('group:')) {
-    const conversationId = input.thread.key.slice('group:'.length).trim()
+  if (lookup.threadKey.startsWith('group:')) {
+    const conversationId = lookup.threadKey.slice('group:'.length).trim()
     if (conversationId !== '') {
       const byConversation = rows.find((row) => row.kind === 'group' && row.id.trim() === conversationId)
       if (byConversation) return byConversation
     }
   }
-  return rows.find((row) => row.id === input.thread.targetId)
+  return rows.find((row) => row.id === lookup.targetId)
+}
+
+/**
+ * How a task captured from this conversation is decided.
+ *
+ * An unconfigured conversation falls back to `manual`: the only safe default for
+ * an authority switch is the one that still asks a person.
+ */
+export function approvalModeFor(settings: Settings, lookup: TargetLookup): ApprovalMode {
+  return findTargetRow(settings, lookup)?.approvalMode ?? 'manual'
 }
 
 function deny(reason: GateReason): GateDecision {
@@ -111,7 +140,11 @@ export function gateReply(input: GateInput): GateDecision {
   if (!settings.monitor.enabled) return deny('monitor_disabled')
   if (settings.monitor.paused) return deny('monitor_paused')
 
-  const target = findTarget(input)
+  const target = findTargetRow(settings, {
+    messageKind: message.kind,
+    threadKey: input.thread.key,
+    targetId: input.thread.targetId,
+  })
   if (!target) return deny('target_missing')
   if (!target.enabled) return deny('target_disabled')
   if (target.replyMode === 'off') return deny('target_off')

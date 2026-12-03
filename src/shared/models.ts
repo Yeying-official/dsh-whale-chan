@@ -6,7 +6,7 @@
  * imports so the client bundle can import it safely.
  */
 import type { PersonaSettings, SettingsBlock } from './settings.ts'
-import type { PermissionPreset, ReplyMode, TargetKind } from './limits.ts'
+import type { ApprovalMode, PermissionPreset, ReplyMode, TargetKind } from './limits.ts'
 
 export type HealthStatus = 'ok' | 'degraded' | 'error'
 
@@ -32,6 +32,13 @@ export interface Target {
   readonly enabled: boolean
   readonly mentionOnly: boolean
   readonly replyMode: ReplyMode
+  /**
+   * How a task captured from this target is decided.
+   *
+   * Optional on the wire: a host that predates the field sends no value, and the
+   * panel must read that as `manual` rather than as an unknown mode.
+   */
+  readonly approvalMode?: ApprovalMode
   /** Read-only workspace projection; the panel never edits it. */
   readonly workspace?: TargetWorkspace
   readonly discoveredAt?: string

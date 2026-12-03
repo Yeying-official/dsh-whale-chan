@@ -97,7 +97,19 @@ describe('read routes', () => {
     const { baseUrl, runtime } = await start()
     runtime.settings.update(
       'targets',
-      { rows: [{ kind: 'dm', id: 'user-1', label: 'Alice', mentionOnly: false, replyMode: 'review' }] },
+      {
+        rows: [
+          {
+            kind: 'dm',
+            id: 'user-1',
+            label: 'Alice',
+            mentionOnly: false,
+            replyMode: 'review',
+            approvalMode: 'auto-approve',
+          },
+          { kind: 'group', id: 'cid-2', label: '项目群' },
+        ],
+      },
       0,
     )
     const body = (await (await request(baseUrl, '/whale-chan/api/targets')).json()) as {
@@ -113,9 +125,25 @@ describe('read routes', () => {
         enabled: true,
         mentionOnly: false,
         replyMode: 'review',
+        approvalMode: 'auto-approve',
         workspace: {
           path: conversationWorkspace(join(runtime.stateDir, 'workspaces'), 'dm:user-1'),
           title: conversationWorkspaceTitle('Alice', 'dm:user-1'),
+          mode: 'ready',
+        },
+      },
+      {
+        id: 'cid-2',
+        kind: 'group',
+        label: '项目群',
+        enabled: true,
+        mentionOnly: true,
+        replyMode: 'auto',
+        // A row saved without the field reports the safe default.
+        approvalMode: 'manual',
+        workspace: {
+          path: conversationWorkspace(join(runtime.stateDir, 'workspaces'), 'group:cid-2'),
+          title: conversationWorkspaceTitle('项目群', 'group:cid-2'),
           mode: 'ready',
         },
       },

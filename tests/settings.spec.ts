@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { FIELDS } from '../src/shared/fields.ts'
+import { APPROVAL_MODES } from '../src/shared/limits.ts'
 import { EMPTY_PERSONA, PERSONA_PRESETS, WHALE_MAID_PERSONA } from '../src/shared/persona-defaults.ts'
-import { SETTINGS_DEFAULTS, SettingsSchema, type Settings } from '../src/shared/settings.ts'
+import { SETTINGS_DEFAULTS, SettingsSchema, TargetRowSchema, type Settings } from '../src/shared/settings.ts'
 
 function withPath(path: string, value: unknown): Settings {
   const clone = structuredClone(SETTINGS_DEFAULTS) as unknown as Record<string, unknown>
@@ -155,6 +156,44 @@ describe('settings validation', () => {
     expect(SettingsSchema.safeParse({ targets: { rows: [{ ...valid, kind: 'unknown' }] } }).success).toBe(false)
     expect(SettingsSchema.safeParse({ targets: { rows: [{ ...valid, extra: true }] } }).success).toBe(false)
     expect(SettingsSchema.safeParse({ targets: { rows: [{ ...valid, replyMode: 'shout' }] } }).success).toBe(false)
+  })
+})
+
+describe('target approval mode', () => {
+  const row = {
+    kind: 'group',
+    id: 'cid-example',
+    label: 'AI工程师孵化中心',
+    mentionOnly: true,
+    replyMode: 'auto',
+    enabled: true,
+  }
+
+  it('defaults a row that predates the field to manual', () => {
+    const parsed = SettingsSchema.parse({ targets: { rows: [row] } })
+    expect(parsed.targets.rows[0]?.approvalMode).toBe('manual')
+    // A row written by an older host has no field at all; it must not be stored
+    // as something the owner never chose.
+    expect(TargetRowSchema.parse(row).approvalMode).toBe('manual')
+    expect(SETTINGS_DEFAULTS.targets.rows).toEqual([])
+  })
+
+  it('accepts the three declared modes', () => {
+    for (const approvalMode of APPROVAL_MODES) {
+      expect(SettingsSchema.safeParse({ targets: { rows: [{ ...row, approvalMode }] } }).success, approvalMode).toBe(
+        true,
+      )
+    }
+    const parsed = SettingsSchema.parse({ targets: { rows: [{ ...row, approvalMode: 'auto-reject' }] } })
+    expect(parsed.targets.rows[0]?.approvalMode).toBe('auto-reject')
+  })
+
+  it('rejects an unknown mode and an unknown row field', () => {
+    expect(SettingsSchema.safeParse({ targets: { rows: [{ ...row, approvalMode: 'auto' }] } }).success).toBe(false)
+    expect(SettingsSchema.safeParse({ targets: { rows: [{ ...row, approvalMode: true }] } }).success).toBe(false)
+    expect(
+      SettingsSchema.safeParse({ targets: { rows: [{ ...row, approvalMode: 'manual', autoApprove: true }] } }).success,
+    ).toBe(false)
   })
 })
 

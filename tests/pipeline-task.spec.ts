@@ -6,6 +6,7 @@ import { conversationWorkspace } from '../src/executor/workspace.ts'
 import { inboundMessage } from './fixtures/domain.ts'
 import { jsonBody, request } from './fixtures/http.ts'
 import {
+  ExecutorHold,
   classifyAnswer,
   serveRuntime,
   startPipeline,
@@ -23,14 +24,44 @@ async function start(options: Omit<PipelineOptions, 'stateDir'> = {}): Promise<P
   return harness
 }
 
-async function deliverTask(h: PipelineHarness, overrides: Record<string, unknown> = {}): Promise<string> {
-  h.model.current.classifyAnswer = classifyAnswer('task')
-  h.channel.emit(inboundMessage({ text: '帮我整理发布说明', ...overrides }))
-  await h.runtime.effects.idle()
+function capturedTaskId(h: PipelineHarness): string {
   const row = h.runtime.store.db.prepare('SELECT task_id FROM decisions LIMIT 1').get() as Record<string, unknown>
   const taskId = String(row['task_id'])
   if (taskId === 'null') throw new Error('the message did not create a task')
   return taskId
+}
+
+function notices(h: PipelineHarness): Record<string, unknown>[] {
+  return h.runtime.store.read
+    .audit({ limit: 100 })
+    .items.filter((item) => item.type === 'notice')
+    .map((item) => item.data as Record<string, unknown>)
+}
+
+/** The default harness target with one explicit automatic decision mode. */
+function targetSettings(approvalMode: string): PipelineOptions['settings'] {
+  return {
+    targets: {
+      rows: [
+        {
+          kind: 'at-me',
+          id: 'target-1',
+          label: '全局 @我',
+          mentionOnly: true,
+          replyMode: 'auto',
+          approvalMode,
+          enabled: true,
+        },
+      ],
+    },
+  }
+}
+
+async function deliverTask(h: PipelineHarness, overrides: Record<string, unknown> = {}): Promise<string> {
+  h.model.current.classifyAnswer = classifyAnswer('task')
+  h.channel.emit(inboundMessage({ text: '帮我整理发布说明', ...overrides }))
+  await h.runtime.effects.idle()
+  return capturedTaskId(h)
 }
 
 beforeEach(async () => {
@@ -244,5 +275,114 @@ describe('reporting a finished task', () => {
     const text = h.channel.sends[0]?.text ?? ''
     expect(text).toContain('这次没有文字汇报，详情可以在面板里查看。')
     expect(text).not.toContain('whale-task-hidden')
+  })
+})
+
+describe('automatic approval mode', () => {
+  it('auto-approves a captured task and enqueues the launch', async () => {
+    const h = await start({ settings: targetSettings('auto-approve') })
+    // Hold the executor before it reports itself started, so the state between
+    // the decision and the launch can be observed without racing the queue.
+    const hold = new ExecutorHold()
+    h.executor.hold = hold
+    h.model.current.classifyAnswer = classifyAnswer('task')
+    h.channel.emit(inboundMessage({ text: '帮我整理发布说明' }))
+    await hold.entered
+
+    const taskId = capturedTaskId(h)
+    const task = h.runtime.engine.task(taskId)
+    if (!task) throw new Error('the capture did not create a task')
+    expect(task.status).toBe('approved')
+    const approval = h.runtime.store.approvals.byTaskId(taskId)
+    expect(approval?.status).toBe('approved')
+    expect(approval?.decidedBy).toBe('approval-mode')
+    expect(approval?.note).toBe('auto-approved by target approval mode')
+    const assignmentId = task.assignmentId ?? ''
+    expect(h.runtime.store.assignments.get(assignmentId)?.state).toBe('pending')
+    expect(h.runtime.effects.pending()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'launch', key: taskId })]),
+    )
+    // The person never acted, and the capture notice still exists.
+    expect(notices(h)).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'task_captured', taskId })]))
+    // The assignment runs in the same workspace an explicit approval would use.
+    const workspace = h.runtime.taskWorkspace(task).path
+
+    hold.release()
+    await h.runtime.effects.idle()
+    expect(h.runtime.engine.task(taskId)?.status).toBe('succeeded')
+    expect(h.executor.executed).toHaveLength(1)
+    expect(h.executor.executed[0]?.workspace).toBe(workspace)
+  })
+
+  it('auto-rejects a captured task without creating an assignment', async () => {
+    const h = await start({ settings: targetSettings('auto-reject') })
+    const taskId = await deliverTask(h)
+
+    const task = h.runtime.engine.task(taskId)
+    expect(task?.status).toBe('rejected')
+    expect(task?.assignmentId).toBeNull()
+    const approval = h.runtime.store.approvals.byTaskId(taskId)
+    expect(approval?.status).toBe('rejected')
+    expect(approval?.decidedBy).toBe('approval-mode')
+    expect(approval?.note).toBe('auto-rejected by target approval mode')
+    expect(h.executor.executed).toEqual([])
+    expect(h.runtime.effects.pending().filter((row) => row.kind === 'launch')).toEqual([])
+  })
+
+  it('leaves a task from a manual target for a person to decide', async () => {
+    const h = await start()
+    const taskId = await deliverTask(h)
+
+    expect(h.runtime.engine.task(taskId)?.status).toBe('awaiting-approval')
+    expect(h.runtime.store.approvals.byTaskId(taskId)?.decidedBy).toBeNull()
+    expect(h.executor.executed).toEqual([])
+    expect(h.runtime.effects.pending()).toEqual([])
+  })
+
+  it('records a refused decision when the approval already expired', async () => {
+    const h = await start({ settings: { tasks: { approvalTtlHours: 1 } } })
+    // Capture through the manual path, so the decide effect can be enqueued
+    // after the clock moved past the approval's lifetime. The expire pass runs on
+    // a timer the harness does not fire, so an expired approval still sits on an
+    // `awaiting-approval` task here.
+    const taskId = await deliverTask(h)
+    h.clock.advance(2 * 3_600_000)
+
+    h.runtime.effects.enqueue('decide', taskId, { taskId, approvalMode: 'auto-approve' })
+    await h.runtime.effects.idle()
+
+    expect(notices(h)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'task_decision_refused', taskId, reason: 'approvalExpired' }),
+      ]),
+    )
+    const task = h.runtime.engine.task(taskId)
+    expect(task?.status).toBe('awaiting-approval')
+    expect(task?.assignmentId).toBeNull()
+    expect(h.executor.executed).toEqual([])
+    expect(h.runtime.effects.pending().filter((row) => row.kind === 'launch')).toEqual([])
+    // A refusal is not a failure: the effect completed and nothing is retried.
+    expect(h.runtime.effects.dead()).toEqual([])
+  })
+
+  it('stays silent when a person already decided the task', async () => {
+    const h = await start()
+    const taskId = await deliverTask(h)
+    const task = h.runtime.engine.task(taskId)
+    if (!task?.approvalId) throw new Error('missing approval')
+    const decided = h.runtime.engine.approveTask(taskId, {
+      by: 'owner',
+      at: h.clock.now().toISOString(),
+      workspace: join(h.runtime.stateDir, 'tasks', taskId),
+    })
+
+    h.runtime.effects.enqueue('decide', taskId, { taskId, approvalMode: 'auto-approve' })
+    await h.runtime.effects.idle()
+
+    expect(h.runtime.engine.task(taskId)?.status).toBe('approved')
+    expect(h.runtime.engine.task(taskId)?.assignmentId).toBe(decided.assignment.id)
+    expect(h.executor.executed).toEqual([])
+    expect(notices(h).filter((notice) => notice['kind'] === 'task_decision_refused')).toEqual([])
+    expect(h.runtime.effects.pending().filter((row) => row.kind === 'launch')).toEqual([])
   })
 })

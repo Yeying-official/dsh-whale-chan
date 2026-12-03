@@ -239,11 +239,51 @@ export class FakeResearch implements ResearchPort {
   }
 }
 
+/**
+ * A latch that stops one executor run before it reports `onStarted`.
+ *
+ * The queue is asynchronous, so a test that needs to see the state between the
+ * approval effect and the launch effect (pending assignment, claimed launch row)
+ * holds the run here instead of racing microtasks or sleeping.
+ */
+export class ExecutorHold {
+  private readonly enteredSignal: Promise<void>
+  private readonly releaseSignal: Promise<void>
+  private resolveEntered!: () => void
+  private resolveRelease!: () => void
+
+  constructor() {
+    this.enteredSignal = new Promise<void>((resolve) => {
+      this.resolveEntered = resolve
+    })
+    this.releaseSignal = new Promise<void>((resolve) => {
+      this.resolveRelease = resolve
+    })
+  }
+
+  /** Resolves once a run has entered and is waiting on the latch. */
+  get entered(): Promise<void> {
+    return this.enteredSignal
+  }
+
+  /** Awaited by the executor; every run after the release passes through. */
+  wait(): Promise<void> {
+    this.resolveEntered()
+    return this.releaseSignal
+  }
+
+  release(): void {
+    this.resolveRelease()
+  }
+}
+
 export class FakeExecutor implements TaskExecutor {
   readonly executed: ExecutorRequest[] = []
   readonly cancelled: string[] = []
   result: ExecutorResult = { outcome: 'succeeded', summary: '已经整理好了。', sessionId: 'session-1' }
   executeError: Error | undefined
+  /** When set, every run waits here before it reports itself started. */
+  hold: ExecutorHold | undefined
   onStarted: TaskExecutor['onStarted']
   onFinished: TaskExecutor['onFinished']
   disposeCalls = 0
@@ -256,6 +296,7 @@ export class FakeExecutor implements TaskExecutor {
   async execute(request: ExecutorRequest): Promise<ExecutorResult> {
     this.executed.push(request)
     if (this.executeError !== undefined) throw this.executeError
+    if (this.hold !== undefined) await this.hold.wait()
     this.onStarted?.(request.task.id, this.result.sessionId)
     this.events.push('executor:finished')
     this.onFinished?.(request.task.id, this.result)

@@ -195,6 +195,7 @@ export function targetsView(settings: SettingsService, resolveWorkspace?: Target
         enabled: row.enabled,
         mentionOnly: row.mentionOnly,
         replyMode: row.replyMode,
+        approvalMode: row.approvalMode,
         ...(resolveWorkspace === undefined ? {} : { workspace: resolveWorkspace(row) }),
       }),
     ),

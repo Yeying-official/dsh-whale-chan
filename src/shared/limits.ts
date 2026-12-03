@@ -66,6 +66,16 @@ export const TARGET_KINDS = ['at-me', 'group', 'dm'] as const satisfies readonly
 export type ReplyMode = 'auto' | 'review' | 'off'
 export const REPLY_MODES = ['auto', 'review', 'off'] as const satisfies readonly ReplyMode[]
 
+/**
+ * What happens to a task captured from one target.
+ *
+ * `manual` keeps the approval gate a person operates in the panel. The two
+ * automatic modes decide at capture time, before a person could act, and the
+ * decision is recorded as made by `approval-mode` rather than by the owner.
+ */
+export type ApprovalMode = 'manual' | 'auto-approve' | 'auto-reject'
+export const APPROVAL_MODES = ['manual', 'auto-approve', 'auto-reject'] as const satisfies readonly ApprovalMode[]
+
 export type PersonaLanguage = 'auto' | 'zh-CN' | 'en'
 export const PERSONA_LANGUAGES = ['auto', 'zh-CN', 'en'] as const satisfies readonly PersonaLanguage[]
 

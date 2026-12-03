@@ -7,6 +7,7 @@
  */
 import { z } from 'zod'
 import {
+  APPROVAL_MODES,
   KNOWLEDGE_AUTH_MODES,
   LOG_LEVELS,
   LIMITS,
@@ -50,6 +51,9 @@ export const TargetRowSchema = z
     label: z.string().trim().default(''),
     mentionOnly: z.boolean().default(true),
     replyMode: z.enum(REPLY_MODES).default('auto'),
+    // A row persisted before this field existed parses as `manual`, so upgrading
+    // never starts deciding tasks automatically.
+    approvalMode: z.enum(APPROVAL_MODES).default('manual'),
     enabled: z.boolean().default(true),
   })
   .strict()

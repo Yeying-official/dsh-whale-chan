@@ -754,6 +754,7 @@ export class Runtime {
       lifetime: this.lifetimeController.signal,
       ids: this.idSource,
       probe: () => this.probe(),
+      workspaceFor: (task) => this.taskWorkspace(task),
       logger: this.executorLogger(),
     })
     this.pipelineRef.register()

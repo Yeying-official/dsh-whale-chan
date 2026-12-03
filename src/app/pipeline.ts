@@ -14,7 +14,7 @@
  * state beyond the in-flight task set: the domain row is the truth, and every
  * handler re-reads it before acting.
  */
-import type { Clock, Engine, InboundMessage, ReceiveResult } from '../core/index.ts'
+import type { Clock, Engine, InboundMessage, ReceiveResult, Task } from '../core/index.ts'
 import type { PromptSource, ResearchPort } from '../brain/index.ts'
 import type { ExecutorLogger, TaskExecutor } from '../executor/index.ts'
 import type { ChannelRuntime } from './channel-runtime.ts'
@@ -43,6 +43,8 @@ export interface PipelineOptions {
   readonly lifetime: AbortSignal
   readonly ids: { next(prefix: string): string }
   readonly probe: () => Promise<void>
+  /** The workspace a task's conversation runs in, resolved by the runtime. */
+  readonly workspaceFor: (task: Task) => { path: string; title: string }
   /** Optional host logger, passed through to the reply-path effects. */
   readonly logger?: ExecutorLogger
 }
@@ -83,6 +85,7 @@ export class Pipeline {
       lifetime: options.lifetime,
       ids: options.ids,
       probe: options.probe,
+      workspaceFor: options.workspaceFor,
     }
     this.chat = new ChatEffects(shared)
     this.task = new TaskEffects(task)

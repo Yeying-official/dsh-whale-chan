@@ -1,6 +1,6 @@
 # 011 设置合约
 
-> 状态：WS0 冻结字段，WS5a 起持久化（schema v2）；WS14（v0.4.0）把管理 API 增至 20 条，WS15（v0.5.0）增至 21 条，WS16（v0.6.0）新增 `reply.autoRetry`；WS17（v0.7.0）新增 `knowledge` block 与 3 条知识库路由，管理 API 增至 **24 条**，设置字段增至 **60 / 10**，schema 仍为 2，没有迁移。生成来源：`src/shared/fields.ts`；默认值来源：`src/shared/settings.ts`（persona 的默认值与预设定义在 `src/shared/persona-defaults.ts`）；持久化实现：`src/app/settings.ts`。
+> 状态：WS0 冻结字段，WS5a 起持久化（schema v2）；WS14（v0.4.0）把管理 API 增至 20 条，WS15（v0.5.0）增至 21 条，WS16（v0.6.0）新增 `reply.autoRetry`；WS17（v0.7.0）新增 `knowledge` block 与 3 条知识库路由，管理 API 增至 **24 条**，设置字段增至 **60 / 10**；WS18（v0.8.0）新增目标行 `targets.rows[].approvalMode`（`manual` / `auto-approve` / `auto-reject`，默认 `manual`），它是行内字段、不计入叶子字段，因此设置仍为 **60 / 10**、管理 API 仍 **24 条**。schema 始终为 2，没有迁移。生成来源：`src/shared/fields.ts`；默认值来源：`src/shared/settings.ts`（persona 的默认值与预设定义在 `src/shared/persona-defaults.ts`）；持久化实现：`src/app/settings.ts`。
 
 本文件是设置字段的唯一人读表格，由 `scripts/generate-settings-docs.mjs` 生成。机器可读的唯一真源是：
 
@@ -83,7 +83,7 @@ pnpm docs:settings
 
 ## 结构补充
 
-- `targets.rows` 的每个元素包含 `kind`（`at-me` / `group` / `dm`）、非空 `id`、`label`、`mentionOnly`、`replyMode`（`auto` / `review` / `off`）与 `enabled`；行对象同样拒绝未知字段。
+- `targets.rows` 的每个元素包含 `kind`（`at-me` / `group` / `dm`）、非空 `id`、`label`、`mentionOnly`、`replyMode`（`auto` / `review` / `off`）、`approvalMode`（`manual` / `auto-approve` / `auto-reject`，默认 `manual`，按目标在捕获后自动裁决任务）与 `enabled`；行对象同样拒绝未知字段。
 - `targets.rows[].id` 按 `kind` 取不同形态：`group` 用 `openConversationId`；`dm` 用对端 `userId`，或 `open:<openDingtalkId>` 表示 open id（订阅走 `--open-dingtalk-id`）；`at-me` 的 `id` 只是消息标记，不参与订阅参数。
 - `dm` 的 `id` 若形如 `cid…=`（会话 ID，含 `open:cid…=`）会被通道在本地拒绝为 `invalid-target`：会话 ID 指向聊天而不是人，服务端订阅会失败；请改填对端 `userId` 或 `open:<openDingtalkId>`。
 - `mentionOnly` 只在 `group` 目标上生效：群消息在 `targets.rows[].mentionOnly` **或** `reply.requireMentionInGroups` 任一为真时要求已 @ 助理，否则判 `not_addressed`；`at-me` 与 `dm` 恒视为已定向，该开关对它们无效（面板对非 `group` 行禁用开关并给出提示）。

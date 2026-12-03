@@ -20,6 +20,7 @@ import type { Clock, Decision, Outbound, OutboundTarget } from '../core/index.ts
 import { UserError } from '../core/index.ts'
 import {
   HOUR_MS,
+  approvalModeFor,
   composeReply,
   gateReply,
   isEcho,
@@ -227,6 +228,14 @@ export class ChatEffects {
       this.defer(decisionId, 'context_missing')
       return
     }
+    // In a self conversation the assistant's own reply comes back as an inbound
+    // event. Dropping it before the classifier keeps that mirror from spending a
+    // model call or being classified as a task; compose keeps its echo check as
+    // the fallback for every other thread.
+    if (isEcho(message.text, recentOutboundTexts(this.deps.store, thread.key))) {
+      this.defer(decisionId, 'echo')
+      return
+    }
     const settings = this.deps.settings.current()
     // Do not spend a model call while the owner asked for silence.
     if (!settings.monitor.enabled) {
@@ -280,6 +289,19 @@ export class ChatEffects {
         decisionId,
         ...(created.taskId === null ? {} : { taskId: created.taskId }),
       })
+      if (created.taskId !== null) {
+        // Resolve the mode now, at capture: the effect payload then records the
+        // decision the owner's settings asked for, so a retry after a crash
+        // decides the same way even if the target row changed in between.
+        const approvalMode = approvalModeFor(settings, {
+          messageKind: message.kind,
+          threadKey: decision.threadKey,
+          targetId: thread.targetId,
+        })
+        if (approvalMode !== 'manual') {
+          this.deps.effects.enqueue('decide', created.taskId, { taskId: created.taskId, approvalMode })
+        }
+      }
       return
     }
 

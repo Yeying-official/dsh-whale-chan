@@ -256,13 +256,24 @@ export function normalizeEvent(raw: unknown, context: NormalizeContext): Normali
   const conversationId = conversationField ?? (conversationType === 'direct' ? senderUserId : undefined)
   if (!conversationId) return { skip: 'malformed', detail: 'missing-conversation' }
 
+  // The owner may legitimately use the assistant from their own account: the
+  // self dm row (a `dm` target whose id is the owner's own userId) is the only
+  // conversation whose inbound messages are the intended input. Every other
+  // target keeps the anti-loop self filter. Only the bare userId form can be
+  // recognized here; an `open:<openDingTalkId>` dm id must keep filtering,
+  // because the channel never learns the owner's open id.
+  const selfConversation =
+    context.target.kind === 'dm' &&
+    context.ownerUserId.trim() !== '' &&
+    context.target.id.trim() === context.ownerUserId.trim()
+
   // Group events do not carry the owner's staff id, so a matching open id is the
   // primary self-check; a matching display name is the second signal.
   const selfById =
     context.ownerUserId !== '' && (senderUserId === context.ownerUserId || senderOpenId === context.ownerUserId)
   const ownerNick = context.ownerNick?.trim()
   const selfByNick = ownerNick !== undefined && ownerNick !== '' && senderNick === ownerNick
-  if (selfById || selfByNick) return { skip: 'self', detail: 'sender-is-owner' }
+  if (!selfConversation && (selfById || selfByNick)) return { skip: 'self', detail: 'sender-is-owner' }
 
   const rawText = readText(search(raw, TEXT_FIELDS))
   const text = rawText ?? ''

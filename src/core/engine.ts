@@ -14,6 +14,7 @@
 import { UserError } from './errors.ts'
 import type {
   Approval,
+  ApprovalActor,
   Assignment,
   AssignmentOutcome,
   Decision,
@@ -85,7 +86,7 @@ export interface FollowupTimingOptions {
 }
 
 export interface ApproveOptions {
-  readonly by: 'owner'
+  readonly by: ApprovalActor
   readonly note?: string
   /** When the person approved, as the panel recorded it. */
   readonly at: IsoTime
@@ -94,7 +95,7 @@ export interface ApproveOptions {
 }
 
 export interface RejectOptions {
-  readonly by: 'owner'
+  readonly by: ApprovalActor
   readonly note?: string
   readonly at: IsoTime
 }

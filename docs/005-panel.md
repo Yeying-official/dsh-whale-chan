@@ -1,6 +1,6 @@
 # 005 面板
 
-> 状态：WS6 已实现管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示；WS17 新增**「知识库」页签**（第 8 个页签），并把管理 API 增至 24 条。入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 24 条冻结路由，不导入宿主实现层。
+> 状态：WS6 已实现管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示；WS17 新增**「知识库」页签**（第 8 个页签），并把管理 API 增至 24 条；WS18 在目标表增加「审批模式」列与按模式的警示文案。入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 24 条冻结路由，不导入宿主实现层。
 
 面板是DSH助理**唯一的人工入口**：查看运行状态、浏览只读会话、批准/拒绝/取消/重试任务、维护目标与人设、配置本地知识库 MCP、按块修改设置、核对审计记录。它不发送钉钉消息，也不直接写数据库。
 
@@ -29,7 +29,7 @@ main(whale-chan)
 | 概览   | 监控开关、通道状态、待批准/运行中/会话/启用目标计数、健康检查、最近 5 条审计、快捷入口 | `GET overview`（5s）、`GET health`（壳层 5s）、`GET tasks?status=running&limit=100`、`GET audit?limit=5`、`POST monitor/pause`                                                                          |
 | 会话   | 只读会话列表 → 消息详情；加载更早消息                                                  | `GET threads?offset&limit=20`、`GET threads/:key?before&limit=50`                                                                                                                                       |
 | 任务   | 状态筛选、任务详情、审批与动作弹窗                                                     | `GET tasks?status&offset&limit=20`、`GET tasks/:id`、`POST tasks/:id/{approve,reject,cancel,retry}`、`GET settings`（仅取 `tasks.workspaceRoot` 提示）                                                  |
-| 目标   | 目标表编辑、发现、校验、逐块保存、归档会话、订阅状态                                   | `GET targets`、`GET settings`（取 `targets` 的 revision）、`POST targets/discover`、`POST targets/validate`、`POST targets/:id/archive-sessions`、`PUT settings/targets`、`GET channel`（只读订阅状态） |
+| 目标   | 目标表编辑、发现、校验、逐块保存、归档会话、订阅状态、审批模式                         | `GET targets`、`GET settings`（取 `targets` 的 revision）、`POST targets/discover`、`POST targets/validate`、`POST targets/:id/archive-sessions`、`PUT settings/targets`、`GET channel`（只读订阅状态） |
 | 人设   | 注册表驱动的表单 + 本地实时预览                                                        | `GET persona`、`PUT settings/persona`                                                                                                                                                                   |
 | 知识库 | 知识库总开关、最多 3 台 MCP 服务器、连接探测、检索测试、只读状态                       | `GET settings`、`GET knowledge`、`POST knowledge/test`、`POST knowledge/search`、`PUT settings/knowledge`                                                                                               |
 | 设置   | monitor/reply/research/tasks/models/dws/advanced 七个 block 的注册表表单               | `GET settings`、`PUT settings/:block`                                                                                                                                                                   |
@@ -71,7 +71,10 @@ main(whale-chan)
 
 ### 3.4 目标
 
-- 行编辑：类型、目标 ID、名称、仅 @、回复模式、启用；新增/删除仅在草稿中生效，保存时才 `PUT settings/targets`。
+- 行编辑：类型、目标 ID、名称、仅 @、回复模式、**审批模式**、启用；新增/删除仅在草稿中生效，保存时才 `PUT settings/targets`。
+- **「审批模式」列（WS18）**：每行一个下拉，取值为 **人工审批**（`manual`，默认）/ **自动批准**（`auto-approve`）/ **自动拒绝**（`auto-reject`），label 来自 `targets.approvalMode.*`。选「自动批准」时单元格下方显示“自动批准会在任务捕获后直接执行，不再人工确认。”；选「自动拒绝」时显示“自动拒绝会在任务捕获后直接拒绝，不再人工确认。”；`manual` 不显示警示（`APPROVAL_WARNINGS` 只映射两个自动值）。
+- **保存语义**：`toRows` 把宿主缺失的 `approvalMode` 读成 `manual`；`rowsFromValue` 只接受三个声明值，其它值收敛为 `manual`（避免把未知值回写给 strict schema）；「添加」与发现加入的新行都从 `manual` 起步；保存时**每一行都显式带上 `approvalMode`**。下拉本身只提供三个值；服务端 schema 也会以 `400 invalid_settings` 拒绝未知值。
+- **老宿主**：`GET targets` 不返回 `approvalMode` 时，列显示「人工审批」，保存会把它写成 `manual`；这不会改变既有任务的裁决。
 - **按类型的行内提示（WS15）**：`at-me` 行的 ID 输入框提示「仅作标记，不参与订阅」；`dm` 行提示「userId 或 `open:<openDingtalkId>`」，并说明会话 ID（`cid…`）会被拒绝；「仅 @」开关**只在 `group` 行可用**，`at-me`/`dm` 行禁用并显示原因（恒视为已定向），避免主人以为开关能生效。
 - **只读「订阅」列（WS15）**：`GET channel` 成功时表格多一列，每行显示该目标订阅状态的徽标（就绪/启动中/已停止/失败/残留/未知）、`N 次重启`（`restarts > 0` 时）与 `lastError` 原文；原因过长时视觉截断，`title` 保留全文。徽标按 `targetId` 匹配——同一个 id 出现多行时它们共享同一个状态，这是数据本身的边界而不是渲染取舍。列**只读**：点不动、不写入 `PUT settings/targets`，也不会因为状态是 `failed` 而阻止保存或校验。
 - 目标行编辑器下方是**只读工作区**区块：遍历 `GET targets` 的 `targets[].workspace`，显示目标名称/类型与 `path`（等宽字体，可复制到剪贴板）；`mode: 'ready'` 显示「已创建」，`mode: 'per-conversation'`（`at-me` 与 `open:` 单聊）显示「按会话创建」。该投影由宿主派生，不是可编辑字段，也从不写入 `PUT settings/targets`；响应中没有 `workspace` 时整个区块隐藏。`tasks.workspaceRoot` 是回复与任务的共用根，每个会话在根下拥有独立子目录；相对路径会被宿主忽略并回退到 `<stateDir>/workspaces`，设置页与目标页的提示文案同步说明这一点。
@@ -144,7 +147,7 @@ main(whale-chan)
 
 ## 5. i18n
 
-- 全部 UI 文案来自 `ctx.locale` 的 `dshWhaleChan` 命名空间；`locale/zh.json` 与 `locale/en.json` 各 **643 个顶层 key**（含 `meta`；按既有「`meta` 除外」口径为 **642**，WS17 起引用 642 这个数字时不再减 `meta`），key 集合由测试强制一致。WS14 新增 25 个 key（21 个 `targets.archive.*`、`targets.workspace.actions`、3 个 `errors.archive*`）；WS15 再新增 17 个（9 个 `targets.health.*`、`targets.discover.queryPlaceholderDm`、`settings.rows.idPlaceholder.*` 2 个、`settings.rows.idHint.*` 2 个、`settings.rows.mentionOnly.*` 3 个）；WS16 再新增 2 个（`settings.reply.autoRetry.label` / `.hint`），并把 `settings.persona.maxReplyChars.hint` 从“超过后截断或重新生成”改为“只约束正文，末尾引用链接不计入”；WS17 再新增 **117 个**：111 个 `knowledge.*`（服务器卡片、状态徽标、错误文案、检索结果、帮助卡片）、`settings.block.knowledge.label`、`settings.knowledge.enabled.label/hint`、`settings.knowledge.servers.label/hint` 与 `tabs.knowledge`。
+- 全部 UI 文案来自 `ctx.locale` 的 `dshWhaleChan` 命名空间；`locale/zh.json` 与 `locale/en.json` 各 **649 个顶层 key**（含 `meta`；按「`meta` 除外」口径为 **648**），key 集合由测试强制一致。WS14 新增 25 个 key（21 个 `targets.archive.*`、`targets.workspace.actions`、3 个 `errors.archive*`）；WS15 再新增 17 个（9 个 `targets.health.*`、`targets.discover.queryPlaceholderDm`、`settings.rows.idPlaceholder.*` 2 个、`settings.rows.idHint.*` 2 个、`settings.rows.mentionOnly.*` 3 个）；WS16 再新增 2 个（`settings.reply.autoRetry.label` / `.hint`），并把 `settings.persona.maxReplyChars.hint` 从“超过后截断或重新生成”改为“只约束正文，末尾引用链接不计入”；WS17 再新增 **117 个**：111 个 `knowledge.*`（服务器卡片、状态徽标、错误文案、检索结果、帮助卡片）、`settings.block.knowledge.label`、`settings.knowledge.enabled.label/hint`、`settings.knowledge.servers.label/hint` 与 `tabs.knowledge`；WS18 再新增 **6 个**：`targets.approvalMode.manual` / `.auto-approve` / `.auto-reject`、`settings.rows.approvalMode`、`settings.rows.approvalModeApproveWarning`、`settings.rows.approvalModeRejectWarning`。
 - 覆盖页签、按钮、字段 label/hint、空态、错误、确认、成功/失败提示、危险项说明、无障碍标签；`src/client/**` 不含中文字面量（测试扫描），英文词典不含中文。
 - 插值沿用 DSH locale 的 `{name}` 语法（如 `{status}`、`{count}`、`{block}`、`{root}`）。
 - 宿主返回的检查详情、事件类型、目标 ID 是数据而非文案，按原样显示；事件类型使用等宽字体，避免伪装成翻译。
@@ -173,6 +176,7 @@ main(whale-chan)
 9. **健康检查详情**：`checks[].detail` 与 `health.dws` 是宿主技术数据，保持英文原样，不参与翻译。
 10. **知识库页只调用已保存的配置**：草稿有未保存修改时不能测试或检索（按钮禁用并说明原因），不做“先用草稿试一下”的隐式写入；服务器 **ID 由面板生成且只读**（新增时建议 `mcp-N`），主人不能改名，重复 id 只可能来自载入的旧值并由校验拦下。检索结果在面板里最多 20 条，事实与文档名都按宿主上限截断；面板不展示原始 JSON 响应或服务器错误体。
 11. **知识库状态是进程内缓存**：`GET knowledge` 只显示最近一次探测/检索留下的状态，`unconfigured` 与 `disabled` 由配置推导；插件重启后状态回到 `unknown`，打开页面不会自动探测（后台预热与手动「测试连接」会）。
+12. **审批模式看不到“自动还是人工”**：目标页只负责编辑 `approvalMode`；任务详情与审计页的 `decidedBy`/actor 仍按既有映射显示 `owner`，自动批准与人工批准在 UI 上不可区分。机器可读信号只在 `approvals.decided_by`，面板尚未展示它。
 
 ## 8. 相关文档
 
@@ -188,3 +192,5 @@ main(whale-chan)
 - [WS15 测试报告](test-reports/WS15.md)
 - [WS17 PR](pr/WS17-knowledge-mcp.md)
 - [WS17 测试报告](test-reports/WS17.md)
+- [WS18 PR](pr/WS18-self-dm-approval-modes.md)
+- [WS18 测试报告](test-reports/WS18.md)

@@ -29,6 +29,7 @@ const row: TargetRowValue = {
   label: '项目群',
   mentionOnly: true,
   replyMode: 'auto',
+  approvalMode: 'manual',
   enabled: true,
 }
 
@@ -38,6 +39,7 @@ const atMeRow: TargetRowValue = {
   label: '@我',
   mentionOnly: true,
   replyMode: 'auto',
+  approvalMode: 'manual',
   enabled: true,
 }
 
@@ -47,6 +49,7 @@ const dmRow: TargetRowValue = {
   label: '小明',
   mentionOnly: false,
   replyMode: 'auto',
+  approvalMode: 'manual',
   enabled: true,
 }
 
@@ -477,6 +480,76 @@ describe('targets page', () => {
     ).toBe(true)
     release()
     expect(await within(dialog).findByText(zh['targets.archive.resultTitle'])).toBeTruthy()
+  })
+})
+
+describe('target approval mode', () => {
+  const approvalSelect = (index: number) =>
+    screen.getByLabelText(`${zh['settings.rows.approvalMode']} ${index}`) as HTMLSelectElement
+
+  it('renders the mode returned by the host and warns about automatic decisions', async () => {
+    renderTargets(handler({ targets: targetsFixture([targetFixture({ approvalMode: 'auto-approve' })]) }))
+    await screen.findByDisplayValue('项目群')
+    expect(approvalSelect(1).value).toBe('auto-approve')
+    expect(screen.getByText(zh['settings.rows.approvalModeApproveWarning'])).toBeTruthy()
+  })
+
+  it('marks the draft dirty and saves the changed mode for that row', async () => {
+    const user = userEvent.setup()
+    const view = renderTargets(handler({ targets: targetsFixture([targetFixture({ approvalMode: 'auto-approve' })]) }))
+    await screen.findByDisplayValue('项目群')
+    await user.selectOptions(approvalSelect(1), 'auto-reject')
+    expect(screen.getByText(zh['targets.dirty'])).toBeTruthy()
+    expect(screen.getByText(zh['settings.rows.approvalModeRejectWarning'])).toBeTruthy()
+    expect(screen.queryByText(zh['settings.rows.approvalModeApproveWarning'])).toBeNull()
+    await user.click(screen.getByRole('button', { name: zh['targets.save'] }))
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/targets')).toHaveLength(1))
+    const body = requestBodies(view.fetchMock, 'PUT', 'settings/targets')[0] as {
+      value: { rows: readonly { id: string; approvalMode: string }[] }
+    }
+    expect(body.value.rows[0]).toMatchObject({ id: 'group-1', approvalMode: 'auto-reject' })
+  })
+
+  it('reads a mode omitted by an older host as manual and sends it back explicitly', async () => {
+    const user = userEvent.setup()
+    // `targetFixture()` deliberately omits `approvalMode`, like a host that
+    // predates the field; the panel must not drop it when rebuilding the rows.
+    const view = renderTargets(handler())
+    await screen.findByDisplayValue('项目群')
+    expect(approvalSelect(1).value).toBe('manual')
+    expect(screen.queryByText(zh['settings.rows.approvalModeApproveWarning'])).toBeNull()
+    expect(screen.queryByText(zh['settings.rows.approvalModeRejectWarning'])).toBeNull()
+    await user.click(screen.getByRole('switch', { name: `${zh['settings.rows.mentionOnly']} 1` }))
+    await user.click(screen.getByRole('button', { name: zh['targets.save'] }))
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/targets')).toHaveLength(1))
+    const body = requestBodies(view.fetchMock, 'PUT', 'settings/targets')[0] as {
+      value: { rows: readonly { id: string; approvalMode: string }[] }
+    }
+    expect(body.value.rows[0]).toMatchObject({ id: 'group-1', approvalMode: 'manual' })
+  })
+
+  it('adds a discovered candidate on manual approval', async () => {
+    const user = userEvent.setup()
+    const view = renderTargets(handler())
+    await screen.findByDisplayValue('项目群')
+    await user.click(screen.getByRole('button', { name: zh['targets.discover.search'] }))
+    expect(await screen.findByText('新群')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: zh['targets.discover.add'] }))
+    expect(approvalSelect(2).value).toBe('manual')
+    await user.click(screen.getByRole('button', { name: zh['targets.save'] }))
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/targets')).toHaveLength(1))
+    const body = requestBodies(view.fetchMock, 'PUT', 'settings/targets')[0] as {
+      value: { rows: readonly { id: string; approvalMode: string }[] }
+    }
+    expect(body.value.rows[1]).toMatchObject({ id: 'group-2', approvalMode: 'manual' })
+  })
+
+  it('adds a manually created row on manual approval', async () => {
+    const user = userEvent.setup()
+    renderTargets(handler({ targets: targetsFixture([]), rows: [] }))
+    await screen.findByText(zh['targets.empty'])
+    await user.click(screen.getByRole('button', { name: zh['settings.rows.add'] }))
+    expect(approvalSelect(1).value).toBe('manual')
   })
 })
 

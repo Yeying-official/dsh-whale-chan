@@ -1,8 +1,8 @@
 # 012 发布
 
-> 当前状态：**v0.9.0 文档与版本已收口，等待协调者合并与打 tag**——WS19 的实现提交为 `7a684db` + `b42d13e`（A：设置块、清单解析、worker 提示词、执行器剥离清单）、`d1e6529` + `30d4030`（B：`sendFile`、`deliver` effect、`DeliveryStore`、任务详情 `delivery` 视图、失败语义与队列回收）、`847434a`（C：设置页与任务详情面板、i18n）。分支 `feat/ws19-task-delivery`。管理 API 仍 **24 条**（不新增路由，`GET tasks/:id` 增加只读 `delivery` 字段），schema 仍 **2**、无迁移，设置 **64 字段 / 11 block**（新增 `delivery` block 的 4 个叶子字段），locale 中英各 **705** 个顶层 key（较 v0.8.0 的 649 增加 56），`npm pack` 仍 **16 个 artifacts**（icon 711 bytes），全量 **73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**（较 v0.8.0 的 70 files / 1048 passed 增加 3 files / 130 passed）。
+> 当前状态：**v0.9.0 文档与版本已收口，等待协调者合并与打 tag**——WS19 的实现提交为 `7a684db` + `b42d13e`（A：设置块、清单解析、worker 提示词、执行器剥离清单）、`d1e6529` + `30d4030`（B：`sendFile`、`deliver` effect、`DeliveryStore`、任务详情 `delivery` 视图、失败语义与队列回收）、`847434a`（C：设置页与任务详情面板、i18n），文档/版本收口提交 `88ed1d2`。分支 `feat/ws19-task-delivery`，实际基点为 `147cf50`（`main` 上 `fbc0bf4` 是 v0.8.0 合并提交，其后还有 `647255b` / `ce7350b` / `147cf50` 三个纯文档提交）。管理 API 仍 **24 条**（不新增路由，`GET tasks/:id` 增加只读 `delivery` 字段），schema 仍 **2**、无迁移，设置 **64 字段 / 11 block**（新增 `delivery` block 的 4 个叶子字段），locale 中英各 **705** 个顶层 key（较 v0.8.0 的 649 增加 56），`npm pack` 仍 **16 个 artifacts**（icon 711 bytes），全量 **73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**（较 v0.8.0 的 70 files / 1048 passed 增加 3 files / 130 passed）。
 >
-> 合并坐标：**待协调者合并后回填**（合并提交、parents、文件数/增删行、tag `v0.9.0` 都尚未产生）。本文件只记录分支内的门禁实测坐标：`feat/ws19-task-delivery`，基线 `0.8.0` 的 `fbc0bf4`，实现到 `847434a`，文档收口提交由协调者统一创建。
+> 合并坐标：**待协调者合并后回填**（合并提交、parents、文件数/增删行、tag `v0.9.0` 都尚未产生）。本文件只记录分支内的门禁实测坐标：`feat/ws19-task-delivery`，基线 `147cf50`，实现到 `847434a`，文档/版本 `88ed1d2`。
 >
 > 版本 `0.9.0`，日期 `2026-12-03`。`private: true`，不发布到 npm。
 >
@@ -20,7 +20,7 @@
 | 发布渠道   | `private: true`，**不发 npm**；以本地目录或归档 bundle 安装到 DSH                                                                                                                                                                      |
 | 产物       | `pnpm build` 生成 `lib/`；`npm pack --dry-run` 为 **16 个 artifacts**（与 v0.8.0 相同），icon 711 bytes                                                                                                                                |
 | 文档       | `docs/` 与 `CHANGELOG.md` **只在仓库/发行页**；npm 包只含 `README.md` 与运行产物，README 里的 docs 链接包内不可达                                                                                                                      |
-| 合并与发布 | **未执行**：文档收口完成后由协调者统一提交、以 `--no-ff` 合并并打 annotated tag `v0.9.0`；合并坐标与 tag 待回填                                                                                                                        |
+| 合并与发布 | **未执行**：文档/版本收口提交 `88ed1d2` 之后由协调者以 `--no-ff` 合并并打 annotated tag `v0.9.0`；合并坐标与 tag 待回填                                                                                                                |
 
 ## 2. 发布门禁
 
@@ -37,7 +37,7 @@ git diff --exit-code docs/011-settings-contract.md
 git status --porcelain
 ```
 
-本次收口在 WS19 工作树（`dsh-60606bdd-c634`，分支 `feat/ws19-task-delivery`，实现到 `847434a`）实跑：`pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm pack:check`、`pnpm format:check`、`pnpm docs:settings`；数字如下（**本分支实测，2026-12-03**）：
+本次收口在 WS19 工作树（`dsh-60606bdd-c634`，分支 `feat/ws19-task-delivery`，基线 `147cf50`，实现到 `847434a`，文档/版本 `88ed1d2`）实跑：`pnpm typecheck`、`pnpm test`、`pnpm build`、`pnpm pack:check`、`pnpm format:check`、`pnpm docs:settings`；数字如下（**本分支实测，2026-12-03**）：
 
 - `pnpm typecheck`：0 错误；
 - `pnpm test`：**73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped** 全通过（跳过的是 `tests/knowledge-live.spec.ts` 的 3 条真机用例）；
@@ -216,7 +216,7 @@ node node_modules/vitest/vitest.mjs run tests/knowledge-live.spec.ts
 
 ## 7. 打 tag（待执行）
 
-`v0.9.0` 的合并与 tag **尚未执行**，由协调者在文档收口提交后统一完成。命令形状与 v0.8.0 相同：
+`v0.9.0` 的合并与 tag **尚未执行**，由协调者在文档/版本收口提交 `88ed1d2` 后统一完成。命令形状与 v0.8.0 相同：
 
 ```bash
 # 最终门禁（干净工作区）
@@ -231,7 +231,8 @@ git show --stat v0.9.0
 ```
 
 - **`v0.9.0` 待打 annotated tag**（本地、未 push）：合并提交、parents、文件数/增删行与 tag 坐标都待协调者回填（见文首）。
-- 实现提交：WS19-A `7a684db`（设置块与清单合约）、`b42d13e`（CommonMark 围栏解析）；WS19-B `d1e6529`（文件发送与 `deliver` effect）、`30d4030`（恢复与可见性加固）；WS19-C `847434a`（设置页与任务详情面板、i18n）。
+- 实现提交：WS19-A `7a684db`（设置块与清单合约）、`b42d13e`（CommonMark 围栏解析）；WS19-B `d1e6529`（文件发送与 `deliver` effect）、`30d4030`（恢复与可见性加固）；WS19-C `847434a`（设置页与任务详情面板、i18n）；文档/版本 `88ed1d2`。
+- 分支基点：`147cf50`（v0.8.0 合并提交 `fbc0bf4` 之后还有 `647255b` / `ce7350b` / `147cf50` 三个纯文档提交）。
 - 待 tag 指向的提交应包含版本 bump、CHANGELOG、compatibility、PROGRESS、README、003/005/006/007/008/009/010/012/013、011 生成结果与 WS19 报告/PR。
 - 打 tag 后如需归档，再执行 `npm pack --ignore-scripts`；产物不入库（`.gitignore` 已忽略 `*.tgz`）。
 

@@ -1,4 +1,4 @@
-﻿# 005 面板
+# 005 面板
 
 > 状态：WS6 已实现管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示；WS17 新增**「知识库」页签**（第 8 个页签），并把管理 API 增至 24 条；WS18 在目标表增加「审批模式」列与按模式的警示文案；WS19 在设置页增加「任务成果投递」block，并在任务详情增加只读投递区块。入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 24 条冻结路由，不导入宿主实现层。
 

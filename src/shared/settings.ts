@@ -235,10 +235,10 @@ export const TasksSchema = z
  * Bounds of one task-result delivery (WS19).
  *
  * `maxRecipients` and `maxFiles` are enforced by `parseDeliveryManifest` on the
- * manifest a worker appends to its report. `enabled` and `maxFileBytes` have no
- * consumer in WS19-A: the send path (a later change) reads the switch and the
- * byte limit before it touches a file. Every key has a default, so a block
- * persisted before this one existed still parses without a migration.
+ * manifest a worker appends to its report. The send path (`effects-delivery`)
+ * reads `enabled` and `maxFileBytes` before it touches a file. Every key has a
+ * default, so a block persisted before this one existed still parses without a
+ * migration.
  */
 export const DeliverySchema = z
   .object({

@@ -420,15 +420,15 @@ worker 汇报 ──► src/shared/delivery.ts（parseDeliveryManifest）
           └─ ChannelRuntime.sendFile → app/dingtalk-channel.ts → channel/file-send.ts → dws
 ```
 
-| 组件                          | 职责                                                                                                        |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `src/shared/delivery.ts`      | 纯解析：CommonMark 围栏扫描、只剥离 `whale-delivery` 块、形状/上限/路径校验、稳定错误码；浏览器与执行器共用 |
-| `src/executor/task.ts`        | 在成功汇报上调用解析器，把 `delivery` / `deliveryError` 放进 `ExecutorResult`；不发送、不写库               |
-| `src/app/effects-task.ts`     | 任务成功后 enqueue `deliver`；没有清单且没有拒绝原因时**不入队**（零动作）                                  |
-| `src/app/effects-delivery.ts` | 校验全部文件、解析收件人、逐文件发送、写摘要与审计；通道未就绪抛 `Later(30 s)`；单项失败不抛出              |
-| `src/app/delivery-store.ts`   | 唯一读写投递 KV 的类：item 槽位与整次摘要；只存工作区相对文件名                                             |
-| `src/app/channel-runtime.ts`  | `ChannelFileSender.sendFile(request)` 的结构化端口；app 不 import channel 内部                              |
-| `src/channel/file-send.ts`    | `+messages-send --msg-type file` 参数构造与回执分类；`--file` 只传 basename，`cwd=dirname`，180 s 超时      |
+| 组件                          | 职责                                                                                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/shared/delivery.ts`      | 纯解析：CommonMark 围栏扫描、只剥离 `whale-delivery` 块、形状/上限/路径校验、稳定错误码；执行器与契约测试共用，客户端只消费 `TaskDetail.delivery` 视图 |
+| `src/executor/task.ts`        | 在成功汇报上调用解析器，把 `delivery` / `deliveryError` 放进 `ExecutorResult`；不发送、不写库                                                          |
+| `src/app/effects-task.ts`     | 任务成功后 enqueue `deliver`；没有清单且没有拒绝原因时**不入队**（零动作）                                                                             |
+| `src/app/effects-delivery.ts` | 校验全部文件、解析收件人、逐文件发送、写摘要与审计；通道未就绪抛 `Later(30 s)`；单项失败不抛出                                                         |
+| `src/app/delivery-store.ts`   | 唯一读写投递 KV 的类：item 槽位与整次摘要；只存工作区相对文件名                                                                                        |
+| `src/app/channel-runtime.ts`  | `ChannelFileSender.sendFile(request)` 的结构化端口；app 不 import channel 内部                                                                         |
+| `src/channel/file-send.ts`    | `+messages-send --msg-type file` 参数构造与回执分类；`--file` 只传 basename，`cwd=dirname`，180 s 超时                                                 |
 
 **清单格式**：一个语言标记大小写不敏感为 `whale-delivery` 的 fenced JSON 块，`{"recipients":[…],"files":[…]}`。收件人的 `kind` 是 `user`/`group`，用户可带 `userId`/`openDingTalkId`/`name`，群可带 `conversationId`/`name`；文件是工作区相对路径。空数组、多个清单块、未闭合围栏、非法 JSON、越界路径都会被拒绝并带稳定 `delivery_*` 码；任务仍成功。
 

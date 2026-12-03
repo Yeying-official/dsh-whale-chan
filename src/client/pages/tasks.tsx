@@ -128,11 +128,10 @@ function DetailFact({ label, children }: { label: string; children: ReactNode })
 /**
  * Result delivery of one succeeded task.
  *
- * Only a non-null record reaches this component: the host omits the field when
- * a task never asked for a delivery, and the detail then shows nothing at all
- * instead of an empty promise. Every refusal and every failed item stays
- * visible here, because a silently dropped file is the one outcome this view
- * must never hide.
+ * No record reaches this component as `null` (an older host may omit the field
+ * entirely), and the detail then shows nothing at all instead of an empty
+ * promise. Every refusal and every failed item stays visible here, because a
+ * silently dropped file is the one outcome this view must never hide.
  */
 function DeliverySection({ delivery }: { readonly delivery: TaskDeliveryView }) {
   const { t } = usePanel()

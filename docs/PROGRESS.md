@@ -1,9 +1,9 @@
 # 项目进度（v0.9.0 已收口，待合并）
 
-> 快照时间：2026-12-03 18:50（Asia/Shanghai）。
-> 状态：**WS0–WS19 完成**；WS19（任务成果外发）的实现提交为 `7a684db` + `b42d13e`（A：设置块、清单解析、worker 提示词、执行器剥离清单）、`d1e6529` + `30d4030`（B：`sendFile`、`deliver` effect、`DeliveryStore`、任务详情 `delivery` 视图、恢复加固）、`847434a`（C：设置页与任务详情面板、i18n），分支 `feat/ws19-task-delivery`。**合并与 tag 尚未执行，合并坐标待协调者回填**。历史：`0.8.0` 已以 `--no-ff` 合并到 `main` `fbc0bf4`，annotated tag `v0.8.0` 打在 `fbc0bf4` 上（本地、未 push）；`0.7.0` 已以 `--no-ff` 合并到 `main` `d3fc481`，annotated tag `v0.7.0` 打在 `d3fc481` 上（本地、未 push）；`0.6.0` 未合并/未打 tag（实现 `18ac297`/`c0d4b39`）；`0.5.0` 已合并到 `main` `858f6fd`，tag `v0.5.0` 已打（annotated，指向 `3a8c788`，本地、未 push）；profile 安装未执行。
+> 快照时间：2026-12-03 19:35（Asia/Shanghai）。
+> 状态：**WS0–WS19 完成**；WS19（任务成果外发）的实现提交为 `7a684db` + `b42d13e`（A：设置块、清单解析、worker 提示词、执行器剥离清单）、`d1e6529` + `30d4030`（B：`sendFile`、`deliver` effect、`DeliveryStore`、任务详情 `delivery` 视图、恢复加固）、`847434a`（C：设置页与任务详情面板、i18n），文档/版本收口提交 `88ed1d2`，分支 `feat/ws19-task-delivery`。**合并与 tag 尚未执行，合并坐标待协调者回填**。历史：`0.8.0` 已以 `--no-ff` 合并到 `main` `fbc0bf4`（`fbc0bf4` 之后 `main` 还有 `647255b` / `ce7350b` / `147cf50` 三个纯文档提交；**WS19 分支实际基点为 `147cf50`**），annotated tag `v0.8.0` 打在 `fbc0bf4` 上（本地、未 push）；`0.7.0` 已以 `--no-ff` 合并到 `main` `d3fc481`，annotated tag `v0.7.0` 打在 `d3fc481` 上（本地、未 push）；`0.6.0` 未合并/未打 tag（实现 `18ac297`/`c0d4b39`）；`0.5.0` 已合并到 `main` `858f6fd`，tag `v0.5.0` 已打（annotated，指向 `3a8c788`，本地、未 push）；profile 安装未执行。
 >
-> 合并坐标：**待协调者合并后回填**（`--no-ff` 合并提交、parents、文件数/增删行与 tag `v0.9.0` 尚未产生）。当前分支坐标：`feat/ws19-task-delivery`，基线 `fbc0bf4`，实现到 `847434a`，文档收口提交由协调者统一创建。
+> 合并坐标：**待协调者合并后回填**（`--no-ff` 合并提交、parents、文件数/增删行与 tag `v0.9.0` 尚未产生）。当前分支坐标：`feat/ws19-task-delivery`，基线 `147cf50`，实现到 `847434a`，文档/版本 `88ed1d2`。
 >
 > 真机：**v0.9.0 未做真实账号验收**——任务成果外发只有单元/集成测试与 fake `dws` 夹具证据，真实 `dws chat +messages-send --msg-type file` 的上传、大小限制与回执字段都未验证，面板投递区块也没有在运行中的 DSH 桌面端复核。v0.8.0 的自聊单/审批模式、v0.7.0 的知识库面板、v0.6.0 的回复预算/重试与 v0.5.0 的订阅/单聊仍未真机验收；v0.4.0 的归档与 v0.7.0 的知识库 HTTP 路径有历史定向验活。见 [WS19 报告](test-reports/WS19.md)、[WS18 报告](test-reports/WS18.md)、[WS17 报告](test-reports/WS17.md)、[WS16 报告](test-reports/WS16.md) 与 [WS15 报告](test-reports/WS15.md)。
 
@@ -39,8 +39,8 @@
 
 | 项          | 值                                                                                                                                                                                                                                                                              |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main` HEAD | `fbc0bf4`（v0.8.0 `--no-ff` 合并提交；v0.9.0 合并提交尚未产生，待协调者回填）                                                                                                                                                                                                   |
-| 发布分支    | `feat/ws19-task-delivery`（worktree `dsh-60606bdd-c634`，基线 `fbc0bf4`，实现到 `847434a`）；合并坐标为 `main` 待回填，tag `v0.9.0` 待打                                                                                                                                        |
+| `main` HEAD | `147cf50`（v0.8.0 `--no-ff` 合并提交 `fbc0bf4` 之后还有 `647255b` / `ce7350b` / `147cf50` 三个纯文档提交；WS19 分支实际基点为 `147cf50`；v0.9.0 合并提交尚未产生，待协调者回填）                                                                                                |
+| 发布分支    | `feat/ws19-task-delivery`（worktree `dsh-60606bdd-c634`，基线 `147cf50`，实现到 `847434a`，文档/版本 `88ed1d2`）；合并坐标为 `main` 待回填，tag `v0.9.0` 待打                                                                                                                   |
 | 版本        | `0.9.0`（`package.json`、`PLUGIN_VERSION`、`check-pack` 三处一致）                                                                                                                                                                                                              |
 | 管理 API    | **24 条**（本版不加路由，`GET tasks/:id` 增加只读 `delivery` 字段）；设置 **64 字段 / 11 block**（新增 `delivery` block 的 4 个叶子字段）；schema 仍 2、无迁移；locale 中英各 **705** 个顶层 key（较 v0.8.0 的 649 增加 56）                                                    |
 | 全量测试    | **73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**（本分支门禁实跑；基线 v0.8.0 为 70 files / 1048 passed / 3 skipped，本版 +3 files / +130 passed）                                                                                                                |
@@ -72,7 +72,7 @@ WS19 增加一条“任务成果外发”链路：worker 在任务说明要求�
 ## 4. 已验证的证据
 
 - `pnpm typecheck`：0 错误。
-- `pnpm test`：**73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**（`feat/ws19-task-delivery`，基线 `fbc0bf4`；跳过的是 `tests/knowledge-live.spec.ts` 的 3 条真机用例）。
+- `pnpm test`：**73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**（`feat/ws19-task-delivery`，基线 `147cf50`；跳过的是 `tests/knowledge-live.spec.ts` 的 3 条真机用例）。
 - `pnpm build`：成功（宿主 ESM + 客户端 CJS）。
 - `pnpm format:check` 通过；`pnpm pack:check` → `pack check passed: 16 artifacts, icon 711 bytes`，版本断言 `0.9.0`。
 - `pnpm docs:settings` → `wrote docs/011-settings-contract.md with 64 fields`；生成器修复了 WS17/WS18 的历史数字（60 / 10），WS19 句写 64 / 11；再次生成哈希不变。
@@ -80,7 +80,7 @@ WS19 增加一条“任务成果外发”链路：worker 在任务说明要求�
 - 增量相对 v0.8.0：**+130 passed、+3 files**——新增三个 spec（36 + 41 + 16），其余为既有 spec 增补，逐项见 012 §2 与 WS19 报告。
 - **本版没有任何真实账号或真实文件发送证据**：任务成果外发的清单解析、effect、文件校验、收件人解析、视图与面板全部由单元/集成测试与假 `dws` 夹具覆盖；没有为 0.9.0 重载插件做活体复核。
 - 文档门禁：README / CHANGELOG / 003 / 005 / 006 / 007 / 008 / 009 / 010 / 011 / 012 / 013 / 兼容矩阵 / PR / 报告链接核对通过；`docs/011` 由生成器产出，未手改。
-- 坐标：WS19 尚未合并（分支 `feat/ws19-task-delivery`，实现到 `847434a`），合并提交与 tag `v0.9.0` 待协调者回填。历史：WS18 已以 `--no-ff` 合并到 `main` `fbc0bf4`，tag `v0.8.0` 打在 `fbc0bf4`（本地、未 push）；`v0.7.0` 已以 `--no-ff` 合并到 `main` `d3fc481`，tag `v0.7.0` 打在 `d3fc481`（本地、未 push）；`v0.5.0` 已合并到 `main` `858f6fd`，tag `v0.5.0` 已打（annotated，指向 `3a8c788`，本地、未 push）。
+- 坐标：WS19 尚未合并（分支 `feat/ws19-task-delivery`，基线 `147cf50`，实现到 `847434a`，文档/版本 `88ed1d2`），合并提交与 tag `v0.9.0` 待协调者回填。历史：WS18 已以 `--no-ff` 合并到 `main` `fbc0bf4`，tag `v0.8.0` 打在 `fbc0bf4`（本地、未 push）；`v0.7.0` 已以 `--no-ff` 合并到 `main` `d3fc481`，tag `v0.7.0` 打在 `d3fc481`（本地、未 push）；`v0.5.0` 已合并到 `main` `858f6fd`，tag `v0.5.0` 已打（annotated，指向 `3a8c788`，本地、未 push）。
 
 ## 5. 已知限制与未覆盖
 

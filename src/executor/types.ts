@@ -115,8 +115,8 @@ export interface ExecutorResult {
   /**
    * The delivery manifest the worker appended to its report, when it parsed.
    *
-   * WS19-A only carries this out of the executor: the send itself is a later
-   * concern. `summary` never contains the manifest block, so a group reply
+   * The executor only parses and carries it; the app's `deliver` effect owns
+   * the send. `summary` never contains the manifest block, so a group reply
    * cannot leak the JSON.
    */
   readonly delivery?: DeliveryManifest

@@ -1,7 +1,7 @@
-﻿# WS19 · 任务成果外发（v0.9.0）
+# WS19 · 任务成果外发（v0.9.0）
 
-> 分支：`feat/ws19-task-delivery`（worktree `dsh-60606bdd-c634`，基线 `fbc0bf4`）
-> 实现提交：`7a684db`、`b42d13e`（A）→ `d1e6529`、`30d4030`（B）→ `847434a`（C）
+> 分支：`feat/ws19-task-delivery`（worktree `dsh-60606bdd-c634`，实际基点为 `147cf50`；`main` 上 v0.8.0 合并提交 `fbc0bf4` 之后还有 `647255b` / `ce7350b` / `147cf50` 三个纯文档提交）
+> 实现提交：`7a684db`、`b42d13e`（A）→ `d1e6529`、`30d4030`（B）→ `847434a`（C）；文档/版本 `88ed1d2`
 > 合并坐标：**待协调者合并后回填**（合并提交、parents、文件数/增删行与 tag `v0.9.0` 尚未产生）
 
 ## 1. 需求
@@ -51,18 +51,18 @@ worker 只在最终汇报的**最后**写一次：
 
 ### 4.1 WS19-A（`7a684db` + `b42d13e`）：合约与解析
 
-| 文件                              | 变化                                                                                                          |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `src/shared/limits.ts`            | 新增 `LIMITS.delivery`（接收人/文件 1–10、单文件 1 MiB–100 MiB）；`PLUGIN_VERSION` 后续在文档收口改为 `0.9.0` |
-| `src/shared/settings.ts`          | 新增 `DeliverySchema`（strict，4 个字段默认值）并加入 `SettingsSchema`/`SETTINGS_BLOCKS`                      |
-| `src/shared/fields.ts`            | 4 个字段的路径、类型、默认值、范围与 i18n key                                                                 |
-| `src/shared/delivery.ts`          | 清单解析器：围栏扫描、收件人/文件校验、去重、稳定错误码（约 470 行）                                          |
-| `src/executor/types.ts`           | `ExecutorResult.delivery` / `deliveryError`                                                                   |
-| `src/executor/task.ts`            | worker 提示词新增「成果投递」段；成功汇报走 `parseDeliveryManifest`，`summary` 用剥离后的文本                 |
-| `locale/{zh,en}.json`             | 设置 block/字段文案 + `settings.unit.bytes`（10 个 key）                                                      |
-| `tests/delivery-manifest.spec.ts` | 36 条（围栏、剥离、形状、上限、路径、去重）                                                                   |
-| `tests/executor-task.spec.ts`     | 增补清单解析/剥离与“只随成功携带”                                                                             |
-| `tests/settings.spec.ts`          | 增补 4 个字段的默认值/范围/未知键                                                                             |
+| 文件                              | 变化                                                                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `src/shared/limits.ts`            | 新增 `LIMITS.delivery`（接收人/文件 1–10、单文件 1 MiB–100 MiB）；`PLUGIN_VERSION` 在文档/版本提交 `88ed1d2` 改为 `0.9.0` |
+| `src/shared/settings.ts`          | 新增 `DeliverySchema`（strict，4 个字段默认值）并加入 `SettingsSchema`/`SETTINGS_BLOCKS`                                  |
+| `src/shared/fields.ts`            | 4 个字段的路径、类型、默认值、范围与 i18n key                                                                             |
+| `src/shared/delivery.ts`          | 清单解析器：围栏扫描、收件人/文件校验、去重、稳定错误码（约 470 行）                                                      |
+| `src/executor/types.ts`           | `ExecutorResult.delivery` / `deliveryError`                                                                               |
+| `src/executor/task.ts`            | worker 提示词新增「成果投递」段；成功汇报走 `parseDeliveryManifest`，`summary` 用剥离后的文本                             |
+| `locale/{zh,en}.json`             | 设置 block/字段文案 + `settings.unit.bytes`（10 个 key）                                                                  |
+| `tests/delivery-manifest.spec.ts` | 36 条（围栏、剥离、形状、上限、路径、去重）                                                                               |
+| `tests/executor-task.spec.ts`     | 增补清单解析/剥离与“只随成功携带”                                                                                         |
+| `tests/settings.spec.ts`          | 增补 4 个字段的默认值/范围/未知键                                                                                         |
 
 `b42d13e` 是第一轮评审的修复：把最初的简化围栏匹配换成 CommonMark 兼容扫描，补了嵌套、未闭合、兄弟围栏与反引号 info 的用例。
 
@@ -163,7 +163,12 @@ worker 只在最终汇报的**最后**写一次：
 - 投递记录无 TTL；面板没有逐文件重发/删除。
 - 队列回收一次崩溃消耗一次 attempts；`deliver` 上限 2，反复崩溃可能提前 `dead`。
 - **没有真实 `dws` 文件发送验收**：命令形状来自 help，回执分类沿用文本发送规则。
+- **`deliver` 变 `dead` / 存储损坏**：不写摘要与审计，任务详情 `delivery:null`，与“没有清单”不可区分，只能从 health 的 dead 计数发现。
+- **摘要不是逐次累积**：只按本次解析到的槽位汇总；崩溃恢复后收件人解析结果若变化，旧 `sent` 槽位可能不出现在 items/counts（不会虚假 done，但对账缺项）。
+- **dryRun 的 `skipped` 是终态**：关闭演练后同一任务不会补发。
+- **`--file` 的 cwd 假设未真机验证**：依赖 `dws` 按子进程 `cwd` 解析相对文件名，否则会找不到或发错文件。
+- **`auto-approve` 无人工核对**：自动批准与清单授权同时发生，没人复核收件人与成果。
 
 ## 12. 合并坐标
 
-**待协调者合并后回填**：`--no-ff` 合并提交、parents、文件数/增删行、tag `v0.9.0` 均尚未产生。当前分支坐标：`feat/ws19-task-delivery`，基线 `fbc0bf4`，实现到 `847434a`。
+**待协调者合并后回填**：`--no-ff` 合并提交、parents、文件数/增删行、tag `v0.9.0` 均尚未产生。当前分支坐标：`feat/ws19-task-delivery`，基线 `147cf50`，实现到 `847434a`，文档/版本 `88ed1d2`。

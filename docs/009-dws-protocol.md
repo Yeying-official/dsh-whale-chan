@@ -322,7 +322,8 @@ dws contact user search --query <姓名> --format json
 11. `contact user search` 的**同名/重名联系人排序**与分页语义；字段形状只在一次实测中确认（含 `userId` 与 `openDingTalkId`），别名容错未经真机逐项核对。
 12. `dws` 侧 `personal_subscription_attempts.json` 的冷却窗口与清理方式：来自修复前的排查记录，本轮未重新验证；实现不读写该文件，只保证不绕过它。
 13. 服务端拒绝里的 `retry_after_seconds`：实现只接受正数字（秒）并按 `max(指数退避, 该值)` 且封顶 `dws.restartBackoffMaxSeconds`；其它单位的真实表现未验证。
-14. **文件发送（WS19）**：`--msg-type file` 的真实字段集合、大小上限、回执字段（是否仍带 `openMessageId`/`deliveryStatus`）、群/单聊权限差异与慢速上传行为都未验证；命令形状来自 help，参数构造与回执分类由 fake `dws` 覆盖。见 §5.3 与 [WS19 报告](test-reports/WS19.md)。
+14. **文件发送（WS19）**：`--msg-type file` 的真实字段集合、大小上限、回执字段（是否仍带 `openMessageId`/`deliveryStatus`）、群/单聊权限差异与慢速上传行为都未验证；命令形状来自 help，参数构造与回执分类由 fake `dws` 覆盖。
+15. **`--file` 的路径解析（WS19）**：当前实现依赖“`dws` 严格按子进程 `cwd` 解析 `--file` 的相对路径”，因此只传 basename、把绝对路径留在命令行之外；这一点**尚未真机验证**（若 `dws` 改用其它基准目录，文件会找不到或发错，必须先改实现/文档）。见 §5.3 与 [WS19 报告](test-reports/WS19.md)。
 
 ## 相关文档
 

@@ -702,7 +702,9 @@ export function RegistryField({ spec, value, error, note, wide, disabled, onChan
   const label = t(spec.labelKey as Parameters<typeof t>[0])
   const hint = t(spec.hintKey as Parameters<typeof t>[0])
   const id = fieldDomId(spec.block, spec.path)
-  const unit = spec.unit ? t(`settings.unit.${spec.unit}` as 'settings.unit.seconds') : undefined
+  const unit = spec.unit
+    ? t(`settings.unit.${spec.unit}` as 'settings.unit.seconds' | 'settings.unit.bytes')
+    : undefined
   const className = wide ? 'wc-field-wide' : undefined
   const optionLabel = (option: string) => {
     const key = `settings.enum.${spec.path}.${option}` as 'settings.enum.language.auto'

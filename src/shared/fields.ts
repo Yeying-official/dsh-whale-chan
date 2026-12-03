@@ -10,7 +10,7 @@ import { EMPTY_PERSONA } from './persona-defaults.ts'
 import type { SettingsBlock } from './settings.ts'
 
 export type FieldType = 'boolean' | 'number' | 'string' | 'enum' | 'string-list' | 'rows'
-export type FieldUnit = 'seconds' | 'minutes' | 'hours' | 'milliseconds' | 'characters' | 'count' | 'days'
+export type FieldUnit = 'seconds' | 'minutes' | 'hours' | 'milliseconds' | 'characters' | 'count' | 'days' | 'bytes'
 
 export interface FieldSpec {
   readonly block: SettingsBlock
@@ -102,6 +102,11 @@ export const FIELDS: readonly FieldSpec[] = [
   field('tasks', 'permissionPreset', 'enum', 'workspace-write', { options: PERMISSION_PRESETS }),
   field('tasks', 'timeoutMinutes', 'number', 20, { ...LIMITS.tasks.timeoutMinutes, unit: 'minutes' }),
   field('tasks', 'maxConcurrent', 'number', 2, { ...LIMITS.tasks.maxConcurrent, unit: 'count' }),
+
+  field('delivery', 'enabled', 'boolean', true),
+  field('delivery', 'maxRecipients', 'number', 5, { ...LIMITS.delivery.maxRecipients, unit: 'count' }),
+  field('delivery', 'maxFiles', 'number', 5, { ...LIMITS.delivery.maxFiles, unit: 'count' }),
+  field('delivery', 'maxFileBytes', 'number', 20_971_520, { ...LIMITS.delivery.maxFileBytes, unit: 'bytes' }),
 
   field('models', 'reply.provider', 'string', ''),
   field('models', 'reply.model', 'string', ''),

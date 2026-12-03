@@ -41,6 +41,8 @@ export interface TaskEffectDeps {
   readonly ids: { next(prefix: string): string }
   /** Probe authorization and reconcile the channel; implemented by the runtime. */
   readonly probe: () => Promise<void>
+  /** The workspace a task's conversation runs in, supplied by the runtime. */
+  readonly workspaceFor: (task: Task) => { path: string; title: string }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -86,6 +88,7 @@ export class TaskEffects {
   constructor(private readonly deps: TaskEffectDeps) {}
 
   register(): void {
+    this.deps.effects.handle('decide', (payload, key) => this.decide(payload, key))
     this.deps.effects.handle('launch', (payload, key) => this.launch(payload, key))
     this.deps.effects.handle('finish', (payload, key) => this.finish(payload, key))
     this.deps.effects.handle('probe', () => this.deps.probe())
@@ -95,6 +98,44 @@ export class TaskEffects {
   /** Tasks whose executor run is currently in flight; the health view reports them. */
   running(): readonly string[] {
     return [...this.active]
+  }
+
+  /**
+   * Decide one captured task automatically, as the target's approval mode asked.
+   *
+   * The mode travels in the effect payload, so the decision does not depend on
+   * the target row still existing or still meaning the same thing. Only an
+   * `awaiting-approval` task may be decided here: a task a person already
+   * approved or rejected keeps that decision and produces no second notice.
+   */
+  private decide(payload: unknown, key: string): void {
+    const taskId = readString(payload, 'taskId') ?? key
+    const task = this.deps.engine.task(taskId)
+    if (!task || task.status !== 'awaiting-approval') return
+    const mode = readString(payload, 'approvalMode')
+    if (mode !== 'auto-approve' && mode !== 'auto-reject') return
+    const at = this.deps.clock.now().toISOString()
+    try {
+      if (mode === 'auto-reject') {
+        this.deps.engine.rejectTask(taskId, { by: 'approval-mode', at, note: 'auto-rejected by target approval mode' })
+        return
+      }
+      const workspace = this.deps.workspaceFor(task).path
+      const result = this.deps.engine.approveTask(taskId, {
+        by: 'approval-mode',
+        at,
+        workspace,
+        note: 'auto-approved by target approval mode',
+      })
+      // The command committed; the executor is woken through the durable queue,
+      // exactly as the HTTP approve route does.
+      this.deps.effects.enqueue('launch', taskId, { assignmentId: result.assignment.id, workspace })
+    } catch (error) {
+      // A refusal means the world already decided (the approval expired here, or
+      // a person decided elsewhere). That is one notice, never a retry.
+      if (!(error instanceof UserError)) throw error
+      this.notice({ kind: 'task_decision_refused', taskId, reason: error.code })
+    }
   }
 
   /** Start one approved assignment, bounded by `tasks.maxConcurrent`. */

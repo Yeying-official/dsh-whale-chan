@@ -159,6 +159,7 @@ Effects 不感知领域事务：调用方必须在命令事务提交后入队。
 | `research` | `decisionId`   | `{decisionId}`                                           | `compose`（带 `ResearchResult`，降级也继续）                                                                                                            | `classified` + `intent === 'question'`               |
 | `compose`  | `decisionId`   | `{decisionId, research?}`（重试原样携带同一 `research`） | `draft`；`auto` 再 `queueReply` 并 enqueue `send`；可重试失败在 `reply.autoRetry` 开启时重试一次（只累加 `attempts`），第二次仍失败或不可重试则 `defer` | 只处理 `classified`；闸门拒绝或失败终态一律 `defer`  |
 | `send`     | `outboundId`   | `{outboundId, decisionId?, threadKey?}`                  | `replySent`/`outboundSent`（或 unknown/failed）                                                                                                         | 只处理 `outbound.status === 'pending'`               |
+| `decide`   | `taskId`       | `{taskId, approvalMode}`                                 | `launch`（`auto-approve`）或终点（`auto-reject` / 已决定 / 拒绝）；`task_decision_refused` 通知                                                         | 只处理 `awaiting-approval`；模式来自 payload         |
 | `launch`   | `taskId`       | `{assignmentId?, workspace?}`                            | `finish`（成功）或 `notify`（失败/拒绝）                                                                                                                | 只处理 `approved` + `approved` 批准 + `pending` 派工 |
 | `finish`   | `taskId`       | `{taskId, assignmentId, summary, sessionId}`             | `queueFollowup` 后 enqueue `send`                                                                                                                       | 任务必须 `succeeded`；外发键固定                     |
 | `probe`    | `auth`         | 无                                                       | 更新健康；授权失效则停通道                                                                                                                              | 探测只读；重复执行无副作用                           |
@@ -192,6 +193,7 @@ Effects 不感知领域事务：调用方必须在命令事务提交后入队。
 | `CounterStore.hit(key, at, windowMs)`               | 限流计数只读视图                                                                                              |
 | `PromptSource.get(name)`                            | 六份提示模板；`PromptStore` 从 `prompts/*.md` 读取并缓存                                                      |
 | `classify` / `gateReply` / `composeReply`           | 分类、策略闸门、回复生成                                                                                      |
+| `findTargetRow` / `approvalModeFor`                 | 目标行解析（at-me 行 → `group:<cid>` 行 → 创建线程的行）；回复闸门与任务裁决共用，缺行回退 `manual`（WS18）   |
 | `renderPersona` / `render`                          | 人设块与模板变量替换                                                                                          |
 
 brain 不开 socket、不 spawn 进程、不 import DSH 包：所有外部能力都在端口后面。
@@ -250,7 +252,7 @@ Outbound 有两条入口，共用同一个发送处理器：
 1. **存储先行**：`mkdir` → 锁 → `Store.open` → `SettingsService` → `Engine` → `Effects` → 持久计数器（KV）。
 2. **提示词预载**：`PromptStore.preload()`；缺失/空白模板记为 health `prompts: error`，且**通道、流水线与 effect 队列都不装配**。模板属于包完整性的一部分，半运行只会让 classify/compose 反复失败；修复需要重新安装完整 bundle。
 3. **授权探测**：构造探测用的 `DingTalkChannel`（无 owner），调用 `probeAuth()`。`available && authenticated && tokenValid && userId` 缺一不可；缺失时 health 红、**不启动订阅**。探测返回的可选 `userName`（auth 的 `user_name`）在启动运行通道时作为 `ownerNick` 传入——群事件没有 `staffId`/`atUsers`，正文里的 `@昵称` 是唯一的 addressed 信号；该值只在内存中，不落库、不记日志。
-4. **服务装配**：`WorkspaceService`（根 + 目标预建）→ `DshSessionHost` → `SessionModelPool`（每线程一个可见 `whale-reply-*` 会话，工作区为该会话的 `conversation-<digest>`，persona/models 变更时重建）→ `DshResearch` → `DshTaskExecutor`（注入同一工作区解析器）；注册全部 effect handler；`Passes` 注册 `expire`（60 s，启动即跑）与 `probe`（5 min）。
+4. **服务装配**：`WorkspaceService`（根 + 目标预建）→ `DshSessionHost` → `SessionModelPool`（每线程一个可见 `whale-reply-*` 会话，工作区为该会话的 `conversation-<digest>`，persona/models 变更时重建）→ `DshResearch` → `DshTaskExecutor`（注入同一工作区解析器）；注册全部 effect handler；`Passes` 注册 `expire`（60 s，启动即跑）与 `probe`（5 min）。`Pipeline` 另外注入 `TaskEffectDeps.workspaceFor`（实现为 `Runtime.taskWorkspace`），供 `decide` 的自动批准在提交前解析会话工作区，保证与 HTTP 批准/重试算出同一目录。
 5. **启动**：`Effects.start({concurrency: 8})` → `Passes.start()` → 有 owner 时 `channel.start(sink)`；`sink` 调 `engine.receive` 并对新 decision enqueue `classify`。
 6. **崩溃恢复**：通道启动后 `resumeOutbox()` 把所有 `pending` Outbound 重新 enqueue `send`。
 7. **设置热应用**：`persona` 变 → 重建回复器会话；`models` 变 → 更新路由并重建 `SessionModel`；`monitor` 变 → 立即 reconcile（暂停即停通道）；`targets` 变 → 立即 best-effort 预建新启用目标的工作区，再 500 ms 防抖重启订阅；`tasks` 变 → 重新预建（`workspaceRoot` 可能移动了根，旧目录保留）；`dws` 变 → 500 ms 防抖后重启订阅。
@@ -397,57 +399,60 @@ brain.composeReply
 
 ## 7. 与其它工作流的边界
 
-| 工作流          | 交界                                                                                                                                                                                                                                                                                       |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| WS2 通道/执行器 | 调用 `Engine` 命令与 `openTasks`/`pendingApprovals`；启动派工时用 `assignmentStarted(..., { sessionId })` 绑定会话；注册 Effects handler；不直接写 Store，不 import core 内部文件（只经 `src/core/index.ts`）                                                                              |
-| WS3 人设与检索  | 由 app 生成 Draft 文本后调用 `engine.draft`；领域不读设置                                                                                                                                                                                                                                  |
-| WS4 执行器      | 只经 `TaskExecutor` 与 app 交互；复用 brain 的端口类型；preset 由 `cordis.patch.yml` 声明                                                                                                                                                                                                  |
-| WS5 设置/HTTP   | 通过 `store-read` 提供只读视图，通过 `Engine` 提供命令；组合根用 `DshSessionHost` 同时构建 worker 执行器与 `SessionModel`（回复器会话）；`launch`/`finish`/`send` 由 app 注册，不改领域状态机                                                                                              |
-| WS6 面板        | 只经 WS5 的 HTTP 合约读状态与发命令                                                                                                                                                                                                                                                        |
-| WS14 归档/恢复  | app 层的 `session-recovery.ts` 只读 `workspaceRegistry`（`resolveByPath`/`create`/`archivedSessionIds`）与 KV；`session-archive.ts` 只读 registry `list`/`archivedSessionIds`、`sessionPersistence.list` 并调用 `archiveSession`；executor 只经组合根注入的两个回调参与，不直接写 app 状态 |
-| WS15 订阅健康   | `channel` 只产出 `TargetHealth`（含脱敏 `lastError`），不认识 HTTP 与设置；`views.ts` 的 `channelView` 只做投影；面板只经 `GET channel` 读，不持有订阅状态、不触发重启                                                                                                                     |
-| WS17 知识库     | `src/knowledge` 只实现 `KnowledgePort` 与 `ResearchPort`；组合根把 `KnowledgeAwareResearch` 注入检索出口，HTTP 只经 `KnowledgeGateway` 调 `view/test/searchForPanel`；`brain` 只认 `ResearchHit.knowledge`，不知道 MCP、URL 或服务器行；面板只经三条路由读写，不直接连接 MCP 服务器        |
+| 工作流               | 交界                                                                                                                                                                                                                                                                                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WS2 通道/执行器      | 调用 `Engine` 命令与 `openTasks`/`pendingApprovals`；启动派工时用 `assignmentStarted(..., { sessionId })` 绑定会话；注册 Effects handler；不直接写 Store，不 import core 内部文件（只经 `src/core/index.ts`）                                                                                                                                                                   |
+| WS3 人设与检索       | 由 app 生成 Draft 文本后调用 `engine.draft`；领域不读设置                                                                                                                                                                                                                                                                                                                       |
+| WS4 执行器           | 只经 `TaskExecutor` 与 app 交互；复用 brain 的端口类型；preset 由 `cordis.patch.yml` 声明                                                                                                                                                                                                                                                                                       |
+| WS5 设置/HTTP        | 通过 `store-read` 提供只读视图，通过 `Engine` 提供命令；组合根用 `DshSessionHost` 同时构建 worker 执行器与 `SessionModel`（回复器会话）；`launch`/`finish`/`send` 由 app 注册，不改领域状态机                                                                                                                                                                                   |
+| WS6 面板             | 只经 WS5 的 HTTP 合约读状态与发命令                                                                                                                                                                                                                                                                                                                                             |
+| WS14 归档/恢复       | app 层的 `session-recovery.ts` 只读 `workspaceRegistry`（`resolveByPath`/`create`/`archivedSessionIds`）与 KV；`session-archive.ts` 只读 registry `list`/`archivedSessionIds`、`sessionPersistence.list` 并调用 `archiveSession`；executor 只经组合根注入的两个回调参与，不直接写 app 状态                                                                                      |
+| WS15 订阅健康        | `channel` 只产出 `TargetHealth`（含脱敏 `lastError`），不认识 HTTP 与设置；`views.ts` 的 `channelView` 只做投影；面板只经 `GET channel` 读，不持有订阅状态、不触发重启                                                                                                                                                                                                          |
+| WS17 知识库          | `src/knowledge` 只实现 `KnowledgePort` 与 `ResearchPort`；组合根把 `KnowledgeAwareResearch` 注入检索出口，HTTP 只经 `KnowledgeGateway` 调 `view/test/searchForPanel`；`brain` 只认 `ResearchHit.knowledge`，不知道 MCP、URL 或服务器行；面板只经三条路由读写，不直接连接 MCP 服务器                                                                                             |
+| WS18 自聊单/审批模式 | `channel` 只在 normalize 时按 `target.kind`/`target.id`/`ownerUserId` 判断是否放行 self，不认识设置；`brain.policy` 只导出纯解析函数；`app.effects-chat` 在捕获时解析模式并把 `approvalMode` 写进 `decide` payload，`app.effects-task` 只调用 `core.Engine` 的既有命令；`core` 只把 `by` 的类型放宽为 `ApprovalActor`；面板只经 `GET targets`/`PUT settings/targets` 读写行字段 |
 
 ## 8. 测试索引
 
-| 文件                                 | 覆盖                                                                                                                                                            |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/core-engine.spec.ts`          | 领域命令、事件、会话绑定与标题；`recordReplyAttempt` 只接受 `classified`（29 条）                                                                               |
-| `tests/core-invariants.spec.ts`      | 10 条硬不变量 + 中途失败回滚 + 迟到批准 + 偏移时间与非法时间（16 条）                                                                                           |
-| `tests/store.spec.ts`                | 打开/迁移/索引/往返/回滚/唯一约束/损坏 JSON/分页/裁剪/KV（13 条）                                                                                               |
-| `tests/effects.spec.ts`              | 顺序、并发、覆盖、运行中重排、退避、上限、Later、dead、drain（10 条）                                                                                           |
-| `tests/passes.spec.ts`               | 间隔、runAtStart、单飞、异常隔离、stop、重复注册（6 条）                                                                                                        |
-| `tests/channel-*.spec.ts`            | dws 参数、解码、发送结果、重启退避、目标发现与授权（WS2）                                                                                                       |
-| `tests/brain-*.spec.ts`              | 分类、闸门、回复清洗、检索预算、人设与提示（WS3）；WS17 增补知识库合并与 `knowledge.md` 提示段                                                                  |
-| `tests/executor-task.spec.ts`        | 批准门、工作区（批准目录优先、会话工作区缺省/标题保留）、模型路由、四种结局、回调次数、并发、重试、ensureWorkspace 顺序与 worker generation（45 条）            |
-| `tests/executor-model.spec.ts`       | 提示组装与截断、串行、模型路由、轮数/空闲重建、超时与异常、dispose、每轮预检与 blocked 单次重试（32 条）                                                        |
-| `tests/workspaces.spec.ts`           | 会话目录命名/哈希/路径安全、标题、根解析、目标 ready/per-conversation、预建幂等/去重/失败隔离（26 条）                                                          |
-| `tests/session-recovery.spec.ts`     | 回复器 g0/g1 公式、generation 持久化、工作区重建/attach/轮换、预检降级、per-thread 锁、worker generation（26 条）                                               |
-| `tests/session-archive.spec.ts`      | 候选并集与路径身份、五类分区、stopActivity、轮换与幂等、审计、拒绝、500 上限、并发锁（23 条）                                                                   |
-| `tests/executor-research.spec.ts`    | 映射、上限、非 http(s) 过滤、空结果、异常与中止降级（10 条）                                                                                                    |
-| `tests/executor-session.spec.ts`     | 回合匹配、订阅/扫描竞态、超时、中止、工作区标题保留/显式改名（23 条）                                                                                           |
-| `tests/executor-role-model.spec.ts`  | 模型路由映射、空配置不注入、已有选择不覆盖、解析失败回退（12 条）                                                                                               |
-| `tests/presets.spec.ts`              | 宿主行仍在、两套 preset 的字段与工具集、中性人设前缀、无重复 id（17 条）                                                                                        |
-| `tests/contract.spec.ts`             | 分层依赖规则（含 `src/knowledge`）、共享合约（含 24 条路由与版本一致）、文档数量                                                                                |
-| `tests/settings-service.spec.ts`     | 默认值、持久化、revision、冲突、深合并、损坏降级、v1→v2、history（16 条）                                                                                       |
-| `tests/api-routes.spec.ts`           | 24 条路由、分页、错误码、audit、channel 503/400、`GET channel` 200/503、归档 200/400/404/405/403/503、知识库三路由 200/400/404/503/405 与 key 不序列化（WS17）  |
-| `tests/knowledge-mcp-client.spec.ts` | JSON-RPC/SSE 解码、一次 initialize 回退（仅 `-32002`）、通用 `-32600` 不重发、超时/中止/401/3xx/`too_large`/HTTP 错误/非法响应映射、密钥脱敏与响应上限（16 条） |
-| `tests/knowledge-normalize.spec.ts`  | 三种返回形状（纯文本、JSON、嵌套 `result`）、裸标题字符串、解包深度、事实/文档名清洗、去重与上限（10 条）                                                       |
-| `tests/knowledge-reader.spec.ts`     | URL/auth/`extraArguments` 校验、每台超时与事实预算、并发合并、降级原因、缓存键（含 `authHeader`）（18 条）                                                      |
-| `tests/knowledge-service.spec.ts`    | 状态视图与签名失效、`cacheKey` 委托实时配置、单台/全量探测、面板检索、未知服务器、预热单飞、dispose（18 条）                                                    |
-| `tests/knowledge-research.spec.ts`   | 网页与知识库并行、`allSettled` 隔离、空配置 no-op、`cacheKey` 透出、80% 软预算（11 条）                                                                         |
-| `tests/client-knowledge.spec.tsx`    | 知识库页：保存/409/400、3 台上限、密码字段与条件认证、探测与检索、状态与空态（17 条）                                                                           |
-| `tests/knowledge-live.spec.ts`       | 默认跳过的真机验收（`WHALE_KNOWLEDGE_LIVE=1`）：真实 OntoRAG `tools/list` + `tools/call`、面板视图与 key 不泄漏、错误 key → `unauthorized`（3 条）              |
-| `tests/thread-state.spec.ts`         | 单聊出站目标保留 `open:` 前缀、`threadKeyOf` 去前缀、防环 SQL 三种历史写法（7 条）                                                                              |
-| `tests/task-actions.spec.ts`         | 批准/拒绝/取消/重试、会话工作区缺省、launch effect（10 条）                                                                                                     |
-| `tests/runtime-lock.spec.ts`         | 打开/持久化/锁冲突/释放/启动失败（6 条）                                                                                                                        |
-| `tests/core-outbound.spec.ts`        | `queueFollowup` 幂等/目标匹配/空值；outbound 终态与重复上报（10 条）                                                                                            |
-| `tests/rate-counters.spec.ts`        | 窗口滚动、裁剪、跨重启、gap、损坏恢复、消息窗口与回环状态（11 条）                                                                                              |
-| `tests/pipeline-chat.spec.ts`        | 自动回复、闸门降级/拒绝、检索、回声、unknown/failed 发送、一次 compose 重试与 `autoRetry` 开关、知识库与网页并行（29 条）                                       |
-| `tests/pipeline-task.spec.ts`        | 任务批准可见、批准后执行与回帖、未批准/取消/派工不符不执行、失败只通知、内部行脱敏（9 条）                                                                      |
-| `tests/runtime-pipeline.spec.ts`     | 启动授权门、暂停/恢复、防抖重启、outbox 恢复、过期/probe pass、停机顺序、ownerNick、会话式重建、知识库网关装配与释放（21 条）                                   |
-| `tests/health-view.spec.ts`          | channel 健康语义：disabled/paused/无 target 为 ok，有 target 却 stopped 为 degraded（4 条）                                                                     |
-| `tests/display-name.spec.ts`         | 显示名 DSH助理与默认人设鲸鱼酱并存：只改展示，不动包名/状态目录/API 前缀/panel 与 preset id（10 条）                                                            |
+| 文件                                 | 覆盖                                                                                                                                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tests/core-engine.spec.ts`          | 领域命令、事件、会话绑定与标题；`recordReplyAttempt` 只接受 `classified`（29 条）                                                                                                                                  |
+| `tests/core-invariants.spec.ts`      | 10 条硬不变量 + 中途失败回滚 + 迟到批准 + 偏移时间与非法时间（16 条）                                                                                                                                              |
+| `tests/store.spec.ts`                | 打开/迁移/索引/往返/回滚/唯一约束/损坏 JSON/分页/裁剪/KV（13 条）                                                                                                                                                  |
+| `tests/effects.spec.ts`              | 顺序、并发、覆盖、运行中重排、退避、上限、Later、dead、drain（10 条）                                                                                                                                              |
+| `tests/passes.spec.ts`               | 间隔、runAtStart、单飞、异常隔离、stop、重复注册（6 条）                                                                                                                                                           |
+| `tests/channel-*.spec.ts`            | dws 参数、解码、发送结果、重启退避、目标发现与授权（WS2）                                                                                                                                                          |
+| `tests/channel-normalize.spec.ts`    | 自聊单：`dm` 目标 id 等于本人 `userId` 放行，`group`/`at-me`/其它 `dm`/`open:` 仍判 `self`，空 owner id 不放行（28 条）                                                                                            |
+| `tests/brain-*.spec.ts`              | 分类、闸门、回复清洗、检索预算、人设与提示（WS3）；WS17 增补知识库合并与 `knowledge.md` 提示段；WS18 增补 `findTargetRow` / `approvalModeFor` 的优先级与默认 `manual`（`brain-policy` 34 条）                      |
+| `tests/executor-task.spec.ts`        | 批准门、工作区（批准目录优先、会话工作区缺省/标题保留）、模型路由、四种结局、回调次数、并发、重试、ensureWorkspace 顺序与 worker generation（45 条）                                                               |
+| `tests/executor-model.spec.ts`       | 提示组装与截断、串行、模型路由、轮数/空闲重建、超时与异常、dispose、每轮预检与 blocked 单次重试（32 条）                                                                                                           |
+| `tests/workspaces.spec.ts`           | 会话目录命名/哈希/路径安全、标题、根解析、目标 ready/per-conversation、预建幂等/去重/失败隔离（26 条）                                                                                                             |
+| `tests/session-recovery.spec.ts`     | 回复器 g0/g1 公式、generation 持久化、工作区重建/attach/轮换、预检降级、per-thread 锁、worker generation（26 条）                                                                                                  |
+| `tests/session-archive.spec.ts`      | 候选并集与路径身份、五类分区、stopActivity、轮换与幂等、审计、拒绝、500 上限、并发锁（23 条）                                                                                                                      |
+| `tests/executor-research.spec.ts`    | 映射、上限、非 http(s) 过滤、空结果、异常与中止降级（10 条）                                                                                                                                                       |
+| `tests/executor-session.spec.ts`     | 回合匹配、订阅/扫描竞态、超时、中止、工作区标题保留/显式改名（23 条）                                                                                                                                              |
+| `tests/executor-role-model.spec.ts`  | 模型路由映射、空配置不注入、已有选择不覆盖、解析失败回退（12 条）                                                                                                                                                  |
+| `tests/presets.spec.ts`              | 宿主行仍在、两套 preset 的字段与工具集、中性人设前缀、无重复 id（17 条）                                                                                                                                           |
+| `tests/contract.spec.ts`             | 分层依赖规则（含 `src/knowledge`）、共享合约（含 24 条路由与版本一致）、文档数量                                                                                                                                   |
+| `tests/settings-service.spec.ts`     | 默认值、持久化、revision、冲突、深合并、损坏降级、v1→v2、history（16 条）                                                                                                                                          |
+| `tests/api-routes.spec.ts`           | 24 条路由、分页、错误码、audit、channel 503/400、`GET channel` 200/503、归档 200/400/404/405/403/503、知识库三路由 200/400/404/503/405 与 key 不序列化（WS17）、`GET targets` 输出 `approvalMode`（WS18）（40 条） |
+| `tests/knowledge-mcp-client.spec.ts` | JSON-RPC/SSE 解码、一次 initialize 回退（仅 `-32002`）、通用 `-32600` 不重发、超时/中止/401/3xx/`too_large`/HTTP 错误/非法响应映射、密钥脱敏与响应上限（16 条）                                                    |
+| `tests/knowledge-normalize.spec.ts`  | 三种返回形状（纯文本、JSON、嵌套 `result`）、裸标题字符串、解包深度、事实/文档名清洗、去重与上限（10 条）                                                                                                          |
+| `tests/knowledge-reader.spec.ts`     | URL/auth/`extraArguments` 校验、每台超时与事实预算、并发合并、降级原因、缓存键（含 `authHeader`）（18 条）                                                                                                         |
+| `tests/knowledge-service.spec.ts`    | 状态视图与签名失效、`cacheKey` 委托实时配置、单台/全量探测、面板检索、未知服务器、预热单飞、dispose（18 条）                                                                                                       |
+| `tests/knowledge-research.spec.ts`   | 网页与知识库并行、`allSettled` 隔离、空配置 no-op、`cacheKey` 透出、80% 软预算（11 条）                                                                                                                            |
+| `tests/client-knowledge.spec.tsx`    | 知识库页：保存/409/400、3 台上限、密码字段与条件认证、探测与检索、状态与空态（17 条）                                                                                                                              |
+| `tests/client-targets.spec.tsx`      | 目标页：订阅列、工作区块、审批模式列与两条按模式警示、缺失字段按 `manual`、保存每行携带字段、归档对话框（30 条）                                                                                                   |
+| `tests/knowledge-live.spec.ts`       | 默认跳过的真机验收（`WHALE_KNOWLEDGE_LIVE=1`）：真实 OntoRAG `tools/list` + `tools/call`、面板视图与 key 不泄漏、错误 key → `unauthorized`（3 条）                                                                 |
+| `tests/thread-state.spec.ts`         | 单聊出站目标保留 `open:` 前缀、`threadKeyOf` 去前缀、防环 SQL 三种历史写法（7 条）                                                                                                                                 |
+| `tests/task-actions.spec.ts`         | 批准/拒绝/取消/重试、会话工作区缺省、launch effect（10 条）                                                                                                                                                        |
+| `tests/runtime-lock.spec.ts`         | 打开/持久化/锁冲突/释放/启动失败（6 条）                                                                                                                                                                           |
+| `tests/core-outbound.spec.ts`        | `queueFollowup` 幂等/目标匹配/空值；outbound 终态与重复上报（10 条）                                                                                                                                               |
+| `tests/rate-counters.spec.ts`        | 窗口滚动、裁剪、跨重启、gap、损坏恢复、消息窗口与回环状态（11 条）                                                                                                                                                 |
+| `tests/pipeline-chat.spec.ts`        | 自动回复、闸门降级/拒绝、检索、回声、unknown/failed 发送、一次 compose 重试与 `autoRetry` 开关、知识库与网页并行、分类前回声短路（30 条）                                                                          |
+| `tests/pipeline-task.spec.ts`        | 任务批准可见、批准后执行与回帖、未批准/取消/派工不符不执行、失败只通知、内部行脱敏；WS18 增补自动批准/自动拒绝、`approvalExpired` 通知、已决定静默与 `decide` 幂等（14 条）                                        |
+| `tests/runtime-pipeline.spec.ts`     | 启动授权门、暂停/恢复、防抖重启、outbox 恢复、过期/probe pass、停机顺序、ownerNick、会话式重建、知识库网关装配与释放（21 条）                                                                                      |
+| `tests/health-view.spec.ts`          | channel 健康语义：disabled/paused/无 target 为 ok，有 target 却 stopped 为 degraded（4 条）                                                                                                                        |
+| `tests/display-name.spec.ts`         | 显示名 DSH助理与默认人设鲸鱼酱并存：只改展示，不动包名/状态目录/API 前缀/panel 与 preset id（10 条）                                                                                                               |
 
 ## 9. v1 限制
 
@@ -467,6 +472,8 @@ brain.composeReply
 - **知识库没有独立审计流**：查询与失败只写 host logger 的一行稳定原因（服务器 id + 失败词），不写消息正文、不写响应体；面板的检索结果也不落库。
 - **知识库不做重试与熔断**：除一次 `initialize` 握手回退外不重试，也没有跨请求熔断状态；一台服务器持续失败时，每次检索仍会花它自己的超时时间（上限 30 s）。
 - **知识库文档名不是引用**：`documents` 只以标题进入提示词，永远不会变成 URL 或 `参考：` 脚注；本地知识库没有可展示的链接来源。
+- **审批模式的审计口径**：自动批准/拒绝写 `approvals.decided_by = 'approval-mode'`，但审计页的 actor 仍映射为 `owner`（`views.ts` 的既有规则），面板审计里与人工操作不可区分。
+- **自聊单只认裸 `userId`**：通道只在 `dm` 目标 id 等于主人 `userId` 时绕过 self 过滤；`open:<openDingtalkId>` 形态无法被识别，仍会被丢弃。回声在分类前被 `defer(reason=echo)` 丢弃，每个回合因此留下一条决策记录。
 
 ## 相关文档
 

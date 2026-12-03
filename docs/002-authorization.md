@@ -1,6 +1,6 @@
 # 002 授权与回复策略
 
-> 当前状态：WS3 已实现回复策略（`src/brain/policy.ts`、`rate-limit.ts`、`loop-guard.ts`）；WS15 让目标行的 `mentionOnly` 真正参与判定，并按消息来源解析目标行（见 §6.1）。
+> 当前状态：WS3 已实现回复策略（`src/brain/policy.ts`、`rate-limit.ts`、`loop-guard.ts`）；WS15 让目标行的 `mentionOnly` 真正参与判定，并按消息来源解析目标行（见 §6.1）；WS18 新增目标级审批模式（§7.1）与自聊单通道例外（§5.1）。
 > 本文说明“一条消息什么时候可以被回复、以什么方式回复”，以及为什么它**不授予**任何
 > 任务执行权。任务批准见 [003 执行](003-execution.md)，发送与 AI 角标见
 > [010 设计摘要](010-design.md) §2。
@@ -92,6 +92,15 @@
 为什么需要第三层：前两层是“文本相同”，第三层兜住“被改了一个字”或“对方只是没回”的情况。
 上限是硬编码常量 `LOOP_CONSECUTIVE_CAP = 3`，不放进设置：主人不需要考虑这个数字。
 
+### 5.1 自聊单目标（WS18）
+
+主人可以用自己的账号给自己发消息来使用助理，因此通道对**一种**形态放开了 self 过滤：
+
+- **放行条件**：目标 `kind = 'dm'`、目标 id 去首尾空白后等于 `ownerUserId`、且 `ownerUserId` 非空。只有三个条件同时成立，主人在自己账号下发的事件才不判 `self`（`src/channel/normalize.ts`）。空 owner id **绝不**放行。
+- **仍然过滤**：`group`、`at-me`、id 是别人 `userId` 的单聊、以及 `open:<openDingtalkId>` 形态的自聊目标。最后一种是因为通道只拿得到主人的裸 `userId`，拿不到主人的 open id，无法证明那条事件是自己发的；宁可丢弃也不猜。
+- **回声**：放行之后，助手自己的回复也会作为入站事件回来。`classify` 在花模型调用之前先用 `isEcho` 比对最近出站文本，命中就 `defer(decisionId, 'echo')`（`src/app/effects-chat.ts`）。效果是每个回合留下一条回声决策、**零分类调用**，也不会被误判成任务；`compose` 保留原来的回声检查作为其它线程的兜底。
+- **边界**：这是通道层的收窄例外，不放宽发送者名单、广播过滤、群 @ 规则、防环上限或任务批准；自聊单里捕获的任务仍按该行的 `approvalMode` 裁决（默认人工）。
+
 ## 6. 目标白名单与发送者名单
 
 - `targets.rows` 是白名单：不在其中的会话一律 `target_missing`，宁可漏答也不误答
@@ -109,7 +118,7 @@
 
 ### 6.1 目标行的解析顺序（WS15）
 
-判定表里的“目标”不是 `thread.targetId`，而是 `policy.findTarget` 按**消息来源**选出来的那一行（`src/brain/policy.ts`）：
+判定表里的“目标”不是 `thread.targetId`，而是 `policy.findTargetRow` 按**消息来源**选出来的那一行（`src/brain/policy.ts`）；WS18 起同一个函数也供任务裁决解析 `approvalModeFor` 使用，两条路径不会选出不同的行：
 
 1. 消息来自 at-me 订阅（事件键 `user_im_message_receive_at`）→ `targets.rows` 中第一条 `kind = 'at-me'` 的行；
 2. 否则若线程键是 `group:<cid>` → `kind = 'group'` 且 `id` 等于该会话 id 的行；
@@ -120,34 +129,53 @@
 
 代价是 `at-me` 行必须存在且 `enabled`：删掉它，@ 消息会落到第 2 步的群行（或第 3 步的回退行），策略随之改变——这是可解释的行为，不是隐式兜底。
 
-## 7. 为什么任务永远走批准
+## 7. 任务为什么默认走批准（以及目标级审批模式）
 
-**策略只决定回复，不授予任务执行权。** 具体地：
+**回复策略只决定回复，不授予任务执行权。** 具体地：
 
 - 分类器给出 `intent = 'task'` 只是“捕获候选”，`Engine.classify` 之后任务进入
   `awaiting-approval`，并生成一条 `pending` 的 Approval；没有批准就没有 approved/running。
-- `gateReply` 的返回值只影响“是否回复、回复是否自动发”。它没有批准能力，也没有任何
-  代码路径能跳过 Approval —— 面板批准是唯一入口（`010` §7）。
+- `gateReply` 的返回值只影响“是否回复、回复是否自动发”。它本身没有批准能力，也没有任何
+  代码路径能跳过 Approval；默认路径下面板批准是唯一入口（`010` §7）。
 - 即使 `reply.autoReply = true` 且目标是 `auto`，也只会自动发送**文本**；任务执行仍需
-  主人在面板点批准。自动回复的文案也由模板限制为“已记下、等主人确认”，不能声称已开始或已完成。
+  主人在面板点批准（或该行显式选择了自动模式，见 §7.1）。自动回复的文案也由模板限制为“已记下、等主人确认”，不能声称已开始或已完成。
 - 拒绝、取消、过期都是终态：批准超时后迟到的批准无效，这一点由 `src/core` 的状态机保证，
   与回复策略无关。
+
+### 7.1 目标级审批模式（WS18）
+
+`targets.rows[].approvalMode` 决定“这个目标捕获的任务怎么裁决”，默认 `manual`：
+
+| 模式           | 捕获后行为                                                                                                          | 记录                                              | 适用场景                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | -------------------------------------- |
+| `manual`       | 停在 `awaiting-approval`，等人处理                                                                                  | 不写 `decidedBy`，面板批准时写 `owner`            | **默认**；需要看清每个任务再决定       |
+| `auto-approve` | 立即 `approveTask({ by: 'approval-mode' })`，再 enqueue 与 HTTP 批准完全相同的 `launch`（同一派工、同一会话工作区） | `decidedBy = 'approval-mode'`，批准备注为自动批准 | 低风险、专用工作区、任务形态稳定的目标 |
+| `auto-reject`  | 立即 `rejectTask({ by: 'approval-mode' })`，不派工、不建会话                                                        | `decidedBy = 'approval-mode'`                     | 只聊天、不接活的目标，避免待批准堆积   |
+
+- **不是绕过批准门**：自动模式并不跳过批准记录——捕获时仍写入 `pending` Approval，`decide` 随后以独立命令调用与面板完全相同的 `approveTask` / `rejectTask`；派工、`tasks.permissionPreset`、`tasks.timeoutMinutes`、`tasks.maxConcurrent` 与工作区规则全部不变，执行侧没有第二条入口。
+- **解析时点**：模式在**捕获时**解析（`approvalModeFor`，优先级与 §6.1 的目标行解析相同），并写进 `decide` effect 的 payload。之后改设置不回溯、崩溃重试也不会改变决定；已经 `awaiting-approval` 的旧任务不会被自动处理。
+- **幂等与守卫**：`decide` 只处理仍为 `awaiting-approval` 的任务；人已经批准/拒绝/取消的任务被静默跳过，不产生第二条通知。过期等 `UserError` 变成一条 `task_decision_refused` 通知（`reason` 是稳定错误码，如 `approvalExpired`），**不重试**。
+- **审计口径**：自动决定写入 `approvals.decided_by = 'approval-mode'`；审计页的 actor 仍显示 `owner`（既有映射未改），要区分自动与人工请看数据库字段。
+- **风险与建议**：`auto-approve` 等于主人提前给出的批准，模型把消息误判成任务时会直接执行——只在低风险目标、窄权限与可回滚的工作区上使用；不确定时保持 `manual`。`auto-reject` 是失败关闭，代价是可能把真正该做的任务直接拒掉。
+
+自动模式只影响任务裁决，不改变回复闸门：`gateReply` 与 `replyMode` 仍按 §2 的表执行，`targets.rows[].approvalMode` 不出现在第 1–16 条判定里。
 
 出现的后果：`review` 模式下的任务确认草稿同样需要人点发送；`off` 模式下消息只被记录，
 主人可以在面板里看到候选任务并决定是否补一个批准流程。
 
 ## 8. 与设置的映射
 
-| 设置                                                   | 影响的规则                           |
-| ------------------------------------------------------ | ------------------------------------ |
-| `monitor.enabled` / `monitor.paused`                   | 第 1、2 条                           |
-| `monitor.quietHours` / `replyDuringQuiet`              | 第 11 条                             |
-| `targets.rows[].enabled` / `replyMode` / `mentionOnly` | 第 3–5、8、15 条                     |
-| `reply.blockedSenders` / `allowedSenders`              | 第 6、7 条                           |
-| `reply.requireMentionInGroups`                         | 第 8 条（与目标 `mentionOnly` 取或） |
-| `reply.ignoreBroadcast`                                | 第 9 条                              |
-| `reply.autoReply`                                      | 第 12 条                             |
-| `reply.maxPerConversationPerHour` / `minGapSeconds`    | 第 13、14 条                         |
+| 设置                                                   | 影响的规则                                   |
+| ------------------------------------------------------ | -------------------------------------------- |
+| `monitor.enabled` / `monitor.paused`                   | 第 1、2 条                                   |
+| `monitor.quietHours` / `replyDuringQuiet`              | 第 11 条                                     |
+| `targets.rows[].enabled` / `replyMode` / `mentionOnly` | 第 3–5、8、15 条                             |
+| `targets.rows[].approvalMode`                          | 不参与回复判定；决定任务捕获后的裁决（§7.1） |
+| `reply.blockedSenders` / `allowedSenders`              | 第 6、7 条                                   |
+| `reply.requireMentionInGroups`                         | 第 8 条（与目标 `mentionOnly` 取或）         |
+| `reply.ignoreBroadcast`                                | 第 9 条                                      |
+| `reply.autoReply`                                      | 第 12 条                                     |
+| `reply.maxPerConversationPerHour` / `minGapSeconds`    | 第 13、14 条                                 |
 
 数值边界来自 `src/shared/limits.ts`，字段表与默认值见 [011 设置合约](011-settings-contract.md)。
 
@@ -165,7 +193,7 @@
 ## 10. 不在本文范围内的授权
 
 - **通道侧过滤**（机器人、系统通知、非人类账号）由 `src/channel` 负责；`isSelf` 只是
-  第二道保险。
+  第二道保险。WS18 起“目标 id 等于主人 `userId` 的 `dm` 行”是 self 过滤的唯一例外（§5.1）。
 - **AI 角标**由发送层固定追加，模型输出无法移除或伪造。
 - **任务权限预设、工作区、并发上限**属于执行授权，见 [003 执行](003-execution.md)。
 - **凭证、密钥、日志脱敏**见 [013 安全](013-security.md)。

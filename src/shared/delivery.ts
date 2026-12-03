@@ -13,9 +13,18 @@
  * {"recipients":[{"kind":"user","name":"张三"}],"files":["report.md"]}
  * ```
  *
- * Fences are read with a single scan that honours nesting: a manifest written
- * inside another fenced block is an example, not a request, and is ignored. Any
- * other fenced block is plain code and is never stripped from the report.
+ * Fences follow CommonMark closely enough to be predictable. A fence line is
+ * 0–3 leading spaces, then a run of at least three backticks or three tildes,
+ * then an info string. A backtick fence's info string may not contain a
+ * backtick, and a closing fence may carry nothing but whitespace after its run.
+ * Four or more leading spaces is an indented code block, not a fence. A block is
+ * closed only by a fence with the *same character* that is at least as long and
+ * has no info string; the content of every fenced block is skipped, so a
+ * manifest written inside another fenced block is an example, never a request.
+ * Only a fence whose trimmed info string equals `whale-delivery`
+ * (case-insensitively) is a manifest, and only manifest blocks are stripped: a
+ * plain code block — backticks, tildes, or indented — stays exactly where the
+ * worker put it.
  *
  * Failure is data, never an exception: a malformed manifest yields a stable
  * error code plus the report text with the block removed, so the task's summary
@@ -73,15 +82,50 @@ export interface DeliveryParseResult {
   readonly error?: string
 }
 
-/** Any fenced block: a backtick run plus whatever info string follows it. */
-const FENCE_OPEN = /^\s*(`{3,})(.*)$/
-/** A closing fence: backticks only, so an info string always means "content". */
-const FENCE_CLOSE = /^\s*(`{3,})\s*$/
+/** A fence line: 0–3 spaces, one fence character repeated >= 3 times, then the rest. */
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/
 /** Info string of the block this module reads. */
-const DELIVERY_INFO = 'whale-delivery'
+export const DELIVERY_INFO = 'whale-delivery'
 const NAME_MAX = 80
 const ID_MAX = 256
-const FILE_MAX = 260
+const FILE_PATH_MAX = 260
+/** C0 control characters and DEL: never valid inside a recipient field. */
+const CONTROL_CHARS = /[\u0000-\u001F\u007F]/
+
+/** One parsed fence line. */
+export interface FenceLine {
+  /** Which character the fence is made of. */
+  readonly char: '`' | '~'
+  /** Length of the fence run, always >= 3. */
+  readonly length: number
+  /** Whatever follows the run; only whitespace makes this a closing fence. */
+  readonly info: string
+}
+
+/**
+ * Parse one line as a CommonMark-style fence, or `undefined` when it is text.
+ *
+ * The rules that matter here:
+ *
+ * - 0–3 leading spaces; four or more is an indented code block, not a fence;
+ * - a run of at least three backticks or three tildes, all of one character;
+ * - a backtick fence's info string may not contain a backtick, so
+ *   "```foo`bar" is ordinary text rather than an opening fence.
+ *
+ * Whether the fence is a closing candidate is decided by `info`: only
+ * whitespace after the run means it can close a block.
+ */
+export function parseFenceLine(line: string): FenceLine | undefined {
+  const match = FENCE_LINE.exec(line)
+  if (match === null) return undefined
+  const run = match[1] ?? ''
+  const info = match[2] ?? ''
+  const char = run.startsWith('~') ? '~' : '`'
+  // A backtick fence's info string may not contain a backtick (CommonMark):
+  // the line is ordinary text, so it can neither open nor close a block.
+  if (char === '`' && info.includes('`')) return undefined
+  return { char, length: run.length, info }
+}
 
 /** One line of the input together with the exact terminator it arrived with. */
 interface SourceLine {
@@ -128,28 +172,31 @@ function toLines(text: string): SourceLine[] {
  * Every fenced block in source order, with the manifest flag.
  *
  * The scan is single-pass and fence-aware: once a fence opens, its content is
- * skipped until a closing fence with at least as many backticks, so a manifest
- * written inside another fenced block is an example and never a request.
+ * skipped until a closing fence — the same character, at least as long, with no
+ * info string. A tilde fence or a differently sized fence inside it is content,
+ * so a manifest written inside another fenced block is an example and never a
+ * request.
  *
  * An unclosed *manifest* block additionally ends at the next fence that could
- * have opened a sibling: a fence with the **same or a longer** backtick run
- * (`>=` the opening count) plus an info string. The worker evidently started
- * another block instead of closing the first, and swallowing the rest of the
- * report would hide it. That block is recorded as unterminated, and the sibling
- * fence is scanned on its own, so a truncated manifest followed by a complete
- * one is reported as `delivery_multiple` instead of as invalid JSON.
+ * have opened a sibling: the **same character**, a run at least as long, and an
+ * info string. The worker evidently started another block instead of closing the
+ * first, and swallowing the rest of the report would hide it. That block is
+ * recorded as unterminated, and the sibling fence is scanned on its own, so a
+ * truncated manifest followed by a complete one is reported as
+ * `delivery_multiple` instead of as invalid JSON.
  *
- * Because the sibling comparison requires the same or a longer run, a
- * 4-backtick unclosed manifest followed by a 3-backtick `whale-delivery` fence
- * is *not* split there: the shorter fence is content, so the block stays open to
- * the end of the report and is reported as `delivery_unterminated`. That is the
- * current behaviour, and `tests/delivery-manifest.spec.ts` pins it.
+ * Because both comparisons require the same character and the same or a longer
+ * run, a 4-backtick unclosed manifest followed by a 3-backtick
+ * `whale-delivery` fence is *not* split there: the shorter fence is content, so
+ * the block stays open to the end of the report and is reported as
+ * `delivery_unterminated`. That is the current behaviour, and
+ * `tests/delivery-manifest.spec.ts` pins it.
  *
- * Trade-off: an unclosed *plain* code block follows Markdown semantics and
- * swallows everything after it, including a `whale-delivery` block inside it.
- * The manifest then stays in the summary and nothing is delivered — the
- * necessary consequence of "ignore code-block content, strip only manifests".
- * WS19-D documents that consequence for the owner.
+ * Trade-off: an unclosed *plain* code block follows the same rules and swallows
+ * everything after it, including a `whale-delivery` block inside it. The
+ * manifest then stays in the summary and nothing is delivered — the necessary
+ * consequence of "ignore code-block content, strip only manifests". WS19-D
+ * documents that consequence for the owner.
  */
 function findBlocks(lines: readonly SourceLine[]): FenceBlock[] {
   const blocks: FenceBlock[] = []
@@ -157,27 +204,28 @@ function findBlocks(lines: readonly SourceLine[]): FenceBlock[] {
   while (index < lines.length) {
     const line = lines[index]
     if (line === undefined) break
-    const opening = FENCE_OPEN.exec(line.body)
-    if (opening === null) {
+    const opening = parseFenceLine(line.body)
+    if (opening === undefined) {
       index += 1
       continue
     }
-    const openCount = fenceLength(opening[1])
-    const manifest = (opening[2] ?? '').trim().toLowerCase() === DELIVERY_INFO
+    const manifest = opening.info.trim().toLowerCase() === DELIVERY_INFO
     let close: number | undefined
     let boundary: number | undefined
     for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
       const candidate = lines[cursor]
       if (candidate === undefined) break
-      const closing = FENCE_CLOSE.exec(candidate.body)
-      // A closing fence must be at least as long as the fence it closes.
-      if (closing !== null && fenceLength(closing[1]) >= openCount) {
+      const fence = parseFenceLine(candidate.body)
+      // Only the same fence character, and a run at least as long, can end the
+      // block; every other fence-looking line inside it is content.
+      if (fence === undefined || fence.char !== opening.char || fence.length < opening.length) continue
+      // A closing fence carries no info string.
+      if (fence.info.trim() === '') {
         close = cursor
         break
       }
-      if (!manifest) continue
-      const sibling = FENCE_OPEN.exec(candidate.body)
-      if (sibling !== null && fenceLength(sibling[1]) >= openCount) {
+      // A manifest block stops at a sibling fence the worker meant to open.
+      if (manifest) {
         boundary = cursor
         break
       }
@@ -197,11 +245,6 @@ function findBlocks(lines: readonly SourceLine[]): FenceBlock[] {
     index = lines.length
   }
   return blocks
-}
-
-/** Number of backticks a fence group captured. */
-function fenceLength(group: string | undefined): number {
-  return (group ?? '').length
 }
 
 /** `lines` with every line of `blocks` removed, then trimmed. */
@@ -333,9 +376,9 @@ function readRecipient(raw: unknown): DeliveryRecipient | undefined {
   if (kind !== 'user' && kind !== 'group') return undefined
 
   const name = readText(entry['name'], NAME_MAX)
-  const userId = readText(entry['userId'], ID_MAX)
-  const openDingTalkId = readText(entry['openDingTalkId'], ID_MAX)
-  const conversationId = readText(entry['conversationId'], ID_MAX)
+  const userId = readText(entry['userId'], ID_MAX, { identifier: true })
+  const openDingTalkId = readText(entry['openDingTalkId'], ID_MAX, { identifier: true })
+  const conversationId = readText(entry['conversationId'], ID_MAX, { identifier: true })
   if (!name.ok || !userId.ok || !openDingTalkId.ok || !conversationId.ok) return undefined
 
   // A recipient needs something addressable: an id, or a name the host may
@@ -362,19 +405,31 @@ function readRecipient(raw: unknown): DeliveryRecipient | undefined {
 
 type TextOutcome = { readonly ok: true; readonly value: string | undefined } | { readonly ok: false }
 
+/** Options of `readText`, used to make identifiers stricter than a display name. */
+interface TextOptions {
+  /** Identifier that a downstream CLI may read as an option: reject a leading `-`. */
+  readonly identifier?: boolean
+}
+
 /**
  * Read one optional trimmed string field.
  *
- * A non-string, or a value longer than the field's bound, is a hard refusal: a
- * truncated id would address a different person, and a truncated name could
- * match the wrong one.
+ * A non-string, a value longer than the field's bound, or a value carrying a C0
+ * control character is a hard refusal: a truncated id would address a different
+ * person, a truncated name could match the wrong one, and a control character
+ * would travel into an argument, a header or a log line unchanged.
+ *
+ * An identifier additionally refuses a leading `-`, because a downstream tool
+ * that takes it as an argument could read it as an option.
  */
-function readText(raw: unknown, max: number): TextOutcome {
+function readText(raw: unknown, max: number, options: TextOptions = {}): TextOutcome {
   if (raw === undefined || raw === null) return { ok: true, value: undefined }
   if (typeof raw !== 'string') return { ok: false }
   const value = raw.trim()
   if (value.length === 0) return { ok: true, value: undefined }
   if (value.length > max) return { ok: false }
+  if (CONTROL_CHARS.test(value)) return { ok: false }
+  if (options.identifier === true && value.startsWith('-')) return { ok: false }
   return { ok: true, value }
 }
 
@@ -399,7 +454,7 @@ function readFiles(raw: readonly unknown[]): FilesOutcome {
     if (typeof entry !== 'string') return { error: 'delivery_invalid_shape' }
     const path = entry.trim()
     if (path.length === 0) return { error: 'delivery_invalid_shape' }
-    if (path.length > FILE_MAX) return { error: 'delivery_unsafe_path' }
+    if (path.length > FILE_PATH_MAX) return { error: 'delivery_unsafe_path' }
     if (!isWorkspaceRelative(path)) return { error: 'delivery_unsafe_path' }
     if (seen.has(path)) continue
     seen.add(path)

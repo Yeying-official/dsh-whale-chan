@@ -342,6 +342,24 @@ describe('a malformed manifest', () => {
     expect(result.manifest).toBeUndefined()
   })
 
+  it('rejects control characters and option-like identifiers', () => {
+    const bodies = [
+      bodyOf({ recipients: [{ kind: 'user', userId: 'u\u0000' }], files: ['a.md'] }),
+      bodyOf({ recipients: [{ kind: 'user', userId: '255\u001f' }], files: ['a.md'] }),
+      bodyOf({ recipients: [{ kind: 'user', name: '张\u0007三' }], files: ['a.md'] }),
+      // A leading dash could be read as an option by a downstream tool.
+      bodyOf({ recipients: [{ kind: 'user', userId: '-rf' }], files: ['a.md'] }),
+      bodyOf({ recipients: [{ kind: 'group', conversationId: '--all' }], files: ['a.md'] }),
+    ]
+    for (const body of bodies) {
+      const result = parseDeliveryManifest(fenced(body), LIMITS)
+      expect(result.error, body).toBe('delivery_invalid_shape')
+    }
+    // Only identifiers refuse the dash; a display name may start with one.
+    const named = bodyOf({ recipients: [{ kind: 'user', name: '-张三' }], files: ['a.md'] })
+    expect(parseDeliveryManifest(fenced(named), LIMITS).error).toBeUndefined()
+  })
+
   it('strips an unterminated block to the end of the report', () => {
     const source = [
       '完成了。',
@@ -351,6 +369,60 @@ describe('a malformed manifest', () => {
       '这些行都没有闭合标记。',
     ].join('\n')
     const result = parseDeliveryManifest(source, LIMITS)
+    expect(result.text).toBe('完成了。')
+    expect(result.error).toBe('delivery_unterminated')
+    expect(result.manifest).toBeUndefined()
+  })
+})
+
+describe('fence grammar', () => {
+  const valid = bodyOf({ recipients: [{ kind: 'user', userId: 'u1' }], files: ['a.md'] })
+
+  it('ignores a backtick manifest nested inside a tilde block', () => {
+    const source = ['示例：', '~~~markdown', '```whale-delivery', valid, '```', '~~~'].join('\n')
+    const result = parseDeliveryManifest(source, LIMITS)
+    // A tilde block is closed only by a tilde fence, so the backtick block is
+    // an example inside it and nothing is delivered.
+    expect(result).toEqual({ text: source })
+  })
+
+  it('ignores a 4-space indented manifest', () => {
+    const source = ['示例：', '    ```whale-delivery', `    ${valid}`, '    ```'].join('\n')
+    const result = parseDeliveryManifest(source, LIMITS)
+    // Four leading spaces make an indented code block, not a fence.
+    expect(result).toEqual({ text: source })
+  })
+
+  it('does not treat an info string containing a backtick as a fence', () => {
+    const source = ['```foo`bar', '这不是围栏。', fenced(valid)].join('\n')
+    const result = parseDeliveryManifest(source, LIMITS)
+    expect(result.error).toBeUndefined()
+    expect(result.manifest?.files).toEqual(['a.md'])
+    // The malformed fence line is text, so it stays in the report and does not
+    // swallow the real manifest behind it.
+    expect(result.text).toBe('```foo`bar\n这不是围栏。')
+  })
+
+  it('parses and strips a tilde manifest', () => {
+    const source = ['完成了。', '~~~whale-delivery', valid, '~~~'].join('\n')
+    const result = parseDeliveryManifest(source, LIMITS)
+    expect(result.error).toBeUndefined()
+    expect(result.text).toBe('完成了。')
+    expect(result.manifest?.recipients).toEqual([{ kind: 'user', userId: 'u1' }])
+  })
+
+  it('accepts a longer closing fence', () => {
+    const source = ['完成了。', '```whale-delivery', valid, '````'].join('\n')
+    const result = parseDeliveryManifest(source, LIMITS)
+    expect(result.error).toBeUndefined()
+    expect(result.text).toBe('完成了。')
+    expect(result.manifest?.files).toEqual(['a.md'])
+  })
+
+  it('does not close a backtick manifest with a tilde fence', () => {
+    const source = ['完成了。', '```whale-delivery', valid, '~~~'].join('\n')
+    const result = parseDeliveryManifest(source, LIMITS)
+    // The fences are different characters, so the manifest never closes.
     expect(result.text).toBe('完成了。')
     expect(result.error).toBe('delivery_unterminated')
     expect(result.manifest).toBeUndefined()

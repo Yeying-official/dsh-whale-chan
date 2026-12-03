@@ -846,7 +846,7 @@ describe('delivery manifest', () => {
     })
     const prompt = host.ensured[0]?.systemPrompt ?? ''
     expect(prompt).toContain('whale-delivery')
-    expect(prompt).toContain('仅在任务要求外发成果时')
+    expect(prompt).toContain('仅在任务说明要求外发成果时')
     // The rule keeps the old "never send DingTalk messages yourself" and adds
     // the manifest path for a task that does ask for one.
     expect(prompt).toContain('不要自行发送钉钉消息')
@@ -867,9 +867,11 @@ describe('delivery manifest', () => {
 
   it('renders the delivery section as its own pure block', () => {
     const section = renderDeliveryInstructions()
-    expect(section.startsWith('## 成果投递（仅在任务要求外发成果时）')).toBe(true)
+    expect(section.startsWith('## 成果投递（仅在任务说明要求外发成果时）')).toBe(true)
     expect(section).toContain('```whale-delivery')
     expect(section).toContain('"kind":"user"')
+    // The worker is told the block never reaches the reader.
+    expect(section).toContain('插件会在把汇报展示给发起人之前移除这个代码块')
   })
 
   it('moves a valid manifest off the summary and onto the result', async () => {

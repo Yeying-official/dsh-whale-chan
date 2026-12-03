@@ -30,7 +30,7 @@ import { mkdir } from 'node:fs/promises'
 import { UserError } from '../core/errors.ts'
 import type { Approval, Task } from '../core/model.ts'
 import { renderPersona } from '../brain/persona.ts'
-import { parseDeliveryManifest, type DeliveryParseResult } from '../shared/delivery.ts'
+import { DELIVERY_INFO, parseDeliveryManifest, type DeliveryParseResult } from '../shared/delivery.ts'
 import type { Settings } from '../shared/settings.ts'
 import type { PermissionPreset } from '../shared/limits.ts'
 import { ExecutorError } from './errors.ts'
@@ -145,17 +145,20 @@ function bullets(lines: readonly string[], empty: string): string {
  * changing the prompt; the switch and the byte limit belong to the send path.
  */
 export function renderDeliveryInstructions(): string {
+  const fence = '```'
   return [
-    '## 成果投递（仅在任务要求外发成果时）',
+    '## 成果投递（仅在任务说明要求外发成果时）',
     '',
-    '只有任务说明明确要求把成果交给某个人或某个群时，才使用这一节；任务没有要求时，完全不要写下面这个代码块。',
+    '只有任务说明明确要求把成果交给某个人或某个群时，才使用这一节；任务说明没有要求时，完全不要写下面这个代码块。',
     '需要投递时只写一次，放在最终汇报的最后，不要为它另写解释。',
     '',
-    '格式固定：代码块的语言标记必须是 whale-delivery，内容是 JSON。',
+    `格式固定：代码块的语言标记必须是 ${DELIVERY_INFO}，内容是 JSON。`,
     '',
-    '```whale-delivery',
+    `${fence}${DELIVERY_INFO}`,
     '{"recipients":[{"kind":"user","name":"张三"},{"kind":"group","name":"项目群"}],"files":["report.md"]}',
-    '```',
+    fence,
+    '',
+    '插件会在把汇报展示给发起人之前移除这个代码块，所以不要向读者解释它。',
     '',
     '- recipients 是接收人或群，kind 只能是 user 或 group。',
     '- 任务原文给出了标识（userId、openDingTalkId 或 conversationId）时照抄，不要编造；只知道名字时写 name，插件只在名字唯一匹配时发送。',

@@ -6,7 +6,7 @@
 >
 > 版本 `0.8.0`，日期 `2026-12-03`。`private: true`，不发布到 npm。
 >
-> 真机：**本版未做真机验收**。自聊单与自动审批只由单元/集成测试与假 `dws` 夹具覆盖；**也没有在运行中的 DSH 桌面端重载插件做活体验收**（面板列、新效果与自聊回路均未经现场观察）。v0.5.0 的订阅/单聊与 v0.6.0 的回复预算/重试仍未真机验收，v0.7.0 的知识库面板页签仍未在 DSH 内复核，见 [WS18 验收报告](test-reports/WS18.md)。
+> 真机：**本版未做真实账号验收**（没有真实消息往返，也没有真实任务的自动批准/拒绝）。**发布后已由用户于 2026-12-03 手动重启 DSH 桌面端并重载插件**：宿主与客户端均为 `0.8.0`，`state`/`health`/`channel` 接口通过，健康检查全 ok，自聊单订阅 `ready`，`GET targets` 四行都带 `approvalMode`，自聊单行的 `auto-approve` 被 0.8.0 的 strict 行 schema 接受（说明面板保存路径含新字段可用；未现场点击、未截图）。**真实账号的消息往返与自动任务执行仍未验证。** v0.5.0 的订阅/单聊与 v0.6.0 的回复预算/重试仍未真机验收，v0.7.0 的知识库面板页签仍未在 DSH 内复核，见 [WS18 验收报告](test-reports/WS18.md)。
 >
 > 历史（v0.7.0，2026-11-30）：已以 `--no-ff` 合并到 `main` `d3fc481`（`chore(merge): ws17 local knowledge mcp`），annotated tag `v0.7.0` 打在 `d3fc481` 上（本地、未 push）；管理 API 24 条，schema 2，设置 60 / 10，测试 1021 / 70（+3 skipped），16 artifacts；知识库 HTTP 路径做过定向验活（真实 OntoRAG，3 条通过），in-DSH 面板未复核。v0.6.0（2026-11-05）实现提交 `18ac297` / `c0d4b39`，未合并、未打 tag。v0.5.0（2026-11-04）已合并到 `main` `858f6fd`，tag `v0.5.0` 已本地打（annotated，指向 `3a8c788`，本地、未 push）。更早坐标：v0.4.0 已合并到 `main` `d0ed2e6`，tag `v0.4.0` 指向 `c82027a`（本地、未 push）；归档链路的定向真机验活见 [WS14-live](test-reports/WS14-live.md)。
 
@@ -69,8 +69,10 @@ git status --porcelain
 - [x] `docs/test-reports/WS18.md` → 实际命令、逐 spec 数字、全量结果、tsc/build/prettier/check-pack/docs-diff、覆盖矩阵、未覆盖项
 - [x] 合并坐标：`--no-ff` 合并到 `main` `fbc0bf4`（`chore(merge): ws18 self dm and approval modes`，parents `51e67d5` + `04a1874`，43 files / +1488 −361）
 - [x] 发布 tag：`v0.8.0`（annotated，打在 `fbc0bf4`，本地、未 push）
-- [ ] 真机复核：真实账号自聊单一次、自动批准/自动拒绝各一次（本版未做）；in-DSH 桌面端重载插件观察目标页新列与新 effect（本版未做）
-- [ ] 发布复核人确认“自聊单与审批模式只有自动化测试证据、未做真机验收与活体重载”的表述与 [WS18 报告](test-reports/WS18.md)、CHANGELOG 一致
+- [x] 活体重载（发布后）：2026-12-03 由用户手动重启 DSH 桌面端并重载插件；宿主与客户端均为 `0.8.0`，`GET state` / `GET health` / `GET channel` 通过，健康检查全 ok，自聊单订阅 `ready`
+- [x] 面板保存路径（发布后）：`GET targets` 四行都带 `approvalMode`，自聊单行 `auto-approve` 被 0.8.0 的 strict 行 schema 接受（未现场点击、未截图）
+- [ ] 真机复核：真实账号自聊单一次（消息往返 + `defer(reason=echo)`）、自动批准/自动拒绝各一次（本版仍未做）
+- [ ] 发布复核人确认“真实账号的消息往返与自动任务执行仍未验证”的表述与 [WS18 报告](test-reports/WS18.md) 一致（CHANGELOG 的“未做活体验收”是 tag 时的快照，不随发布后复核回改）
 
 ## 4. 安装与卸载
 
@@ -112,7 +114,7 @@ dsh plugin --profile <name> remove dsh-whale-chan-assistant
 - 「人设」页两个动作可用且**不会自动保存**：恢复默认只清草稿，载入预设只填草稿；写入仍需点保存。
 - `cordis.patch.yml` 已生效：面板出现，两套 preset 行 active（日志无 `agent-preset/not-found`）。
 
-> v0.8.0 的自聊单与自动审批**没有真机证据**：它们只由单元/集成测试覆盖（`channel-normalize`、`pipeline-chat`、`pipeline-task`、`client-targets`），也没有在运行中的 DSH 桌面端重载插件观察新列与新 effect。上面列的是安装后**应当看到**的形态，不是已验活结果，详见 [WS18 验收报告](test-reports/WS18.md)。
+> v0.8.0 的自聊单与自动审批**没有真实账号证据**：它们只由单元/集成测试覆盖（`channel-normalize`、`pipeline-chat`、`pipeline-task`、`client-targets`）。**发布后（2026-12-03）已由用户手动重启 DSH 并重载插件**：`GET state` 返回 `0.8.0`、健康检查全 ok、自聊单订阅 `ready`，`GET targets` 的 `approvalMode` 证明面板保存路径可用；上面列的是安装后**应当看到**的形态，面板下拉与警示文案本身仍未现场点击观察。真实账号的消息往返与自动任务派工仍未验证，详见 [WS18 验收报告](test-reports/WS18.md)。
 >
 > v0.7.0 的知识库验活走的是 `McpKnowledgeReader` / `KnowledgeService` 与 HTTP 路由（真实 OntoRAG，3 条通过），**没有在运行中的 DSH 桌面端里打开「知识库」页签复核**。面板显示页签只证明 bundle 安装成功，页签本身由 `tests/client-knowledge.spec.tsx` 覆盖。
 >
@@ -153,15 +155,15 @@ locale/en.json
 
 真机只允许在测试群进行，按级别放行；每级失败都停在该级，不跳级。
 
-**v0.8.0 不重跑 T0–T4；本版新增的自聊单与审批模式都需要真实账号 + 运行中的插件，本版两件都未做。** 自动化证据见 [WS18 报告](test-reports/WS18.md)；v0.7.0 的知识库定向验活与 v0.4.0 的归档验活是历史结论，本版没有复跑。
+**v0.8.0 不重跑 T0–T4；本版新增的自聊单与审批模式都还缺真实账号证据（消息往返、自动派工/拒绝）。** 运行中的插件已于 2026-12-03 由用户手动重启并重载，接口与健康检查通过（见 §9），但还没有真实消息经过它；自动化证据见 [WS18 报告](test-reports/WS18.md)；v0.7.0 的知识库定向验活与 v0.4.0 的归档验活是历史结论，本版没有复跑。
 
 | 级别           | 目标                                   | 本版处理                                                                                                                                                                                        | 证据/通过标准                                                                                      |
 | -------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | T0–T2          | 认证/发现、目标校验、单条发送          | 不重跑（通道发送逻辑未改；只改了入站 self 过滤）                                                                                                                                                | [WS8 报告](test-reports/WS8-live.md)；v0.5.0 的订阅/单聊待补验见 [WS15 报告](test-reports/WS15.md) |
 | T3             | 群内 @ 自动回复                        | 不重跑分类/策略（本版未改）                                                                                                                                                                     | [WS8 报告](test-reports/WS8-live.md)                                                               |
 | T4             | 任务批准与执行                         | 不重跑（执行器未改；自动模式复用同一条批准/派工链路）                                                                                                                                           | 同 v0.5.0；批准备注与 `decided_by` 由自动化测试覆盖                                                |
-| 自聊单         | 主人本人账号给自己发消息，能收到回复   | **未做**：需要真实账号给本人单聊发消息，并观察回声被 `defer(reason=echo)`；由 `channel-normalize` / `pipeline-chat` 覆盖                                                                        | [WS18 报告](test-reports/WS18.md) §5                                                               |
-| 审批模式       | 自动批准派工、自动拒绝、过期通知       | **未做**：需要真实任务与运行中的插件；由 `pipeline-task` / `brain-policy` 覆盖                                                                                                                  | [WS18 报告](test-reports/WS18.md) §5                                                               |
+| 自聊单         | 主人本人账号给自己发消息，能收到回复   | **未做**：插件已重载（2026-12-03），但没有真实账号给本人单聊发消息，回声 `defer(reason=echo)` 未在真实事件上观察；由 `channel-normalize` / `pipeline-chat` 覆盖                                 | [WS18 报告](test-reports/WS18.md) §5                                                               |
+| 审批模式       | 自动批准派工、自动拒绝、过期通知       | **未做**：插件已重载，但没有真实任务触发 `decide`，自动批准派工、自动拒绝与 `approvals.decided_by` 落库均未在真实库确认；由 `pipeline-task` / `brain-policy` 覆盖                               | [WS18 报告](test-reports/WS18.md) §5                                                               |
 | 知识库（HTTP） | 真实 MCP：探测、检索、错误 key、不泄漏 | 历史（v0.7.0，2026-11-30）：`tools=14`、`toolFound=true`、探测 54 ms、检索 416 ms、面板 338 ms、`facts` 非空、`documents=0`、`degraded=false`；错误 key → 每台 `unauthorized`；任何输出不含 key | [WS17 报告](test-reports/WS17.md)                                                                  |
 | 知识库（面板） | in-DSH 打开「知识库」页签并保存/测试   | 历史遗留，仍未做（重启会终止运行中的会话）                                                                                                                                                      | [WS17 报告](test-reports/WS17.md) §4                                                               |
 | 回复预算/重试  | v0.6.0 遗留项                          | 未验收（沿用 v0.6.0 的待办）                                                                                                                                                                    | [WS16 报告](test-reports/WS16.md)                                                                  |
@@ -239,6 +241,7 @@ git show --stat v0.8.0
 
 ## 9. 发布后验证
 
+- **2026-12-03 发布后活体复核（只读）**：用户手动重启 DSH 桌面端并重载插件；`GET state` → 200 `version 0.8.0`、`startedAt 2026-12-03T05:39:35.403Z`；`GET health` → 200 `status: ok`（settings 全部 block 从 `state.db` 载入、database schema v2、channel ready / 1 target、effects 0 pending / 0 dead、auth 有效、executor idle）；`GET channel` → `ready`、`running: true`，自聊单 `restarts: 0`；`GET targets` 四行都带 `approvalMode`，自聊单行 `auto-approve`。**仍未验证**：真实账号的消息往返（自聊单收发与回声）、自动批准/自动拒绝的真实任务执行，以及面板下拉/警示的现场交互。
 - 面板显示版本 `0.8.0`，健康检查全绿或仅 channel idle（未配置目标）；页签为 8 个。
 - `GET /whale-chan/api/state` 版本 `0.8.0`；`API_ROUTES` 仍为 24 条（本版不加路由）。
 - `GET /whale-chan/api/targets` 的每一行带 `approvalMode`，默认 `manual`；PUT 一个未知模式返回 `400 invalid_settings`，issue 指向 `targets.rows.N.approvalMode`。

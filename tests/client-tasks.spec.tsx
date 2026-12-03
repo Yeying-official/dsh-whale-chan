@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { zh } from '../src/client/locale.ts'
 import {
@@ -18,6 +18,7 @@ import {
   tasksPage,
 } from './client-harness.tsx'
 import type { Reply } from './client-harness.tsx'
+import type { TaskDeliveryView } from '../src/shared/models.ts'
 
 afterEach(resetPanelTest)
 
@@ -218,5 +219,185 @@ describe('tasks page', () => {
       return undefined
     })
     expect(await screen.findByText(zh['tasks.empty'])).toBeTruthy()
+  })
+})
+
+describe('task delivery', () => {
+  function renderDetail(delivery: TaskDeliveryView | null) {
+    return renderTasks(baseHandler(taskDetailFixture({ delivery })))
+  }
+
+  it('shows a finished delivery with counts, recipients, files and items', async () => {
+    const user = userEvent.setup()
+    const delivery: TaskDeliveryView = {
+      state: 'done',
+      counts: { sent: 1, unknown: 1, failed: 0, gone: 0, skipped: 0 },
+      recipients: [
+        { kind: 'user', label: '张三' },
+        { kind: 'group', label: '项目大群' },
+      ],
+      files: ['reports/week.md', 'reports/summary.csv'],
+      items: [
+        { recipient: '张三', kind: 'user', file: 'reports/week.md', state: 'sent' },
+        { recipient: '项目大群', kind: 'group', file: 'reports/summary.csv', state: 'unknown' },
+      ],
+    }
+    renderDetail(delivery)
+    await openDetail(user)
+
+    expect(screen.getByText(zh['tasks.delivery.title'])).toBeTruthy()
+    expect(screen.getByText(zh['tasks.delivery.state.done'])).toBeTruthy()
+    expect(screen.getByText(`${zh['tasks.delivery.count.sent']} 1`)).toBeTruthy()
+    expect(screen.getByText(`${zh['tasks.delivery.count.unknown']} 1`)).toBeTruthy()
+    expect(screen.queryByText(`${zh['tasks.delivery.count.failed']} 0`)).toBeNull()
+    expect(screen.queryByText(`${zh['tasks.delivery.count.skipped']} 0`)).toBeNull()
+    expect(screen.getByText(zh['tasks.delivery.recipients'])).toBeTruthy()
+    expect(screen.getByText(zh['tasks.delivery.files'], { selector: 'dt' })).toBeTruthy()
+    expect(screen.getAllByText('张三').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('项目大群').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('reports/week.md').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('reports/summary.csv').length).toBeGreaterThanOrEqual(1)
+
+    const table = screen.getByRole('table', { name: zh['tasks.delivery.items'] })
+    expect(within(table).getByText(zh['tasks.delivery.item.recipient'])).toBeTruthy()
+    expect(within(table).getByText(zh['tasks.delivery.item.file'])).toBeTruthy()
+    expect(within(table).getByText(zh['tasks.delivery.item.state'])).toBeTruthy()
+    expect(within(table).getByText(zh['tasks.delivery.item.error'])).toBeTruthy()
+    expect(within(table).getByText(zh['tasks.delivery.itemState.sent'])).toBeTruthy()
+    expect(within(table).getByText(zh['tasks.delivery.itemState.unknown'])).toBeTruthy()
+  })
+
+  it('shows a failed delivery with gone items and stable error codes', async () => {
+    const user = userEvent.setup()
+    const delivery: TaskDeliveryView = {
+      state: 'failed',
+      counts: { sent: 0, unknown: 0, failed: 1, gone: 1, skipped: 0 },
+      recipients: [{ kind: 'group', label: '项目大群' }],
+      files: ['reports/week.md'],
+      items: [
+        {
+          recipient: '项目大群',
+          kind: 'group',
+          file: 'reports/week.md',
+          state: 'gone',
+          error: 'recipient_not_found',
+        },
+        { recipient: '张三', kind: 'user', file: '*', state: 'failed', error: 'dws exited with code 2' },
+      ],
+    }
+    renderDetail(delivery)
+    await openDetail(user)
+
+    expect(screen.getByText(zh['tasks.delivery.state.failed'])).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain(zh['tasks.delivery.note.failed'])
+    expect(screen.getByText(`${zh['tasks.delivery.count.failed']} 1`)).toBeTruthy()
+    expect(screen.getByText(`${zh['tasks.delivery.count.gone']} 1`)).toBeTruthy()
+    expect(screen.queryByText(`${zh['tasks.delivery.count.sent']} 0`)).toBeNull()
+
+    const table = screen.getByRole('table', { name: zh['tasks.delivery.items'] })
+    expect(within(table).getByText(zh['tasks.delivery.itemState.gone'])).toBeTruthy()
+    expect(within(table).getByText(zh['tasks.delivery.itemState.failed'])).toBeTruthy()
+    expect(within(table).getByText(zh['tasks.delivery.reason.recipient_not_found'])).toBeTruthy()
+    // Error text the dictionary does not know stays visible exactly as the host sent it.
+    expect(within(table).getByText('dws exited with code 2')).toBeTruthy()
+  })
+
+  it('shows a skipped delivery with its reason', async () => {
+    const user = userEvent.setup()
+    const delivery: TaskDeliveryView = {
+      state: 'skipped',
+      reason: 'delivery_disabled',
+      counts: { sent: 0, unknown: 0, failed: 0, gone: 0, skipped: 0 },
+      recipients: [{ kind: 'user', label: '李四' }],
+      files: ['reports/plan.md'],
+      items: [],
+    }
+    renderDetail(delivery)
+    await openDetail(user)
+
+    expect(screen.getByText(zh['tasks.delivery.state.skipped'])).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain(zh['tasks.delivery.note.skipped'])
+    expect(screen.getByText(zh['tasks.delivery.reason'])).toBeTruthy()
+    expect(screen.getByText(zh['tasks.delivery.reason.delivery_disabled'])).toBeTruthy()
+    expect(screen.getByText('李四')).toBeTruthy()
+    expect(screen.getByText('reports/plan.md')).toBeTruthy()
+    // A skipped run has no item results and no non-zero counts, so neither block appears.
+    expect(screen.queryByRole('table', { name: zh['tasks.delivery.items'] })).toBeNull()
+    expect(screen.queryByText(zh['tasks.delivery.counts'])).toBeNull()
+  })
+
+  it('shows an unknown skip reason exactly as the host sent it', async () => {
+    const user = userEvent.setup()
+    const delivery: TaskDeliveryView = {
+      state: 'skipped',
+      reason: 'delivery_from_the_future',
+      counts: { sent: 0, unknown: 0, failed: 0, gone: 0, skipped: 0 },
+      recipients: [],
+      files: [],
+      items: [],
+    }
+    renderDetail(delivery)
+    await openDetail(user)
+
+    expect(screen.getByText(zh['tasks.delivery.reason'])).toBeTruthy()
+    expect(screen.getByText('delivery_from_the_future')).toBeTruthy()
+  })
+
+  it('shows a whole-run failure without counts or item results', async () => {
+    const user = userEvent.setup()
+    const delivery: TaskDeliveryView = {
+      state: 'failed',
+      reason: 'workspace_missing',
+      counts: { sent: 0, unknown: 0, failed: 0, gone: 0, skipped: 0 },
+      recipients: [],
+      files: [],
+      items: [],
+    }
+    renderDetail(delivery)
+    await openDetail(user)
+
+    const badge = screen.getByText(zh['tasks.delivery.state.failed']).closest('.wc-badge')
+    expect(badge?.getAttribute('data-tone')).toBe('error')
+    expect(screen.getByRole('alert').textContent).toContain(zh['tasks.delivery.note.failed'])
+    expect(screen.getByText(zh['tasks.delivery.reason.workspace_missing'])).toBeTruthy()
+    expect(screen.queryByText(zh['tasks.delivery.counts'])).toBeNull()
+    expect(screen.queryByRole('table', { name: zh['tasks.delivery.items'] })).toBeNull()
+    const card = screen.getByText(zh['tasks.delivery.title']).closest('section')
+    expect(within(card as HTMLElement).getAllByText('—')).toHaveLength(2)
+  })
+
+  it('falls back to the raw state and item state when the host adds a new one', async () => {
+    const user = userEvent.setup()
+    const delivery = {
+      state: 'retrying',
+      counts: { sent: 0, unknown: 0, failed: 0, gone: 0, skipped: 0 },
+      recipients: [{ kind: 'user', label: '张三' }],
+      files: ['reports/week.md'],
+      items: [{ recipient: '张三', kind: 'user', file: 'reports/week.md', state: 'retrying' }],
+    } as unknown as TaskDeliveryView
+    renderDetail(delivery)
+    await openDetail(user)
+
+    expect(screen.queryByText('tasks.delivery.state.retrying')).toBeNull()
+    expect(screen.queryByText('tasks.delivery.itemState.retrying')).toBeNull()
+    const badges = screen.getAllByText('retrying').map((node) => node.closest('.wc-badge'))
+    expect(badges).toHaveLength(2)
+    expect(badges.map((badge) => badge?.getAttribute('data-tone'))).toEqual(['neutral', 'neutral'])
+  })
+
+  it('hides the delivery card when the host omits the field', async () => {
+    const user = userEvent.setup()
+    const detail = taskDetailFixture()
+    expect('delivery' in detail).toBe(false)
+    renderTasks(baseHandler(detail))
+    await openDetail(user)
+    expect(screen.queryByText(zh['tasks.delivery.title'])).toBeNull()
+  })
+
+  it('hides the delivery card when the host has no record', async () => {
+    const user = userEvent.setup()
+    renderDetail(null)
+    await openDetail(user)
+    expect(screen.queryByText(zh['tasks.delivery.title'])).toBeNull()
   })
 })

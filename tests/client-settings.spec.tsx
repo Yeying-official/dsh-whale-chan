@@ -175,6 +175,32 @@ describe('settings page', () => {
     expect(await screen.findByLabelText(zh['settings.monitor.intervalSeconds.label'])).toBeTruthy()
   })
 
+  it('renders the delivery block and saves its four fields', async () => {
+    const user = userEvent.setup()
+    const view = renderSettings(settingsHandler())
+    await screen.findByLabelText(zh['settings.monitor.intervalSeconds.label'])
+    await user.click(screen.getByRole('button', { name: zh['settings.block.delivery.label'] }))
+
+    expect(await screen.findByRole('switch', { name: zh['settings.delivery.enabled.label'] })).toBeTruthy()
+    const recipients = screen.getByLabelText(zh['settings.delivery.maxRecipients.label'])
+    expect(screen.getByLabelText(zh['settings.delivery.maxFiles.label'])).toBeTruthy()
+    expect(screen.getByLabelText(zh['settings.delivery.maxFileBytes.label'])).toBeTruthy()
+
+    await user.clear(recipients)
+    await user.type(recipients, '3')
+    await user.click(screen.getByRole('button', { name: zh['settings.saveBlock'] }))
+
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/delivery')).toHaveLength(1))
+    const body = requestBodies(view.fetchMock, 'PUT', 'settings/delivery')[0] as { value: Record<string, unknown> }
+    expect(body.value).toMatchObject({
+      enabled: SETTINGS_DEFAULTS.delivery.enabled,
+      maxRecipients: 3,
+      maxFiles: SETTINGS_DEFAULTS.delivery.maxFiles,
+      maxFileBytes: SETTINGS_DEFAULTS.delivery.maxFileBytes,
+    })
+    expect(Object.keys(body.value).sort()).toEqual(['enabled', 'maxFileBytes', 'maxFiles', 'maxRecipients'])
+  })
+
   it('keeps a dirty block when another block is opened', async () => {
     const user = userEvent.setup()
     renderSettings(settingsHandler())

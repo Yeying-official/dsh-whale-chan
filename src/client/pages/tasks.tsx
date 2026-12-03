@@ -8,7 +8,17 @@ import { isAbsoluteWorkspace, timeText } from '../format.ts'
 import { usePanel } from '../provider.tsx'
 import { sessionErrorText } from '../session.ts'
 import { approvalTone, taskTone } from '../status.ts'
-import type { Approval, MessageView, Task, TaskDetail, TaskStatus } from '../../shared/models.ts'
+import type { BadgeTone } from '../controls.tsx'
+import type {
+  Approval,
+  MessageView,
+  Task,
+  TaskDeliveryItemState,
+  TaskDeliveryState,
+  TaskDeliveryView,
+  TaskDetail,
+  TaskStatus,
+} from '../../shared/models.ts'
 
 const FILTERS = [
   'all',
@@ -25,6 +35,31 @@ const FILTERS = [
 type TaskFilter = (typeof FILTERS)[number]
 type ActionKind = 'approve' | 'reject' | 'cancel' | 'retry'
 
+/**
+ * Tone of one whole-delivery badge.
+ *
+ * A failed run is an error, never a neutral footnote: the files did not arrive
+ * even though the task itself succeeded. A skipped run did not try, so it stays
+ * neutral rather than borrowing the success colour.
+ */
+const DELIVERY_STATE_TONES: Record<TaskDeliveryState, BadgeTone> = {
+  done: 'success',
+  skipped: 'neutral',
+  failed: 'error',
+}
+
+/** Tone of one delivery item, shared by its badge and count bucket. */
+const DELIVERY_ITEM_TONES: Record<TaskDeliveryItemState, BadgeTone> = {
+  sent: 'success',
+  unknown: 'warning',
+  failed: 'error',
+  gone: 'error',
+  skipped: 'neutral',
+}
+
+/** The fixed count order the delivery record declares. */
+const DELIVERY_COUNT_STATES: readonly TaskDeliveryItemState[] = ['sent', 'unknown', 'failed', 'gone', 'skipped']
+
 /** Forward-compatible view of fields a later host version may add to `GET tasks/:id`. */
 interface AssignmentView {
   readonly sessionId?: unknown
@@ -37,6 +72,18 @@ interface AssignmentView {
 interface TaskDetailExtension {
   readonly assignment?: AssignmentView
   readonly result?: unknown
+}
+
+/**
+ * Resolve one stable delivery code to copy, falling back to the raw code.
+ *
+ * Unknown codes come from a newer host or from the channel adapter itself;
+ * echoing the exact token is the only truthful option the panel has for those.
+ */
+function deliveryCopy(t: ReturnType<typeof usePanel>['t'], prefix: string, code: string): string {
+  const key = `${prefix}.${code}` as 'tasks.delivery.reason.delivery_disabled'
+  const text = t(key)
+  return text === key ? code : text
 }
 
 function statusLabel(t: ReturnType<typeof usePanel>['t'], status: TaskStatus): string {
@@ -78,6 +125,136 @@ function DetailFact({ label, children }: { label: string; children: ReactNode })
   )
 }
 
+/**
+ * Result delivery of one succeeded task.
+ *
+ * Only a non-null record reaches this component: the host omits the field when
+ * a task never asked for a delivery, and the detail then shows nothing at all
+ * instead of an empty promise. Every refusal and every failed item stays
+ * visible here, because a silently dropped file is the one outcome this view
+ * must never hide.
+ */
+function DeliverySection({ delivery }: { readonly delivery: TaskDeliveryView }) {
+  const { t } = usePanel()
+  const reason = delivery.reason === undefined ? undefined : deliveryCopy(t, 'tasks.delivery.reason', delivery.reason)
+  const counts = DELIVERY_COUNT_STATES.filter((state) => delivery.counts[state] > 0)
+  const attention = delivery.state === 'skipped' || delivery.state === 'failed'
+
+  return (
+    <Card
+      title={t('tasks.delivery.title')}
+      actions={
+        <Badge tone={DELIVERY_STATE_TONES[delivery.state] ?? 'neutral'}>
+          {deliveryCopy(t, 'tasks.delivery.state', delivery.state)}
+        </Badge>
+      }
+    >
+      {attention ? (
+        <div style={{ marginBottom: 12 }}>
+          <Alert
+            tone={delivery.state === 'failed' ? 'error' : 'warning'}
+            role={delivery.state === 'failed' ? 'alert' : 'status'}
+          >
+            {delivery.state === 'failed' ? t('tasks.delivery.note.failed') : t('tasks.delivery.note.skipped')}
+          </Alert>
+        </div>
+      ) : null}
+      <dl className="wc-facts">
+        {counts.length > 0 ? (
+          <DetailFact label={t('tasks.delivery.counts')}>
+            <div className="wc-action-row">
+              {counts.map((state) => (
+                <Badge key={state} tone={DELIVERY_ITEM_TONES[state]}>
+                  {`${t(`tasks.delivery.count.${state}` as 'tasks.delivery.count.sent')} ${delivery.counts[state]}`}
+                </Badge>
+              ))}
+            </div>
+          </DetailFact>
+        ) : null}
+        <DetailFact label={t('tasks.delivery.recipients')}>
+          {delivery.recipients.length === 0 ? (
+            <span className="wc-muted">—</span>
+          ) : (
+            <div className="wc-action-row">
+              {delivery.recipients.map((recipient, index) => (
+                <span
+                  key={`${recipient.kind}:${recipient.label}:${index}`}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <Badge tone="neutral">
+                    {t(`tasks.delivery.kind.${recipient.kind}` as 'tasks.delivery.kind.user')}
+                  </Badge>
+                  <span>{recipient.label}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </DetailFact>
+        <DetailFact label={t('tasks.delivery.files')}>
+          {delivery.files.length === 0 ? (
+            <span className="wc-muted">—</span>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {delivery.files.map((file, index) => (
+                <span key={`${file}:${index}`} className="wc-mono">
+                  {file}
+                </span>
+              ))}
+            </div>
+          )}
+        </DetailFact>
+        {reason !== undefined ? <DetailFact label={t('tasks.delivery.reason')}>{reason}</DetailFact> : null}
+      </dl>
+      {delivery.items.length > 0 ? (
+        <>
+          <p className="wc-subhead">{t('tasks.delivery.items')}</p>
+          <div className="wc-tablewrap">
+            <table className="wc-table" aria-label={t('tasks.delivery.items')}>
+              <thead>
+                <tr>
+                  <th scope="col">{t('tasks.delivery.item.recipient')}</th>
+                  <th scope="col">{t('tasks.delivery.item.file')}</th>
+                  <th scope="col">{t('tasks.delivery.item.state')}</th>
+                  <th scope="col">{t('tasks.delivery.item.error')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {delivery.items.map((item, index) => (
+                  <tr key={`${item.recipient}:${item.file}:${index}`}>
+                    <td>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Badge tone="neutral">
+                          {t(`tasks.delivery.kind.${item.kind}` as 'tasks.delivery.kind.user')}
+                        </Badge>
+                        <span>{item.recipient}</span>
+                      </span>
+                    </td>
+                    <td>
+                      <span className="wc-mono">{item.file}</span>
+                    </td>
+                    <td>
+                      <Badge tone={DELIVERY_ITEM_TONES[item.state] ?? 'neutral'}>
+                        {deliveryCopy(t, 'tasks.delivery.itemState', item.state)}
+                      </Badge>
+                    </td>
+                    <td>
+                      {item.error === undefined ? (
+                        <span className="wc-muted">—</span>
+                      ) : (
+                        <span className="wc-field-error">{deliveryCopy(t, 'tasks.delivery.reason', item.error)}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+    </Card>
+  )
+}
+
 function TaskDetailView({ taskId, onBack }: { taskId: string; onBack: () => void }) {
   const { t, refreshToken, notify, openSession, refresh } = usePanel()
   const detail = useApi((signal) => call('GET tasks/:id', { params: { id: taskId }, signal }), {
@@ -101,6 +278,7 @@ function TaskDetailView({ taskId, onBack }: { taskId: string; onBack: () => void
   const approval: Approval | null | undefined = detail.data?.approval
   const extra = detail.data as (TaskDetail & TaskDetailExtension) | undefined
   const assignment = extra?.assignment
+  const delivery = detail.data?.delivery
   const directSession = (detail.data as { readonly sessionId?: unknown } | undefined)?.sessionId
   const sessionId =
     assignment && typeof assignment.sessionId === 'string' && assignment.sessionId.length > 0
@@ -337,6 +515,7 @@ function TaskDetailView({ taskId, onBack }: { taskId: string; onBack: () => void
               <p className="wc-muted">{t('tasks.detail.executionUnavailable')}</p>
             )}
           </Card>
+          {delivery ? <DeliverySection delivery={delivery} /> : null}
           <Card title={t('tasks.detail.messages')}>
             <Messages messages={detail.data?.messages ?? []} />
           </Card>

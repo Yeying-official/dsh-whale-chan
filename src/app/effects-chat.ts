@@ -227,6 +227,14 @@ export class ChatEffects {
       this.defer(decisionId, 'context_missing')
       return
     }
+    // In a self conversation the assistant's own reply comes back as an inbound
+    // event. Dropping it before the classifier keeps that mirror from spending a
+    // model call or being classified as a task; compose keeps its echo check as
+    // the fallback for every other thread.
+    if (isEcho(message.text, recentOutboundTexts(this.deps.store, thread.key))) {
+      this.defer(decisionId, 'echo')
+      return
+    }
     const settings = this.deps.settings.current()
     // Do not spend a model call while the owner asked for silence.
     if (!settings.monitor.enabled) {

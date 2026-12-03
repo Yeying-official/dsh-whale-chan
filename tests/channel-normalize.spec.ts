@@ -168,6 +168,66 @@ describe('normalizeEvent: skips', () => {
   })
 })
 
+describe('normalizeEvent: the owner talking to themselves', () => {
+  const selfDmTarget: DwsTarget = { kind: 'dm', id: ownerUserId, mentionOnly: true, enabled: true }
+  const selfNick = '鲸鱼酱'
+  // The real one-to-one flatten carries only the sender's open id.
+  const selfDmEvent = {
+    eventType: 'user_im_message_receive_direct',
+    message_id: 'dm-self-1',
+    conversation_type: 'direct',
+    sender_open_dingtalk_id: ownerUserId,
+    sender: selfNick,
+    content: '帮我记一下：明天十点开会',
+    create_time: '2026-11-02T10:00:00.000Z',
+  }
+
+  it('accepts a message the owner sends to themselves through the self dm target', () => {
+    const message = asMessage(normalize(selfDmEvent, selfDmTarget, { ownerNick: selfNick }))
+    expect(message.kind).toBe('dm')
+    expect(message.targetId).toBe(ownerUserId)
+    expect(message.sender).toEqual({ userId: ownerUserId, openDingTalkId: ownerUserId, nick: selfNick })
+    expect(message.threadKey).toBe('dm:u-owner')
+    expect(message.addressed).toBe(true)
+  })
+
+  it('still skips the same event on any other dm target', () => {
+    expect(skipOf(normalize(selfDmEvent, dmTarget, { ownerNick: selfNick }))).toBe('self')
+  })
+
+  it('still skips the owner on at-me and group targets', () => {
+    const selfGroupEvent = {
+      ...atEvent,
+      senderStaffId: ownerUserId,
+      senderNick: selfNick,
+      text: '@鲸鱼酱 自己发在群里',
+    }
+    expect(skipOf(normalize(selfGroupEvent, atMe, { ownerNick: selfNick }))).toBe('self')
+    expect(skipOf(normalize(selfGroupEvent, groupTarget, { ownerNick: selfNick }))).toBe('self')
+  })
+
+  it('never treats a dm target as the self conversation when the owner id is empty', () => {
+    const target: DwsTarget = { kind: 'dm', id: '  ', mentionOnly: true, enabled: true }
+    const result = normalize({ ...selfDmEvent, sender_open_dingtalk_id: 'u-peer' }, target, {
+      ownerUserId: '',
+      ownerNick: selfNick,
+    })
+    expect(skipOf(result)).toBe('self')
+  })
+
+  it('compares the dm target id with the owner id after trimming', () => {
+    const target: DwsTarget = { kind: 'dm', id: '  u-owner  ', mentionOnly: true, enabled: true }
+    const message = asMessage(normalize(selfDmEvent, target, { ownerUserId: ' u-owner ', ownerNick: selfNick }))
+    expect(message.threadKey).toBe('dm:u-owner')
+  })
+
+  it('keeps filtering an open-id self target because the owner open id is unknown', () => {
+    const target: DwsTarget = { kind: 'dm', id: `open:${ownerUserId}`, mentionOnly: true, enabled: true }
+    const result = normalize(selfDmEvent, target, { ownerNick: selfNick })
+    expect(skipOf(result)).toBe('self')
+  })
+})
+
 describe('normalizeEvent: field aliases', () => {
   it('accepts snake_case keys and a nested content object', () => {
     const message = asMessage(

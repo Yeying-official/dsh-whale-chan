@@ -8,6 +8,12 @@ exports[`settings defaults > matches the committed default snapshot 1`] = `
     "dryRun": false,
     "logLevel": "info",
   },
+  "delivery": {
+    "enabled": true,
+    "maxFileBytes": 20971520,
+    "maxFiles": 5,
+    "maxRecipients": 5,
+  },
   "dws": {
     "binaryPath": "dws",
     "debug": false,

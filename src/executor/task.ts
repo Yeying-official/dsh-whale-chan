@@ -6,6 +6,11 @@
  * the turn and reports the worker's own final text. It never writes the domain,
  * never sends a DingTalk message and never invents a summary.
  *
+ * It does read the delivery manifest a worker may append to that report and
+ * returns it on the result (WS19-A). Sending is a later concern: nothing here
+ * contacts a recipient, and a manifest that cannot be parsed only means the
+ * delivery is skipped — the task still ends as succeeded.
+ *
  * Three invariants are enforced here rather than by the caller:
  *
  * 1. **Fail closed.** A task runs only when the task *and* its approval are
@@ -25,6 +30,7 @@ import { mkdir } from 'node:fs/promises'
 import { UserError } from '../core/errors.ts'
 import type { Approval, Task } from '../core/model.ts'
 import { renderPersona } from '../brain/persona.ts'
+import { DELIVERY_INFO, parseDeliveryManifest, type DeliveryParseResult } from '../shared/delivery.ts'
 import type { Settings } from '../shared/settings.ts'
 import type { PermissionPreset } from '../shared/limits.ts'
 import { ExecutorError } from './errors.ts'
@@ -129,6 +135,41 @@ function bullets(lines: readonly string[], empty: string): string {
 }
 
 /**
+ * The delivery section of the worker prompt (WS19).
+ *
+ * A task's results leave the plugin only when the task itself asks for it, so
+ * this section is instructions, never a switch: the worker decides from the
+ * task text, and a task that asks for nothing writes no manifest at all. The
+ * recipient and file-count bounds live in settings and are enforced by
+ * `parseDeliveryManifest`, not repeated here, so they can be tuned without
+ * changing the prompt; the switch and the byte limit belong to the send path.
+ */
+export function renderDeliveryInstructions(): string {
+  const fence = '```'
+  return [
+    '## 成果投递（仅在任务说明要求外发成果时）',
+    '',
+    '只有任务说明明确要求把成果交给某个人或某个群时，才使用这一节；任务说明没有要求时，完全不要写下面这个代码块。',
+    '需要投递时只写一次，放在最终汇报的最后，不要为它另写解释。',
+    '',
+    `格式固定：代码块的语言标记必须是 ${DELIVERY_INFO}，内容是 JSON。`,
+    '',
+    `${fence}${DELIVERY_INFO}`,
+    '{"recipients":[{"kind":"user","name":"张三"},{"kind":"group","name":"项目群"}],"files":["report.md"]}',
+    fence,
+    '',
+    '插件会在把汇报展示给发起人之前移除这个代码块，所以不要向读者解释它。',
+    '',
+    '- recipients 是接收人或群，kind 只能是 user 或 group。',
+    '- 任务原文给出了标识（userId、openDingTalkId 或 conversationId）时照抄，不要编造；只知道名字时写 name，插件只在名字唯一匹配时发送。',
+    '- files 是成果文件，必须是当前工作区内的相对路径（例如 report.md、out/纪要.md）。',
+    '- 不要写绝对路径，也不要写工作区之外的路径（例如 /etc/x、C:\\x、../x）。',
+    '- 不要写 DSH 任务会话 id（例如 whale-task-…）、内部实现、绝对路径或任何凭据；接收人或群所需的 conversationId 不属于此列。',
+    '- 不需要外发成果时：不要写这个代码块，也不要提及这一节。',
+  ].join('\n')
+}
+
+/**
  * The worker's system prompt: the owner's persona, then the task, then the
  * rules that keep a chat-triggered worker inside the workspace and off
  * DingTalk. The persona block is rendered by the brain, so the worker speaks as
@@ -160,7 +201,7 @@ export function renderTaskSystemPrompt(input: TaskPromptInput): string {
     '## 执行规则',
     '- 只在当前工作区内创建、修改和删除文件，不要写到工作区之外的路径。',
     '- 不要读取、输出或写入任何凭据、令牌、密钥或密码。',
-    '- 不要自行发送钉钉消息，也不要联系任务发起人；结果只通过本次汇报返回。',
+    '- 不要自行发送钉钉消息，也不要联系任务发起人；如果任务明确要求把成果交给某人或某个群，按下面的「成果投递」清单交给插件发送，否则不要写清单。',
     '- 需要人决策、缺少权限或超出任务范围时，停下来直接汇报，不要猜测或扩大范围。',
     '- 不要留下长期驻留的进程；需要后台运行时使用工具提供的后台模式，并在结束时说明。',
     '',
@@ -176,6 +217,8 @@ export function renderTaskSystemPrompt(input: TaskPromptInput): string {
     '- 不要复述你的推理过程、内心独白或“我先看看/接下来我要”这类旁白；',
     '- 不要使用 emoji，也不要写“会话：…”“模型：…”这类元信息行。',
     '如果任务没做成，直接说没做成、卡在哪、需要什么，不要用过程描述掩盖结果。',
+    '',
+    renderDeliveryInstructions(),
   ].join('\n')
 }
 
@@ -355,7 +398,15 @@ export class DshTaskExecutor implements TaskExecutor {
       const awaitOptions: AwaitTurnOptions = { requestId: deliveryId(requestId), timeoutMs, signal: lifetime }
       const end = await this.host.awaitTurnEnd(session, awaitOptions)
       const final = await this.host.readFinalText(session)
-      result = await this.ending(task, end, final.text, run)
+      // The worker may append a machine-readable delivery manifest to its
+      // report. Parsing it here keeps the summary free of the JSON block whether
+      // the manifest is valid or not; a broken manifest is a skipped delivery,
+      // never a failed task.
+      const delivery = parseDeliveryManifest(final.text, {
+        maxRecipients: settings.delivery.maxRecipients,
+        maxFiles: settings.delivery.maxFiles,
+      })
+      result = await this.ending(task, end, delivery, run)
       return result
     } catch (error) {
       // A refusal or failure before the session exists is the caller's to
@@ -423,13 +474,30 @@ export class DshTaskExecutor implements TaskExecutor {
     }
   }
 
-  /** Map one turn ending plus the worker's final text onto the executor result. */
-  private async ending(task: Task, end: TurnEndOutcome, text: string, run: Run): Promise<ExecutorResult> {
+  /**
+   * Map one turn ending plus the worker's final report onto the executor result.
+   *
+   * `delivery` is the parsed report: its `text` is the summary in every outcome,
+   * so no group reply ever shows the manifest. Only a success carries the
+   * manifest (or its refusal code), because only a success has results to send.
+   */
+  private async ending(
+    task: Task,
+    end: TurnEndOutcome,
+    delivery: DeliveryParseResult,
+    run: Run,
+  ): Promise<ExecutorResult> {
     const sessionId = run.session?.sessionId ?? run.sessionId
-    const summary = text.trim()
+    const summary = delivery.text
     switch (end.status) {
       case 'completed':
-        return { outcome: 'succeeded', summary, sessionId }
+        return {
+          outcome: 'succeeded',
+          summary,
+          sessionId,
+          ...(delivery.manifest === undefined ? {} : { delivery: delivery.manifest }),
+          ...(delivery.error === undefined ? {} : { deliveryError: delivery.error }),
+        }
       case 'timeout': {
         if (run.session !== undefined) {
           await this.host.cancel(run.session, `task ${task.id} timed out`)

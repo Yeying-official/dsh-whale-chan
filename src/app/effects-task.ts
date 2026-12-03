@@ -212,6 +212,27 @@ export class TaskEffects {
       summary: result.summary,
       sessionId: result.sessionId,
     })
+    // The worker's manifest is only a request: the `deliver` effect validates
+    // the files and performs the sends. A manifest the parser refused is staged
+    // too, so its skip stays visible; no manifest means nothing to stage.
+    //
+    // Known WS19 limitation: `assignmentEnded` already committed `succeeded`
+    // before this enqueue runs, so a crash in this window loses the manifest —
+    // nothing re-reads the executor result. Documented as a WS19 limitation;
+    // fixing it needs an outbox row written inside the ending transaction.
+    if (result.delivery !== undefined) {
+      this.deps.effects.enqueue('deliver', task.id, {
+        taskId: task.id,
+        assignmentId,
+        manifest: result.delivery,
+      })
+    } else if (result.deliveryError !== undefined) {
+      this.deps.effects.enqueue('deliver', task.id, {
+        taskId: task.id,
+        assignmentId,
+        error: result.deliveryError,
+      })
+    }
   }
 
   /** Queue one short result message on the task's original thread. */

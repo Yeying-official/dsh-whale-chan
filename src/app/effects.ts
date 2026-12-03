@@ -12,6 +12,12 @@
  * same instant. `Later` defers one attempt by a second without counting it as a
  * failure, which a handler uses when it is merely not allowed to run yet.
  *
+ * A process that dies mid-attempt leaves its row `running`. The first `start()`
+ * of the next process therefore reclaims every `running` row as `waiting` and
+ * charges it one attempt (a crash counts as a failed attempt, so a crash loop
+ * still becomes `dead`); later starts on the same instance never touch running
+ * rows, which are its own live work.
+ *
  * A row keeps at most one active execution. The partial unique index admits one
  * `waiting`/`running` row per `(kind, key)`; enqueueing that key while its
  * attempt is running cannot insert a second row, so it rewrites the payload,
@@ -23,11 +29,22 @@ import { randomUUID } from 'node:crypto'
 import type { StatementSync } from 'node:sqlite'
 import type { Store } from './store.ts'
 
-/** Thrown by a handler that cannot run now; the attempt is deferred without counting as a failure. */
+/**
+ * Thrown by a handler that cannot run now; the attempt is deferred without
+ * counting as a failure.
+ *
+ * `delayMs` overrides the default one-second deferral for a handler whose
+ * blockers change on a slower clock (waiting for a channel that starts with the
+ * runtime should not poll once a second).
+ */
 export class Later extends Error {
-  constructor(message = 'Effect deferred until later') {
+  /** Custom deferral in milliseconds; `undefined` means `LATER_DELAY_MS`. */
+  readonly delayMs: number | undefined
+
+  constructor(message = 'Effect deferred until later', delayMs?: number) {
     super(message)
     this.name = 'Later'
+    this.delayMs = delayMs !== undefined && Number.isFinite(delayMs) && delayMs > 0 ? Math.floor(delayMs) : undefined
   }
 }
 
@@ -108,6 +125,7 @@ export class Effects {
   private concurrency = 1
   private started = false
   private stopped = false
+  private everStarted = false
   private pumpScheduled = false
   private timer: ReturnType<typeof setTimeout> | undefined
 
@@ -159,9 +177,24 @@ export class Effects {
     this.kick()
   }
 
-  /** Begin dispatching due rows; rows enqueued before `start` wait for it. */
+  /**
+   * Begin dispatching due rows; rows enqueued before `start` wait for it.
+   *
+   * The first start of an instance also reclaims rows a previous process left
+   * in `running`: a process that died mid-attempt never cleared its claim, and
+   * without this the row would stay invisible forever. The reclaim charges one
+   * attempt, so a crash loop still reaches its limit and becomes `dead`. A later
+   * start (a resume after `drain`) never reclaims anything: this instance's
+   * in-flight rows are legitimate.
+   */
   start(options: StartOptions = {}): void {
     if (options.concurrency !== undefined) this.concurrency = Math.max(1, Math.floor(options.concurrency))
+    if (!this.everStarted) {
+      // Only mark the instance started once the reclaim committed; a failed
+      // reclaim must be retried by the next start instead of being skipped.
+      this.reclaimRunning()
+      this.everStarted = true
+    }
     this.started = true
     this.stopped = false
     this.kick()
@@ -190,6 +223,40 @@ export class Effects {
         continue
       }
       return
+    }
+  }
+
+  /**
+   * Re-open rows a dead process left `running`.
+   *
+   * Only the first `start()` of this instance calls it; at that moment nothing
+   * is in flight here, so every `running` row belongs to an attempt that can no
+   * longer finish. A reclaim costs one attempt: a process crash is a failed
+   * attempt even though it never reached `attempt()`, and counting it is what
+   * stops a crash loop from retrying forever. A row whose handler is registered
+   * and whose new attempt count reaches that handler's limit becomes `dead`;
+   * every other row becomes `waiting` and runs once more.
+   */
+  private reclaimRunning(): void {
+    const at = this.now()
+    const rows = this.statement("SELECT id, kind, attempts FROM effects WHERE state = 'running'").all()
+    for (const row of rows) {
+      const id = String(row['id'])
+      const kind = String(row['kind'])
+      const handler = this.handlers.get(kind)
+      const previous = Number(row['attempts'])
+      const attempts = (Number.isFinite(previous) ? previous : 0) + 1
+      if (handler !== undefined && attempts >= handler.maxAttempts) {
+        this.statement(
+          `UPDATE effects SET state = 'dead', attempts = ?, last_error = 'reclaimed after restart', updated_at = ?
+           WHERE id = ?`,
+        ).run(attempts, at, id)
+        continue
+      }
+      this.statement(
+        `UPDATE effects SET state = 'waiting', attempts = ?, last_error = 'reclaimed after restart', due_at = ?,
+           updated_at = ? WHERE id = ?`,
+      ).run(attempts, at, at, id)
     }
   }
 
@@ -269,7 +336,7 @@ export class Effects {
     if (error instanceof Later) {
       this.statement(
         "UPDATE effects SET state = 'waiting', last_error = NULL, due_at = ?, updated_at = ? WHERE id = ?",
-      ).run(at + LATER_DELAY_MS, at, row.id)
+      ).run(at + (error.delayMs ?? LATER_DELAY_MS), at, row.id)
       return
     }
     const attempts = row.attempts + 1

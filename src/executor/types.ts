@@ -14,6 +14,7 @@
  * DSH session without an adapter type of its own.
  */
 import type { Approval, AssignmentOutcome, Task } from '../core/model.ts'
+import type { DeliveryManifest } from '../shared/delivery.ts'
 import type { PermissionPreset } from '../shared/limits.ts'
 import type { ModelRoute, Settings } from '../shared/settings.ts'
 
@@ -111,6 +112,21 @@ export interface ExecutorResult {
   readonly sessionId: string
   /** Stable machine-readable failure, when there is one. */
   readonly error?: string
+  /**
+   * The delivery manifest the worker appended to its report, when it parsed.
+   *
+   * The executor only parses and carries it; the app's `deliver` effect owns
+   * the send. `summary` never contains the manifest block, so a group reply
+   * cannot leak the JSON.
+   */
+  readonly delivery?: DeliveryManifest
+  /**
+   * Why a manifest that *was* present was refused (a stable `delivery_*` code).
+   *
+   * Its presence never fails the task: the report still posts, and the delivery
+   * is skipped.
+   */
+  readonly deliveryError?: string
 }
 
 /** A live session this executor works with. */

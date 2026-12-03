@@ -63,6 +63,7 @@ import type {
   ChannelTargetHealth,
 } from './channel-runtime.ts'
 import { KvCounterStore } from './counters.ts'
+import { DeliveryStore } from './delivery-store.ts'
 import type { DeploymentConfig } from './deployment.ts'
 import { createDingTalkChannel } from './dingtalk-channel.ts'
 import { decisionForOutbound } from './effects-chat.ts'
@@ -338,6 +339,7 @@ export class Runtime {
   private runningChannel: ChannelRuntime | undefined
   private channelPortRef: ChannelPort | undefined
   private countersRef: KvCounterStore | undefined
+  private deliveryRef: DeliveryStore | undefined
   private workspacesRef: WorkspaceService | undefined
   private sessionsRef: ConversationSessions | undefined
   private archiveRef: SessionArchiveService | undefined
@@ -420,6 +422,16 @@ export class Runtime {
    */
   get knowledge(): KnowledgeGateway | undefined {
     return this.overrides.knowledge ?? this.knowledgeRef
+  }
+
+  /**
+   * Durable task-result delivery records.
+   *
+   * Absent before `ready` settles; the panel reads it through `GET tasks/:id`
+   * once the runtime is up.
+   */
+  get delivery(): DeliveryStore | undefined {
+    return this.deliveryRef
   }
 
   /** Per-conversation workspaces; constructed with the settings service. */
@@ -596,6 +608,8 @@ export class Runtime {
       this.applySettingsSeed(settings)
       const registry = this.overrides.workspaceRegistry ?? this.ctx?.workspaceRegistry
       const sessionPersistence = this.overrides.sessionPersistence ?? this.ctx?.sessionPersistence
+      const kv = new Kv(store)
+      this.deliveryRef = new DeliveryStore(kv)
       this.workspacesRef = new WorkspaceService({
         settings: () => this.settings.current(),
         stateDir: this.stateDir,
@@ -604,7 +618,7 @@ export class Runtime {
       })
       this.sessionsRef = new ConversationSessions({
         workspaces: this.workspaces,
-        kv: new Kv(store),
+        kv,
         ...(registry === undefined ? {} : { registry }),
         logger: this.executorLogger(),
       })
@@ -626,7 +640,7 @@ export class Runtime {
         emit: (event) => store.appendEvent(event.type, event.at, event.data),
       })
       this.effectsRef = new Effects(store, { now: () => this.time.now().getTime() })
-      this.countersRef = new KvCounterStore(new Kv(store), { now: () => this.time.now().getTime() })
+      this.countersRef = new KvCounterStore(kv, { now: () => this.time.now().getTime() })
       await this.preparePrompts()
       await this.prepareServices()
       // Best-effort: a conversation directory that cannot be created is a
@@ -751,6 +765,7 @@ export class Runtime {
       channel: () => this.runningChannel,
       channelRunning: () => this.runningChannel !== undefined,
       ownerUserId: () => this.auth?.userId ?? '',
+      delivery: this.require(this.deliveryRef, 'delivery'),
       lifetime: this.lifetimeController.signal,
       ids: this.idSource,
       probe: () => this.probe(),
@@ -1164,6 +1179,7 @@ export class Runtime {
     this.hostRef = undefined
     this.passesRef = undefined
     this.countersRef = undefined
+    this.deliveryRef = undefined
     this.workspacesRef = undefined
     this.promptsRef = undefined
     this.knowledgeRef = undefined

@@ -203,7 +203,9 @@ export function createRunner(options: {
         baseArgs: options.baseArgs,
         args,
         env: options.env,
-        cwd: options.cwd,
+        // A one-shot invocation may run inside a directory (a file send hands
+        // dws the file's own directory); otherwise the runner's default applies.
+        cwd: runOptions?.cwd ?? options.cwd,
         spawn: options.spawn,
         timeoutMs: runOptions?.timeoutMs ?? options.timeoutMs,
       }),

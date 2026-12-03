@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { FIELDS } from '../src/shared/fields.ts'
 import { APPROVAL_MODES } from '../src/shared/limits.ts'
 import { EMPTY_PERSONA, PERSONA_PRESETS, WHALE_MAID_PERSONA } from '../src/shared/persona-defaults.ts'
-import { SETTINGS_DEFAULTS, SettingsSchema, TargetRowSchema, type Settings } from '../src/shared/settings.ts'
+import {
+  SETTINGS_BLOCKS,
+  SETTINGS_DEFAULTS,
+  SettingsSchema,
+  TargetRowSchema,
+  type Settings,
+} from '../src/shared/settings.ts'
 
 function withPath(path: string, value: unknown): Settings {
   const clone = structuredClone(SETTINGS_DEFAULTS) as unknown as Record<string, unknown>
@@ -194,6 +200,57 @@ describe('target approval mode', () => {
     expect(
       SettingsSchema.safeParse({ targets: { rows: [{ ...row, approvalMode: 'manual', autoApprove: true }] } }).success,
     ).toBe(false)
+  })
+})
+
+describe('delivery settings', () => {
+  it('defaults the block and sits right after tasks', () => {
+    expect(SETTINGS_DEFAULTS.delivery).toEqual({
+      enabled: true,
+      maxRecipients: 5,
+      maxFiles: 5,
+      maxFileBytes: 20_971_520,
+    })
+    expect(SettingsSchema.parse({}).delivery).toEqual(SETTINGS_DEFAULTS.delivery)
+    // The block order is shown in the panel, so it is part of the contract.
+    expect(SETTINGS_BLOCKS.indexOf('delivery')).toBe(SETTINGS_BLOCKS.indexOf('tasks') + 1)
+  })
+
+  it('loads a settings row written before the block existed', () => {
+    // A host that predates WS19 stores no `delivery` row at all. Parsing such a
+    // value must yield the defaults without a migration or a warning.
+    const legacy = structuredClone(SETTINGS_DEFAULTS) as unknown as Record<string, unknown>
+    delete legacy['delivery']
+    const parsed = SettingsSchema.parse(legacy)
+    expect(parsed.delivery).toEqual(SETTINGS_DEFAULTS.delivery)
+  })
+
+  it('rejects unknown fields inside the block', () => {
+    expect(SettingsSchema.safeParse({ delivery: { enabled: true, extra: true } }).success).toBe(false)
+    expect(SettingsSchema.safeParse({ delivery: { send: true } }).success).toBe(false)
+  })
+
+  it('enforces the declared bounds of every delivery field', () => {
+    for (const maxRecipients of [1, 10]) {
+      expect(SettingsSchema.safeParse({ delivery: { maxRecipients } }).success, String(maxRecipients)).toBe(true)
+    }
+    for (const maxRecipients of [0, 11, 2.5]) {
+      expect(SettingsSchema.safeParse({ delivery: { maxRecipients } }).success, String(maxRecipients)).toBe(false)
+    }
+    for (const maxFiles of [1, 10]) {
+      expect(SettingsSchema.safeParse({ delivery: { maxFiles } }).success, String(maxFiles)).toBe(true)
+    }
+    for (const maxFiles of [0, 11, 2.5]) {
+      expect(SettingsSchema.safeParse({ delivery: { maxFiles } }).success, String(maxFiles)).toBe(false)
+    }
+    for (const maxFileBytes of [1_048_576, 104_857_600]) {
+      expect(SettingsSchema.safeParse({ delivery: { maxFileBytes } }).success, String(maxFileBytes)).toBe(true)
+    }
+    for (const maxFileBytes of [1_048_575, 104_857_601, 1024.5]) {
+      expect(SettingsSchema.safeParse({ delivery: { maxFileBytes } }).success, String(maxFileBytes)).toBe(false)
+    }
+    expect(SettingsSchema.safeParse({ delivery: { enabled: 'yes' } }).success).toBe(false)
+    expect(SettingsSchema.safeParse({ delivery: { enabled: false } }).success).toBe(true)
   })
 })
 

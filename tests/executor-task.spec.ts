@@ -17,6 +17,7 @@ import {
   MODEL_TURN_TIMEOUT_MS,
   SessionModel,
   WORKER_PRESET,
+  renderDeliveryInstructions,
   resolveTaskWorkspace,
   taskRequestId,
   taskSessionId,
@@ -823,5 +824,184 @@ describe('concurrency', () => {
     expect(host.ensured[1]?.sessionId).toBe(taskSessionId('task-1', 'assignment-2'))
     expect(host.deliveries[1]?.text).toContain('## 上一轮结果（供参考）')
     expect(host.deliveries[1]?.text).toContain('上一轮只写了标题，正文没开始。')
+  })
+})
+
+describe('delivery manifest', () => {
+  const validManifest = '{"recipients":[{"kind":"user","name":"张三"}],"files":["report.md"]}'
+
+  /** A worker report that ends with one delivery block. */
+  function report(text: string, body = validManifest): string {
+    return [text, '', '```whale-delivery', body, '```'].join('\n')
+  }
+
+  it('teaches the manifest only for tasks that ask for a delivery', async () => {
+    const { host, executor } = harness()
+    const task = makeTask()
+    await executor.execute({
+      task,
+      approval: makeApproval(task),
+      settings: makeSettings(),
+      signal: new AbortController().signal,
+    })
+    const prompt = host.ensured[0]?.systemPrompt ?? ''
+    expect(prompt).toContain('whale-delivery')
+    expect(prompt).toContain('仅在任务说明要求外发成果时')
+    // The rule keeps the old "never send DingTalk messages yourself" and adds
+    // the manifest path for a task that does ask for one.
+    expect(prompt).toContain('不要自行发送钉钉消息')
+    expect(prompt).toContain('如果任务明确要求把成果交给某人或某个群')
+    expect(prompt).toContain('只写一次')
+    expect(prompt).toContain('工作区内的相对路径')
+    expect(prompt).toContain('不需要外发成果时')
+    // An identifier the task text provides is copied, never invented, and the
+    // negative list must not scare the worker away from a group's conversation id.
+    expect(prompt).toContain('任务原文给出了标识')
+    expect(prompt).toContain('不要编造')
+    expect(prompt).toContain('DSH 任务会话 id')
+    expect(prompt).toContain('conversationId 不属于此列')
+    // The contradictory phrasing a review flagged must stay gone.
+    expect(prompt).not.toContain('知道 userId、openDingTalkId 或 conversationId 时就写它们')
+    expect(prompt).not.toContain('清单里不要写内部实现、会话 id、绝对路径或任何凭据')
+  })
+
+  it('renders the delivery section as its own pure block', () => {
+    const section = renderDeliveryInstructions()
+    expect(section.startsWith('## 成果投递（仅在任务说明要求外发成果时）')).toBe(true)
+    expect(section).toContain('```whale-delivery')
+    expect(section).toContain('"kind":"user"')
+    // The worker is told the block never reaches the reader.
+    expect(section).toContain('插件会在把汇报展示给发起人之前移除这个代码块')
+  })
+
+  it('moves a valid manifest off the summary and onto the result', async () => {
+    const { host, executor } = harness()
+    host.finalText = { text: report('已完成，报告见 report.md。'), found: true }
+    const task = makeTask()
+    const result = await executor.execute({
+      task,
+      approval: makeApproval(task),
+      settings: makeSettings(),
+      signal: new AbortController().signal,
+    })
+    expect(result.outcome).toBe('succeeded')
+    expect(result.summary).toBe('已完成，报告见 report.md。')
+    // The group reply is the summary, so the JSON must never survive into it.
+    expect(result.summary).not.toContain('recipients')
+    expect(result.summary).not.toContain('whale-delivery')
+    expect(result.delivery).toEqual({ recipients: [{ kind: 'user', name: '张三' }], files: ['report.md'] })
+    expect(result.deliveryError).toBeUndefined()
+  })
+
+  it('keeps the old result exactly when the report has no manifest', async () => {
+    const { host, executor, results } = harness()
+    host.finalText = { text: '  已完成三点纪要，文件为 notes.md。  ', found: true }
+    const task = makeTask()
+    const result = await executor.execute({
+      task,
+      approval: makeApproval(task),
+      settings: makeSettings(),
+      signal: new AbortController().signal,
+    })
+    expect(result).toEqual({
+      outcome: 'succeeded',
+      summary: '已完成三点纪要，文件为 notes.md。',
+      sessionId: taskSessionId('task-1', 'assignment-1'),
+    })
+    expect('delivery' in result).toBe(false)
+    expect('deliveryError' in result).toBe(false)
+    expect(results).toEqual([result])
+  })
+
+  it('keeps the task succeeded when the manifest cannot be parsed', async () => {
+    const { host, executor } = harness()
+    host.finalText = { text: report('完成了。', '{"recipients":[]'), found: true }
+    const task = makeTask()
+    const result = await executor.execute({
+      task,
+      approval: makeApproval(task),
+      settings: makeSettings(),
+      signal: new AbortController().signal,
+    })
+    expect(result.outcome).toBe('succeeded')
+    expect(result.summary).toBe('完成了。')
+    expect(result.delivery).toBeUndefined()
+    expect(result.deliveryError).toBe('delivery_invalid_json')
+  })
+
+  it('applies the configured delivery limits', async () => {
+    const { host, executor } = harness()
+    host.finalText = {
+      text: report(
+        '完成了。',
+        '{"recipients":[{"kind":"user","userId":"u1"},{"kind":"user","userId":"u2"}],"files":["a.md"]}',
+      ),
+      found: true,
+    }
+    const settings = makeSettings({ delivery: { maxRecipients: 1 } })
+    const task = makeTask()
+    const result = await executor.execute({
+      task,
+      approval: makeApproval(task),
+      settings,
+      signal: new AbortController().signal,
+    })
+    expect(result.outcome).toBe('succeeded')
+    expect(result.delivery).toBeUndefined()
+    expect(result.deliveryError).toBe('delivery_too_many_recipients')
+  })
+
+  it('does not carry a delivery out of a failed turn', async () => {
+    const { host, executor } = harness()
+    host.turnOutcome = { status: 'failed', detail: 'model provider returned 500' }
+    host.finalText = { text: report('做到一半。'), found: true }
+    const task = makeTask()
+    const result = await executor.execute({
+      task,
+      approval: makeApproval(task),
+      settings: makeSettings(),
+      signal: new AbortController().signal,
+    })
+    expect(result.outcome).toBe('failed')
+    expect(result.summary).toBe('做到一半。')
+    expect(result.delivery).toBeUndefined()
+    expect(result.deliveryError).toBeUndefined()
+  })
+
+  it('does not carry a delivery out of a timed-out turn', async () => {
+    const { host, executor } = harness()
+    host.turnOutcome = { status: 'timeout' }
+    host.finalText = { text: report('做到一半。'), found: true }
+    const task = makeTask()
+    const result = await executor.execute({
+      task,
+      approval: makeApproval(task),
+      settings: makeSettings(),
+      signal: new AbortController().signal,
+    })
+    expect(result.outcome).toBe('timeout')
+    expect(result.summary).toBe('做到一半。')
+    expect(result.delivery).toBeUndefined()
+    expect(result.deliveryError).toBeUndefined()
+  })
+
+  it('does not carry a delivery out of a cancelled turn', async () => {
+    const { host, executor } = harness()
+    host.holdTurns()
+    host.finalText = { text: report('做到一半。'), found: true }
+    const task = makeTask()
+    const running = executor.execute({
+      task,
+      approval: makeApproval(task),
+      settings: makeSettings(),
+      signal: new AbortController().signal,
+    })
+    await host.waitForTurnEntry()
+    expect(await executor.cancel('task-1', '主人取消')).toBe(true)
+    const result = await running
+    expect(result.outcome).toBe('cancelled')
+    expect(result.summary).toBe('做到一半。')
+    expect(result.delivery).toBeUndefined()
+    expect(result.deliveryError).toBeUndefined()
   })
 })

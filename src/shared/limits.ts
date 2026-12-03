@@ -8,7 +8,7 @@
 
 export const PLUGIN_NAME = 'dsh-whale-chan-assistant' as const
 export const PLUGIN_DISPLAY_NAME = 'DSH助理 · 钉钉助理' as const
-export const PLUGIN_VERSION = '0.8.0' as const
+export const PLUGIN_VERSION = '0.9.0' as const
 export const PANEL_ID = 'whale-chan' as const
 export const DEFAULT_STATE_DIR = '~/.dsh-whale-chan' as const
 export const DEFAULT_LOCALE = 'zh' as const
@@ -41,6 +41,19 @@ export const LIMITS = {
     maxOpen: { min: 1, max: 50 },
     timeoutMinutes: { min: 1, max: 120 },
     maxConcurrent: { min: 1, max: 4 },
+  },
+  /**
+   * Bounds of one task-result delivery.
+   *
+   * The worker may ask the plugin to hand a task's results to people or groups,
+   * but only within these bounds: a manifest that names more recipients or
+   * files, or a file above the byte limit, is refused as a whole. The defaults
+   * are the middle of the road: five recipients, five files and 20 MiB each.
+   */
+  delivery: {
+    maxRecipients: { min: 1, max: 10 },
+    maxFiles: { min: 1, max: 10 },
+    maxFileBytes: { min: 1_048_576, max: 104_857_600 },
   },
   dws: {
     eventTtlHours: { min: 1, max: 720 },

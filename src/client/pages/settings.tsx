@@ -18,11 +18,20 @@ import { usePanel } from '../provider.tsx'
 import type { SettingsBlock } from '../../shared/settings.ts'
 
 /**
- * Blocks with a registry form on this tab. `targets` and `persona` have their
- * own tabs, and listing the seven here keeps the zod-based settings schema out
- * of the browser bundle.
+ * Blocks with a registry form on this tab. `targets`, `persona` and `knowledge`
+ * have their own tabs, and listing the eight here keeps the zod-based settings
+ * schema out of the browser bundle.
  */
-const FORM_BLOCKS: readonly SettingsBlock[] = ['monitor', 'reply', 'research', 'tasks', 'models', 'dws', 'advanced']
+const FORM_BLOCKS: readonly SettingsBlock[] = [
+  'monitor',
+  'reply',
+  'research',
+  'tasks',
+  'delivery',
+  'models',
+  'dws',
+  'advanced',
+]
 
 const WIDE_FIELDS = new Set(['tasks.workspaceRoot', 'dws.binaryPath', 'dws.profile'])
 

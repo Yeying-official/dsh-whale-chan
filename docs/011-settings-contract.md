@@ -1,6 +1,6 @@
 # 011 设置合约
 
-> 状态：WS0 冻结字段，WS5a 起持久化（schema v2）；WS14（v0.4.0）把管理 API 增至 20 条，WS15（v0.5.0）增至 21 条，WS16（v0.6.0）新增 `reply.autoRetry`；WS17（v0.7.0）新增 `knowledge` block 与 3 条知识库路由，管理 API 增至 **24 条**，设置字段增至 **60 / 10**；WS18（v0.8.0）新增目标行 `targets.rows[].approvalMode`（`manual` / `auto-approve` / `auto-reject`，默认 `manual`），它是行内字段、不计入叶子字段，因此设置仍为 **60 / 10**、管理 API 仍 **24 条**。schema 始终为 2，没有迁移。生成来源：`src/shared/fields.ts`；默认值来源：`src/shared/settings.ts`（persona 的默认值与预设定义在 `src/shared/persona-defaults.ts`）；持久化实现：`src/app/settings.ts`。
+> 状态：WS0 冻结字段，WS5a 起持久化（schema v2）；WS14（v0.4.0）把管理 API 增至 20 条，WS15（v0.5.0）增至 21 条，WS16（v0.6.0）新增 `reply.autoRetry`；WS17（v0.7.0）新增 `knowledge` block 与 3 条知识库路由，管理 API 增至 **24 条**，设置字段增至 **60 / 10**；WS18（v0.8.0）新增目标行 `targets.rows[].approvalMode`（`manual` / `auto-approve` / `auto-reject`，默认 `manual`），它是行内字段、不计入叶子字段，因此设置仍为 **60 / 10**、管理 API 仍 **24 条**；WS19（v0.9.0）新增 `delivery` block（4 个字段：enabled / maxRecipients / maxFiles / maxFileBytes），设置增至 **64 / 11**，管理 API 仍 **24 条**，schema 仍 2、无迁移。生成来源：`src/shared/fields.ts`；默认值来源：`src/shared/settings.ts`（persona 的默认值与预设定义在 `src/shared/persona-defaults.ts`）；持久化实现：`src/app/settings.ts`。
 
 本文件是设置字段的唯一人读表格，由 `scripts/generate-settings-docs.mjs` 生成。机器可读的唯一真源是：
 
@@ -16,7 +16,7 @@ pnpm docs:settings
 
 ## 字段表
 
-按设置 block 的冻结顺序排列，共 60 个叶子字段，覆盖 10 个 block。
+按设置 block 的冻结顺序排列，共 64 个叶子字段，覆盖 11 个 block。
 
 | Key | 类型 | 默认值 | 范围 / 选项 |
 | --- | --- | --- | --- |
@@ -65,6 +65,10 @@ pnpm docs:settings
 | `tasks.permissionPreset` | enum | `workspace-write` | `workspace-write` / `danger-full-access` |
 | `tasks.timeoutMinutes` | number | `20` | 1–120 minutes |
 | `tasks.maxConcurrent` | number | `2` | 1–4 count |
+| `delivery.enabled` | boolean | `true` | — |
+| `delivery.maxRecipients` | number | `5` | 1–10 count |
+| `delivery.maxFiles` | number | `5` | 1–10 count |
+| `delivery.maxFileBytes` | number | `20971520` | 1048576–104857600 bytes |
 | `models.reply.provider` | string | `""` | — |
 | `models.reply.model` | string | `""` | — |
 | `models.reply.effort` | string | `""` | — |
@@ -88,6 +92,7 @@ pnpm docs:settings
 - `dm` 的 `id` 若形如 `cid…=`（会话 ID，含 `open:cid…=`）会被通道在本地拒绝为 `invalid-target`：会话 ID 指向聊天而不是人，服务端订阅会失败；请改填对端 `userId` 或 `open:<openDingtalkId>`。
 - `mentionOnly` 只在 `group` 目标上生效：群消息在 `targets.rows[].mentionOnly` **或** `reply.requireMentionInGroups` 任一为真时要求已 @ 助理，否则判 `not_addressed`；`at-me` 与 `dm` 恒视为已定向，该开关对它们无效（面板对非 `group` 行禁用开关并给出提示）。
 - `tasks.workspaceRoot` 是**回复器与任务共用的会话工作区根**：非空时使用它（`~` 展开，必须是绝对路径），为空时使用 `<stateDir>/workspaces`；每个会话在其下拥有 `conversation-<sha256(threadKey) 前 16 位>`。它不再表示「每个任务一个子目录」，字段名与默认值保持不变；相对路径会被记录 warning 并回退默认根。
+- `delivery` 是任务成果外发（WS19）的 4 字段开关：`enabled`（默认 `true`）、`maxRecipients`（1–10，默认 5）、`maxFiles`（1–10，默认 5）与 `maxFileBytes`（1 MiB–100 MiB，默认 20 MiB，即 `20971520`）。只有 worker 在最终汇报末尾输出 `whale-delivery` fenced JSON 清单时才生效：无清单的任务**零动作**，任务成功也不会向任何人发送。清单中的文件必须在任务工作区内，数量与单文件大小受上述上限约束；任务批准即视为对清单收件人与文件的授权，执行成功后由 `deliver` effect 自动经 dws 发送。发送失败、结果未确认或文件已不存在都会在任务详情里可见，但**不改变任务状态**；`unknown` 永不重发。WS19 不新增管理路由，`GET tasks/:id` 的 `delivery` 只是既有路由的响应字段。详见 `docs/003-execution.md` 与 `docs/009-dws-protocol.md`。
 - `models.reply` 与 `models.worker` 的 `provider`、`model`、`effort` 为空字符串时表示使用 DSH 默认值。
 - `knowledge.servers` 的每个元素是一台本地知识库 MCP 服务器，最多 **3** 台（`LIMITS.knowledge.maxServers`；0 台即 no-op）。行结构（**12 个字段**）：`id`（1–32 位 `A-Za-z0-9_-`，行内唯一，重复由 schema 层拒绝为 `400 invalid_settings`）、`name`（1–80）、`enabled`（默认 `true`）、`url`（http(s)，≤2048，空串表示尚未配置）、`auth`（`none` / `header` / `bearer`，默认 `header`）、`authHeader`（1–64，默认 `X-API-Key`）、`apiKey`（≤512，**从不 trim 或改写**）、`tool`（1–80，默认 `query_knowledge`）、`queryArgument`（1–80，默认 `query`）、`extraArguments`（JSON 对象字符串，≤4096，默认 `{}`）、`timeoutMs`（1000–30000，默认 8000）与 `maxFacts`（1–8，默认 5）。行对象同样 strict。
 - `knowledge.enabled` 是总开关：关闭时不查询任何知识库服务器，也不发起连接；`knowledge.servers` 为空时该功能是 no-op。`apiKey` 只随 `GET settings` 返回给本地面板，`GET knowledge` 的状态视图、日志、错误与审计都**不含**它；每次保存还会把含 key 的完整值追加进 `settings_history`（明文 `state.db`），插件没有读取设置历史的 HTTP 路由。详见 `docs/015-knowledge-mcp.md` 与 `docs/013-security.md` §12。
@@ -120,7 +125,7 @@ pnpm docs:settings
 
 语义：
 
-- **启动加载**：每个 block 从表读取 JSON 并用 `SettingsSchema` 校验。缺失的 block 用默认值；损坏、不可读或不再匹配 schema 的行回退默认值并记录健康警告（`SettingsService.warnings()`），启动不失败。`SettingsView.blocks` 永远包含全部 10 个 block。
+- **启动加载**：每个 block 从表读取 JSON 并用 `SettingsSchema` 校验。缺失的 block 用默认值；损坏、不可读或不再匹配 schema 的行回退默认值并记录健康警告（`SettingsService.warnings()`），启动不失败。`SettingsView.blocks` 永远包含全部 11 个 block。
 - **单事务写入**：`SettingsService.update(block, patch, expectedRevision)` 在 `BEGIN IMMEDIATE` 中同时 upsert `settings`、追加 `settings_history`、把 `settings_meta.revision` 加一；任一步失败整体回滚，内存状态不变。
 - **block revision**：每个 block 独立递增，是 `PUT settings/:block` 的乐观并发令牌。`expectedRevision` 与当前值不同即 409 `settings_conflict`，并回传 `actualRevision`。
 - **全局 revision**：`settings_meta.revision` 每次成功写入加一；缺失或低于任一 block revision 时启动会向上修复（健康视图记为 `meta` 警告），不会回退。
@@ -136,7 +141,7 @@ pnpm docs:settings
 | 400  | `invalid_settings`            | 合并后的 block 不满足 `SettingsSchema`；响应带 `issues[]`                 |
 | 400  | `revision_required`           | `PUT settings/:block` 缺少非负整数 `revision`                             |
 | 409  | `settings_conflict`           | block revision 已变化；响应带 `actualRevision`                             |
-| 404  | `unknown_block`               | 路径中的 block 不在 10 个冻结 block 内                                     |
+| 404  | `unknown_block`               | 路径中的 block 不在 11 个冻结 block 内                                     |
 | 404  | `unknown_task` / `unknown_thread` | 记录不存在                                                              |
 | 404  | `missing` 类（如 `unknownTask`） | 记录不存在；响应带 `code` / `values`                                      |
 | 400  | `invalid` 类（如 `invalidWorkspace`、`missingWorkspace`、`invalidTime`） | 调用方可纠正的输入；响应带 `code` / `values` |

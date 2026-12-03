@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -275,6 +275,94 @@ describe('reporting a finished task', () => {
     const text = h.channel.sends[0]?.text ?? ''
     expect(text).toContain('这次没有文字汇报，详情可以在面板里查看。')
     expect(text).not.toContain('whale-task-hidden')
+  })
+
+  it('delivers a succeeded manifest to its explicit group and records the result', async () => {
+    const h = await start()
+    const taskId = await deliverTask(h, { id: 'message-delivery-task' })
+    const task = h.runtime.engine.task(taskId)
+    if (!task) throw new Error('the captured task disappeared')
+    const workspace = h.runtime.taskWorkspace(task).path
+    await mkdir(workspace, { recursive: true })
+    await writeFile(join(workspace, 'report.md'), 'hello')
+    h.executor.result = {
+      outcome: 'succeeded',
+      summary: '已经整理好了。',
+      sessionId: 'session-1',
+      delivery: { recipients: [{ kind: 'group', conversationId: 'cid-1' }], files: ['report.md'] },
+    }
+    http = await serveRuntime(h.runtime)
+    await request(http.baseUrl, `/whale-chan/api/tasks/${taskId}/approve`, jsonBody('POST', {}))
+    await h.runtime.effects.idle()
+
+    const assignmentId = h.runtime.engine.task(taskId)?.assignmentId
+    expect(h.channel.fileSends).toHaveLength(1)
+    expect(h.channel.fileSends[0]).toMatchObject({
+      target: { kind: 'group', conversationId: 'cid-1' },
+      idempotencyKey: `task-deliver:${taskId}:${assignmentId ?? ''}:0:0`,
+    })
+    expect(h.runtime.delivery?.summary(taskId)).toMatchObject({
+      taskId,
+      state: 'done',
+      counts: { sent: 1 },
+    })
+    // The thread report is unchanged by the file path.
+    expect(h.channel.sends).toHaveLength(1)
+    expect(h.channel.sends[0]?.text).toContain('已经整理好了。')
+  })
+
+  it('stages nothing for a task without a manifest', async () => {
+    const h = await start()
+    const taskId = await deliverTask(h, { id: 'message-no-manifest' })
+    http = await serveRuntime(h.runtime)
+    await request(http.baseUrl, `/whale-chan/api/tasks/${taskId}/approve`, jsonBody('POST', {}))
+    await h.runtime.effects.idle()
+
+    expect(h.runtime.engine.task(taskId)?.status).toBe('succeeded')
+    expect(h.runtime.delivery?.summary(taskId)).toBeUndefined()
+    expect(h.channel.fileSends).toEqual([])
+    expect(
+      h.runtime.store.read.audit({ limit: 100 }).items.filter((item) => item.type.startsWith('delivery.')),
+    ).toEqual([])
+  })
+
+  it('keeps a refused manifest visible as a skipped delivery', async () => {
+    const h = await start()
+    h.executor.result = {
+      outcome: 'succeeded',
+      summary: '已经整理好了。',
+      sessionId: 'session-1',
+      deliveryError: 'delivery_invalid_json',
+    }
+    const taskId = await deliverTask(h, { id: 'message-refused-manifest' })
+    http = await serveRuntime(h.runtime)
+    await request(http.baseUrl, `/whale-chan/api/tasks/${taskId}/approve`, jsonBody('POST', {}))
+    await h.runtime.effects.idle()
+
+    expect(h.channel.fileSends).toEqual([])
+    expect(h.runtime.delivery?.summary(taskId)).toMatchObject({
+      state: 'skipped',
+      reason: 'delivery_invalid_json',
+    })
+  })
+
+  it('never delivers a failed run, even when it carried a manifest', async () => {
+    const h = await start()
+    h.executor.result = {
+      outcome: 'failed',
+      summary: '',
+      sessionId: 'session-2',
+      error: 'failed: worker crashed',
+      delivery: { recipients: [{ kind: 'group', conversationId: 'cid-1' }], files: ['report.md'] },
+    }
+    const taskId = await deliverTask(h, { id: 'message-failed-delivery' })
+    http = await serveRuntime(h.runtime)
+    await request(http.baseUrl, `/whale-chan/api/tasks/${taskId}/approve`, jsonBody('POST', {}))
+    await h.runtime.effects.idle()
+
+    expect(h.runtime.engine.task(taskId)?.status).toBe('failed')
+    expect(h.runtime.delivery?.summary(taskId)).toBeUndefined()
+    expect(h.channel.fileSends).toEqual([])
   })
 })
 

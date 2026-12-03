@@ -94,6 +94,42 @@ describe('client i18n', () => {
     }
   })
 
+  it('translates every delivery state, count bucket and stable reason code', () => {
+    const check = (key: string) => {
+      expect(zh[key as keyof typeof zh], `zh:${key}`).toEqual(expect.any(String))
+      expect(en[key as keyof typeof en], `en:${key}`).toEqual(expect.any(String))
+    }
+    for (const state of ['done', 'skipped', 'failed']) check(`tasks.delivery.state.${state}`)
+    for (const bucket of ['sent', 'unknown', 'failed', 'gone', 'skipped']) {
+      check(`tasks.delivery.count.${bucket}`)
+      check(`tasks.delivery.itemState.${bucket}`)
+    }
+    for (const kind of ['user', 'group']) check(`tasks.delivery.kind.${kind}`)
+    for (const code of [
+      'delivery_disabled',
+      'delivery_unsafe_path',
+      'delivery_multiple',
+      'delivery_unterminated',
+      'delivery_invalid_json',
+      'delivery_invalid_shape',
+      'delivery_too_many_recipients',
+      'delivery_too_many_files',
+      'delivery_refused',
+      'delivery_unproven',
+      'send_failed',
+      'file_outside_workspace',
+      'file_missing',
+      'file_not_regular',
+      'file_too_large',
+      'workspace_missing',
+      'recipient_not_found',
+      'recipient_ambiguous',
+      'recipient_unresolved',
+    ]) {
+      check(`tasks.delivery.reason.${code}`)
+    }
+  })
+
   it('uses only keys that exist in both dictionaries', () => {
     const referenced = new Set<string>()
     for (const { text } of sources) {

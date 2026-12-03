@@ -28,6 +28,10 @@ export class DingTalkChannelRuntime implements ChannelRuntime {
     return await this.channel.sendWithReceipt(outbound)
   }
 
+  async sendFile(request: Parameters<ChannelRuntime['sendFile']>[0]): Promise<ChannelSendDetail> {
+    return await this.channel.sendFile(request)
+  }
+
   async probeAuth(): Promise<ChannelAuthState> {
     return await this.channel.probeAuth()
   }

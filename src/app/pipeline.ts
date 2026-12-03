@@ -19,11 +19,13 @@ import type { PromptSource, ResearchPort } from '../brain/index.ts'
 import type { ExecutorLogger, TaskExecutor } from '../executor/index.ts'
 import type { ChannelRuntime } from './channel-runtime.ts'
 import type { KvCounterStore } from './counters.ts'
+import type { DeliveryStore } from './delivery-store.ts'
 import type { Effects } from './effects.ts'
 import type { SettingsService } from './settings.ts'
 import type { Store } from './store.ts'
 import type { BrainModelFactory } from './brain-ports.ts'
 import { ChatEffects, type ChatEffectDeps } from './effects-chat.ts'
+import { DeliveryEffects } from './effects-delivery.ts'
 import { TaskEffects, type TaskEffectDeps } from './effects-task.ts'
 
 export interface PipelineOptions {
@@ -40,6 +42,8 @@ export interface PipelineOptions {
   readonly channel: () => ChannelRuntime | undefined
   readonly channelRunning: () => boolean
   readonly ownerUserId: () => string
+  /** Durable records of every task-result file handoff (WS19). */
+  readonly delivery: DeliveryStore
   readonly lifetime: AbortSignal
   readonly ids: { next(prefix: string): string }
   readonly probe: () => Promise<void>
@@ -54,6 +58,7 @@ export class Pipeline {
   private readonly effects: Effects
   private readonly chat: ChatEffects
   private readonly task: TaskEffects
+  private readonly delivery: DeliveryEffects
 
   constructor(options: PipelineOptions) {
     this.engine = options.engine
@@ -89,12 +94,22 @@ export class Pipeline {
     }
     this.chat = new ChatEffects(shared)
     this.task = new TaskEffects(task)
+    this.delivery = new DeliveryEffects({
+      engine: options.engine,
+      store: options.store,
+      settings: options.settings,
+      delivery: options.delivery,
+      channel: options.channel,
+      clock: options.clock,
+      ...(options.logger === undefined ? {} : { logger: options.logger }),
+    })
   }
 
   /** Register every handler; must run before `Effects.start`. */
   register(): void {
     this.chat.register()
     this.task.register()
+    this.delivery.register(this.effects)
   }
 
   /**

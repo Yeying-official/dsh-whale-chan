@@ -219,6 +219,13 @@
   line-height: 20px;
   overflow-wrap: anywhere;
 }
+.wc-subhead {
+  margin: 16px 0 6px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
 .wc-mono {
   font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   font-size: 12px;

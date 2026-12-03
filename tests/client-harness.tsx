@@ -270,6 +270,7 @@ export function taskDetailFixture(
   extra: Record<string, unknown> = {},
 ): TaskDetail {
   return {
+    ...overrides,
     task: overrides.task ?? taskFixture(),
     approval: overrides.approval === undefined ? approvalFixture() : overrides.approval,
     messages: overrides.messages ?? [messageFixture()],

@@ -35,12 +35,16 @@ import type {
   TargetsView,
   Task as TaskView,
   TaskDetail,
+  TaskDeliveryItemState,
+  TaskDeliveryView,
   TasksPage,
   TaskStatus as SharedTaskStatus,
   ThreadDetail,
   ThreadSummary,
   ThreadsPage,
 } from '../shared/models.ts'
+import type { DeliverySummaryRecord } from './delivery-store.ts'
+import { StoreCorruptionError } from './store-read.ts'
 import type { SettingsService } from './settings.ts'
 import type { Effects } from './effects.ts'
 import type { ChannelPort } from './channel-port.ts'
@@ -67,6 +71,11 @@ export interface ViewContext {
 /** The minimum a state view needs, so WS0 tests can keep passing a stub. */
 export interface StateRuntime {
   info(): RuntimeInfo
+}
+
+/** The read-only delivery lookup a task detail may use. */
+export interface DeliverySummaryReader {
+  summary(taskId: string): DeliverySummaryRecord | undefined
 }
 
 /** Project the live runtime into the frozen `GET state` response. */
@@ -234,17 +243,152 @@ export function tasksView(
   return { items: page.items.map(toTaskView), nextOffset: page.nextOffset }
 }
 
+/**
+ * The wire state of one item.
+ *
+ * A stored `sending` is never provable (the process died before the result was
+ * written) and an unrecognized value cannot be interpreted, so both read as
+ * `unknown`; the union is checked rather than asserted.
+ */
+function deliveryItemState(value: unknown): TaskDeliveryItemState {
+  switch (value) {
+    case 'sent':
+      return 'sent'
+    case 'unknown':
+      return 'unknown'
+    case 'failed':
+      return 'failed'
+    case 'gone':
+      return 'gone'
+    case 'skipped':
+      return 'skipped'
+    case 'sending':
+      return 'unknown'
+    default:
+      return 'unknown'
+  }
+}
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isDeliveryState(value: unknown): value is TaskDeliveryView['state'] {
+  return value === 'done' || value === 'skipped' || value === 'failed'
+}
+
+function isRecipientKind(value: unknown): value is 'user' | 'group' {
+  return value === 'user' || value === 'group'
+}
+
+/**
+ * Whether a stored row has the shape the wire view needs.
+ *
+ * A row can be valid JSON and still be unusable: `{"state":"done"}` parses, but
+ * has no `recipients`/`files`/`items`/`counts`, and mapping it would throw a
+ * `TypeError` inside `GET tasks/:id`. Every field the projection reads is
+ * checked here, so a damaged row degrades to `delivery: null` instead of 500.
+ */
+function isDeliverySummary(value: unknown): value is DeliverySummaryRecord {
+  if (!isRecordValue(value)) return false
+  if (!isDeliveryState(value['state'])) return false
+  if (value['reason'] !== undefined && typeof value['reason'] !== 'string') return false
+  const recipients = value['recipients']
+  if (
+    !Array.isArray(recipients) ||
+    !recipients.every(
+      (recipient) =>
+        isRecordValue(recipient) && isRecipientKind(recipient['kind']) && typeof recipient['label'] === 'string',
+    )
+  ) {
+    return false
+  }
+  const files = value['files']
+  if (!Array.isArray(files) || !files.every((file) => typeof file === 'string')) return false
+  const items = value['items']
+  if (
+    !Array.isArray(items) ||
+    !items.every((item) => {
+      if (!isRecordValue(item)) return false
+      if (typeof item['recipient'] !== 'string') return false
+      if (!isRecipientKind(item['kind'])) return false
+      if (typeof item['file'] !== 'string') return false
+      if (typeof item['state'] !== 'string') return false
+      return item['error'] === undefined || typeof item['error'] === 'string'
+    })
+  ) {
+    return false
+  }
+  const counts = value['counts']
+  if (!isRecordValue(counts)) return false
+  for (const key of ['sent', 'unknown', 'failed', 'gone', 'skipped'] as const) {
+    if (typeof counts[key] !== 'number' || !Number.isFinite(counts[key])) return false
+  }
+  for (const key of ['startedAt', 'finishedAt'] as const) {
+    if (value[key] !== undefined && typeof value[key] !== 'string') return false
+  }
+  return true
+}
+
+/**
+ * Project one stored delivery summary onto the wire.
+ *
+ * The summary is host-owned data, but the projection still normalizes the item
+ * vocabulary: a legacy or hand-written `sending` can never reach the panel,
+ * because the panel's contract has no such state and reading it as `unknown` is
+ * the safe interpretation.
+ */
+function toDeliveryView(summary: DeliverySummaryRecord): TaskDeliveryView {
+  return {
+    state: summary.state,
+    ...(summary.reason === undefined ? {} : { reason: summary.reason }),
+    counts: { ...summary.counts },
+    recipients: summary.recipients.map((recipient) => ({ kind: recipient.kind, label: recipient.label })),
+    files: [...summary.files],
+    items: summary.items.map((item) => ({
+      recipient: item.recipient,
+      kind: item.kind,
+      file: item.file,
+      state: deliveryItemState(item.state),
+      ...(item.error === undefined ? {} : { error: item.error }),
+    })),
+    ...(summary.startedAt === undefined ? {} : { startedAt: summary.startedAt }),
+    ...(summary.finishedAt === undefined ? {} : { finishedAt: summary.finishedAt }),
+  }
+}
+
 /** One task with its approval and the latest messages of its thread. */
-export function taskDetailView(store: Store, id: string): TaskDetail | undefined {
+export function taskDetailView(store: Store, id: string, delivery?: DeliverySummaryReader): TaskDetail | undefined {
   const task = store.tasks.get(id)
   if (!task) return undefined
   const approval = store.approvals.byTaskId(id)
   const messages = store.read.threadMessages(task.threadKey, { limit: 50 })
+  const summary = deliverySummary(delivery, id)
   return {
     task: toTaskView(task),
     approval: approval === undefined ? null : toApprovalView(approval),
     messages: messages.items.map(toMessageView),
+    delivery: summary === undefined ? null : toDeliveryView(summary),
   }
+}
+
+/**
+ * Read one delivery record without failing the task detail.
+ *
+ * A delivery row is auxiliary: a corrupt row (unreadable JSON) or a valid-JSON
+ * row with the wrong shape must degrade to "no record shown", never turn
+ * `GET tasks/:id` into a 500. Any other error still propagates.
+ */
+function deliverySummary(delivery: DeliverySummaryReader | undefined, id: string): DeliverySummaryRecord | undefined {
+  if (delivery === undefined) return undefined
+  let value: unknown
+  try {
+    value = delivery.summary(id)
+  } catch (error) {
+    if (error instanceof StoreCorruptionError) return undefined
+    throw error
+  }
+  return isDeliverySummary(value) ? value : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

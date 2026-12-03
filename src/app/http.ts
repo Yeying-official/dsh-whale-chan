@@ -43,6 +43,7 @@ import {
   threadsView,
   toApprovalView,
   toTaskView,
+  type DeliverySummaryReader,
 } from './views.ts'
 
 const JSON_HEADERS = {
@@ -75,6 +76,8 @@ export interface HttpDeps {
   readonly clock: Runtime['clock']
   /** Absent in WS5a: discovery and validation answer 503. */
   readonly channel?: ChannelPort
+  /** Optional delivery records for `GET tasks/:id`; absent means no record is shown. */
+  readonly delivery?: DeliverySummaryReader
   /** Absent only in a hand-built test router: the knowledge routes answer 503. */
   readonly knowledge?: KnowledgeGateway
 }
@@ -569,7 +572,7 @@ async function route(
 
   if (segments[0] === 'tasks' && segments.length === 2) {
     if (!methodAllowed(request, response, 'GET')) return
-    const detail = taskDetailView(deps.store, decodeParam(segments[1] as string))
+    const detail = taskDetailView(deps.store, decodeParam(segments[1] as string), deps.delivery)
     if (!detail) throw new HttpError(404, 'unknown_task', 'Unknown task')
     sendJson(response, 200, detail)
     return
@@ -692,6 +695,9 @@ export function httpDeps(runtime: Runtime): HttpDeps {
     },
     get channel() {
       return runtime.channel
+    },
+    get delivery() {
+      return runtime.delivery
     },
     get knowledge() {
       return runtime.knowledge

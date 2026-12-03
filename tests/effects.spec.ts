@@ -31,6 +31,98 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe('effects queue', () => {
+  it('reclaims a running row left by a crashed process on the first start', async () => {
+    const effects = new Effects(store, { now: () => 1_000_000 })
+    const seen: string[] = []
+    let observedAttempts = -1
+    effects.handle('job', (_payload, key) => {
+      seen.push(key)
+      const row = store.db.prepare("SELECT attempts FROM effects WHERE kind = 'job' AND key = ?").get(key)
+      observedAttempts = Number(row?.['attempts'])
+    })
+    effects.enqueue('job', 'crashed', {})
+    // Simulate a previous process that claimed the row and died mid-attempt.
+    store.db.prepare("UPDATE effects SET state = 'running', attempts = 0 WHERE kind = 'job' AND key = 'crashed'").run()
+
+    effects.start({ concurrency: 1 })
+    await effects.idle()
+
+    expect(seen).toEqual(['crashed'])
+    // The crash charges one attempt before the row runs again.
+    expect(observedAttempts).toBe(1)
+    expect(effects.pending()).toEqual([])
+  })
+
+  it('retires a reclaimed row whose crash already used the last attempt', async () => {
+    const effects = new Effects(store, { now: () => 1_000_000 })
+    const seen: string[] = []
+    effects.handle(
+      'job',
+      (_payload, key) => {
+        seen.push(key)
+      },
+      { maxAttempts: 2 },
+    )
+    effects.enqueue('job', 'doomed', {})
+    // One attempt is already spent by the crash; the reclaim charges the second.
+    store.db.prepare("UPDATE effects SET state = 'running', attempts = 1 WHERE kind = 'job' AND key = 'doomed'").run()
+
+    effects.start({ concurrency: 1 })
+    await effects.idle()
+
+    expect(seen).toEqual([])
+    expect(effects.pending()).toEqual([])
+    expect(effects.dead()).toEqual([
+      expect.objectContaining({ kind: 'job', key: 'doomed', state: 'dead', attempts: 2 }),
+    ])
+  })
+
+  it('does not reclaim running rows on a later start after a drain', async () => {
+    const effects = new Effects(store, { now: () => 1_000_000 })
+    const seen: string[] = []
+    effects.handle('job', (_payload, key) => {
+      seen.push(key)
+    })
+    effects.start({ concurrency: 1 })
+    await effects.idle()
+    await effects.drain()
+
+    // A row that appears `running` after the instance already started belongs
+    // to this live process; a resume must not steal it.
+    effects.enqueue('job', 'live', {})
+    store.db.prepare("UPDATE effects SET state = 'running' WHERE kind = 'job' AND key = 'live'").run()
+    effects.start({ concurrency: 1 })
+    await effects.idle()
+
+    expect(seen).toEqual([])
+    expect(effects.pending()).toEqual([expect.objectContaining({ kind: 'job', key: 'live', state: 'running' })])
+  })
+
+  it('honours a custom Later delay instead of the one-second default', async () => {
+    let now = 1_000_000
+    const effects = new Effects(store, { now: () => now })
+    let calls = 0
+    effects.handle('job', async () => {
+      calls += 1
+      if (calls === 1) throw new Later('wait for a slow dependency', 30_000)
+    })
+    effects.enqueue('job', 'slow', {})
+    effects.start({ concurrency: 1 })
+    await effects.idle()
+
+    expect(calls).toBe(1)
+    expect(effects.pending()[0]?.dueAt).toBe(now + 30_000)
+
+    now += 1_000
+    await effects.idle()
+    expect(calls).toBe(1)
+
+    now += 29_000
+    await effects.idle()
+    expect(calls).toBe(2)
+    expect(effects.pending()).toEqual([])
+  })
+
   it('runs due effects in due order and waits for start', async () => {
     let now = 1_000_000
     const effects = new Effects(store, { now: () => now })

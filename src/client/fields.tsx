@@ -5,7 +5,7 @@ import type { BadgeTone } from './controls.tsx'
 import { usePanel } from './provider.tsx'
 import { FIELDS, fieldsOf } from '../shared/fields.ts'
 import type { ApiIssue } from './api.ts'
-import type { FieldSpec } from '../shared/fields.ts'
+import type { FieldSpec, FieldUnit } from '../shared/fields.ts'
 import type { ChannelTargetHealthView } from '../shared/models.ts'
 import type { SettingsBlock } from '../shared/settings.ts'
 import { APPROVAL_MODES } from '../shared/limits.ts'
@@ -702,7 +702,7 @@ export function RegistryField({ spec, value, error, note, wide, disabled, onChan
   const label = t(spec.labelKey as Parameters<typeof t>[0])
   const hint = t(spec.hintKey as Parameters<typeof t>[0])
   const id = fieldDomId(spec.block, spec.path)
-  const unit = spec.unit ? t(`settings.unit.${spec.unit}` as 'settings.unit.seconds') : undefined
+  const unit = spec.unit ? t(`settings.unit.${spec.unit}` as `settings.unit.${FieldUnit}`) : undefined
   const className = wide ? 'wc-field-wide' : undefined
   const optionLabel = (option: string) => {
     const key = `settings.enum.${spec.path}.${option}` as 'settings.enum.language.auto'

@@ -19,6 +19,7 @@ import type { TargetKind } from '../../src/shared/limits.ts'
 import type { TargetCandidate, TargetDraft, TargetValidation } from '../../src/shared/models.ts'
 import type {
   ChannelAuthState,
+  ChannelFileRequest,
   ChannelHealthState,
   ChannelRuntime,
   ChannelSendDetail,
@@ -63,6 +64,7 @@ export class ManualTimers implements RuntimeTimers {
 export interface FakeChannelOptions {
   readonly auth?: Partial<ChannelAuthState>
   readonly sendResults?: readonly ChannelSendDetail[]
+  readonly fileSendResults?: readonly ChannelSendDetail[]
 }
 
 export class FakeChannel implements ChannelRuntime {
@@ -74,10 +76,17 @@ export class FakeChannel implements ChannelRuntime {
   readonly discoveries: { kind: TargetKind; query?: string }[] = []
   readonly validations: TargetDraft[] = []
   readonly sentResults: ChannelSendDetail[] = []
+  readonly fileSends: ChannelFileRequest[] = []
+  readonly sentFileResults: ChannelSendDetail[] = []
   readonly startErrors: Error[] = []
   auth: ChannelAuthState
   startError: Error | undefined
   sendResults: ChannelSendDetail[]
+  fileSendResults: ChannelSendDetail[]
+  /** Candidates `discover` answers with; a test scripts a name resolution here. */
+  discoveryResults: TargetCandidate[] = []
+  /** When set, `discover` rejects with it (a broken directory). */
+  discoveryError: Error | undefined
   healthTargets: ChannelHealthState['targets'] = []
 
   constructor(options: FakeChannelOptions = {}) {
@@ -90,6 +99,7 @@ export class FakeChannel implements ChannelRuntime {
       ...options.auth,
     }
     this.sendResults = [...(options.sendResults ?? [])]
+    this.fileSendResults = [...(options.fileSendResults ?? [])]
   }
 
   async start(sink: (message: InboundMessage) => void): Promise<ChannelHealthState> {
@@ -116,13 +126,21 @@ export class FakeChannel implements ChannelRuntime {
     return result
   }
 
+  async sendFile(request: ChannelFileRequest): Promise<ChannelSendDetail> {
+    this.fileSends.push(request)
+    const result = this.fileSendResults.shift() ?? { result: 'sent', receipt: `file-${this.fileSends.length}` }
+    this.sentFileResults.push(result)
+    return result
+  }
+
   async probeAuth(): Promise<ChannelAuthState> {
     return { ...this.auth }
   }
 
   async discover(kind: TargetKind, query?: string): Promise<readonly TargetCandidate[]> {
     this.discoveries.push(query === undefined ? { kind } : { kind, query })
-    return []
+    if (this.discoveryError !== undefined) throw this.discoveryError
+    return this.discoveryResults
   }
 
   async validate(target: TargetDraft): Promise<TargetValidation> {

@@ -26,6 +26,7 @@ export const SETTINGS_BLOCKS = [
   'research',
   'knowledge',
   'tasks',
+  'delivery',
   'models',
   'dws',
   'advanced',
@@ -230,6 +231,34 @@ export const TasksSchema = z
   })
   .strict()
 
+/**
+ * Bounds of one task-result delivery (WS19).
+ *
+ * `maxRecipients` and `maxFiles` are enforced by `parseDeliveryManifest` on the
+ * manifest a worker appends to its report. The send path (`effects-delivery`)
+ * reads `enabled` and `maxFileBytes` before it touches a file. Every key has a
+ * default, so a block persisted before this one existed still parses without a
+ * migration.
+ */
+export const DeliverySchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    maxRecipients: z
+      .number()
+      .int()
+      .min(LIMITS.delivery.maxRecipients.min)
+      .max(LIMITS.delivery.maxRecipients.max)
+      .default(5),
+    maxFiles: z.number().int().min(LIMITS.delivery.maxFiles.min).max(LIMITS.delivery.maxFiles.max).default(5),
+    maxFileBytes: z
+      .number()
+      .int()
+      .min(LIMITS.delivery.maxFileBytes.min)
+      .max(LIMITS.delivery.maxFileBytes.max)
+      .default(20_971_520),
+  })
+  .strict()
+
 export const ModelRouteSchema = z
   .object({
     provider: z.string().trim().default(''),
@@ -289,6 +318,9 @@ export const SettingsSchema = z
     research: ResearchSchema.default(ResearchSchema.parse({})),
     knowledge: KnowledgeSchema.default(KnowledgeSchema.parse({})),
     tasks: TasksSchema.default(TasksSchema.parse({})),
+    // A block persisted before WS19 has no `delivery` row; the default block
+    // parses into place without a migration.
+    delivery: DeliverySchema.default(DeliverySchema.parse({})),
     models: ModelsSchema.default(ModelsSchema.parse({})),
     dws: DwsSchema.default(DwsSchema.parse({})),
     advanced: AdvancedSchema.default(AdvancedSchema.parse({})),
@@ -303,6 +335,7 @@ export type ReplySettings = z.infer<typeof ReplySchema>
 export type ResearchSettings = z.infer<typeof ResearchSchema>
 export type KnowledgeSettings = z.infer<typeof KnowledgeSchema>
 export type TaskSettings = z.infer<typeof TasksSchema>
+export type DeliverySettings = z.infer<typeof DeliverySchema>
 export type ModelRoute = z.infer<typeof ModelRouteSchema>
 export type DwsSettings = z.infer<typeof DwsSchema>
 export type AdvancedSettings = z.infer<typeof AdvancedSchema>

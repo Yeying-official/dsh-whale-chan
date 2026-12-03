@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { gateReply, isQuietHour } from '../src/brain/policy.ts'
+import { approvalModeFor, findTargetRow, gateReply, isQuietHour } from '../src/brain/policy.ts'
 import type { GateInput } from '../src/brain/types.ts'
 import type { Settings } from '../src/shared/settings.ts'
 import { makeGateInput, makeSettings, makeTarget, localTime, settingsWithTarget } from './fixtures/brain.ts'
@@ -222,6 +222,92 @@ describe('gateReply', () => {
       act: false,
       reason: 'sender_blocked',
     })
+  })
+})
+
+describe('findTargetRow', () => {
+  function threeRows(): Settings {
+    return makeSettings({
+      targets: {
+        rows: [
+          makeTarget({ kind: 'at-me', id: 'at-me-1', approvalMode: 'auto-approve' }),
+          makeTarget({ kind: 'group', id: 'cid-1', approvalMode: 'auto-reject' }),
+          makeTarget({ kind: 'dm', id: 'target-dm' }),
+        ],
+      },
+    })
+  }
+
+  it('governs an at-me event with the global at-me row', () => {
+    const found = findTargetRow(threeRows(), {
+      messageKind: 'at-me',
+      threadKey: 'group:cid-1',
+      targetId: 'at-me-1',
+    })
+    expect(found?.id).toBe('at-me-1')
+  })
+
+  it('governs an ordinary group message with the conversation row', () => {
+    const found = findTargetRow(threeRows(), {
+      messageKind: 'group',
+      threadKey: 'group:cid-1',
+      targetId: 'at-me-1',
+    })
+    expect(found?.id).toBe('cid-1')
+  })
+
+  it('falls back to the row that created the thread', () => {
+    const found = findTargetRow(threeRows(), {
+      messageKind: 'dm',
+      threadKey: 'dm:user-9',
+      targetId: 'target-dm',
+    })
+    expect(found?.id).toBe('target-dm')
+  })
+
+  it('returns undefined when no row matches', () => {
+    expect(
+      findTargetRow(threeRows(), { messageKind: 'group', threadKey: 'group:cid-9', targetId: 'target-missing' }),
+    ).toBeUndefined()
+    expect(
+      findTargetRow(makeSettings(), { messageKind: 'dm', threadKey: 'dm:user-9', targetId: 'target-1' }),
+    ).toBeUndefined()
+  })
+})
+
+describe('approvalModeFor', () => {
+  it('returns the mode of the row that governs the conversation', () => {
+    const settings = makeSettings({
+      targets: {
+        rows: [
+          makeTarget({ kind: 'at-me', id: 'at-me-1', approvalMode: 'auto-approve' }),
+          makeTarget({ kind: 'group', id: 'cid-1', approvalMode: 'auto-reject' }),
+        ],
+      },
+    })
+    // The group message is governed by the conversation row, not by the at-me
+    // row that happened to create the thread.
+    expect(approvalModeFor(settings, { messageKind: 'group', threadKey: 'group:cid-1', targetId: 'at-me-1' })).toBe(
+      'auto-reject',
+    )
+    expect(approvalModeFor(settings, { messageKind: 'at-me', threadKey: 'group:cid-1', targetId: 'at-me-1' })).toBe(
+      'auto-approve',
+    )
+  })
+
+  it('falls back to manual when no row matches', () => {
+    expect(approvalModeFor(makeSettings(), { messageKind: 'dm', threadKey: 'dm:user-9', targetId: 'target-1' })).toBe(
+      'manual',
+    )
+  })
+
+  it('does not change the reply gate', () => {
+    // Approval mode is task authority only: a target that auto-approves tasks
+    // still gates its replies exactly like a manual one.
+    const auto = settingsWithTarget({}, { approvalMode: 'auto-approve' })
+    expect(gateReply(makeGateInput({ settings: auto }))).toEqual({ act: true, mode: 'auto', reason: 'allowed' })
+    const rejecting = settingsWithTarget({}, { approvalMode: 'auto-reject' })
+    expect(gateReply(makeGateInput({ settings: rejecting }))).toEqual({ act: true, mode: 'auto', reason: 'allowed' })
   })
 })
 

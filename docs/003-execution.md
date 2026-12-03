@@ -1,6 +1,6 @@
 # 003 执行
 
-> 当前状态：WS1 已实现领域与持久化侧（`src/core`、`src/app`）；WS4 在其上实现真正的执行器：一个已批准的任务对应一个 DSH worker 会话（`src/executor`）；WS5b 完成组合根：批准后 `launch` 真正执行，成功结果以 follow-up 消息回到原会话。本文描述领域已经保证的生命周期、批准门与事务边界，以及执行器必须遵守的契约。
+> 当前状态：WS1 已实现领域与持久化侧（`src/core`、`src/app`）；WS4 在其上实现真正的执行器：一个已批准的任务对应一个 DSH worker 会话（`src/executor`）；WS5b 完成组合根：批准后 `launch` 真正执行，成功结果以 follow-up 消息回到原会话；WS18 增加目标级审批模式（`auto-approve` / `auto-reject`），由 `decide` effect 在捕获后调用与 HTTP 批准相同的领域命令。本文描述领域已经保证的生命周期、批准门与事务边界，以及执行器必须遵守的契约。
 
 ## 1. 任务生命周期
 
@@ -20,7 +20,7 @@ awaiting-approval ──────────> approved ───────
 ```
 
 - 创建：`classify(decisionId, { intent: 'task', task, approvalTtlMs })` 在**同一事务**写入 Task、Approval 和 Decision 链接，并把 Thread 的 `tasks` 计数加一。缺少任务标题或正数 TTL 时抛 `UserError` 并完整回滚。
-- 推进：只有人（`by: 'owner'`）可以批准或拒绝；只有执行器可以通过 `assignmentStarted` / `assignmentEnded` 推进运行态。
+- 推进：默认只有人（`by: 'owner'`）可以批准或拒绝；WS18 起，目标行显式选择 `auto-approve` / `auto-reject` 时，`decide` effect 以 `by: 'approval-mode'` 在捕获后调用**同一个**领域命令（§2.1）。只有执行器可以通过 `assignmentStarted` / `assignmentEnded` 推进运行态。
 - 终止：终态任务不在 `openTasks()` 中，也不能被取消、批准或再次启动。
 - 重试：只有 `failed` 可以重试，且重试是**新的派工**而不是复活旧派工（§8.1）；`cancelled` 不会被自动重试。
 
@@ -41,7 +41,21 @@ awaiting-approval ──────────> approved ───────
 
 因此不存在「任务已批准但没有授权记录」或「已批准但无处运行」的中间态。拒绝只写 Approval 与 Task，不产生 Assignment。
 
+接受的 `by` 只有 `owner`（面板/HTTP 路由）与 `approval-mode`（目标行自动模式），领域据此写 `Approval.decidedBy`；HTTP 批准路由仍固定传 `owner`，所以既有审计与行为不变。
+
 执行器在**创建会话之前**再检查一次：`approval.status === 'approved'`、`task.status === 'approved'` 且 `approval.taskId === task.id`，任何一条不成立就抛 `UserError('notApproved')` 并且**不建工作区、不建会话**。这是本层的 fail-closed 点，它防的是「派工记录被绕过或错配」而不是替代领域校验：领域仍是唯一可以写批准状态的模块。
+
+### 2.1 自动裁决（WS18，`decide` effect）
+
+目标行 `approvalMode` 非 `manual` 时，`ChatEffects.classify` 在任务创建成功后解析模式并 enqueue `decide`（payload `{taskId, approvalMode}`），随后由 `TaskEffects.decide` 执行：
+
+1. **顺序**：`classify` 先在同一个决策步骤里写完 Task + `pending` Approval + `task_captured` 通知，再 enqueue `decide`；`decide` 提交批准后才 enqueue `launch`。三步都是“命令提交后入队”，崩溃后按持久 effect 恢复。
+2. **模式来自捕获时**：`approvalMode` 随 payload 固化。之后改设置、甚至删掉目标行，都不会改变这次裁决；重试同一 effect 也按捕获时的模式。
+3. **守卫与幂等**：只处理仍为 `awaiting-approval` 的任务；人已经批准/拒绝/取消的任务被静默跳过，不产生第二条通知。重复执行 `decide` 不会重复批准或重复派工（第二次读到的任务已不是 `awaiting-approval`）。
+4. **`auto-approve`**：取 `TaskEffectDeps.workspaceFor(task)` 解析出的会话工作区，调用 `engine.approveTask({ by: 'approval-mode', at, workspace, note })`，再 enqueue `launch`（`{assignmentId, workspace}`）——与 HTTP `POST tasks/:id/approve` 的提交后行为完全一致，因此工作区、权限预设、并发上限与执行器检查都相同。
+5. **`auto-reject`**：调用 `engine.rejectTask({ by: 'approval-mode', at, note })`，只写 Approval 与 Task，不产生 Assignment，不 enqueue `launch`。
+6. **失败语义**：过期（`approvalExpired`，任务保持等待，交给过期扫描）等 `UserError` 变成一条 `task_decision_refused` 通知（payload 带 `taskId` 与稳定 `reason`），**不重试**；非 `UserError` 继续抛出，交给 effect 队列按退避重试。
+7. **审计**：`approvals.decided_by = 'approval-mode'` 是机器可读信号；审计页的 actor 仍映射为 `owner`（既有 `views.ts` 规则），不区分自动与人工。
 
 ## 3. Assignment
 
@@ -169,9 +183,11 @@ HTTP `POST tasks/:id/retry` 在命令提交后 `effects.enqueue('launch', taskId
 任务结果的完整链路：
 
 ```text
-classify(task) → Task + Approval(awaiting)
-      │  人在面板批准（POST tasks/:id/approve）
-      ▼
+classify(task) → Task + Approval(awaiting) + effects.enqueue('decide')   （仅非 manual 目标）
+      │
+      ├─ 人在面板批准（POST tasks/:id/approve）──────────┐
+      └─ decide：approveTask({ by: 'approval-mode' }) ───┤  （同一领域命令、同一会话工作区）
+                                                         ▼
 approved + Assignment(pending) + effects.enqueue('launch', taskId)
       │  launch handler：重查 task/approval/assignment，取 Assignment.workspace
       ▼
@@ -186,6 +202,8 @@ Outbound(pending) ──► effects.enqueue('send', outboundId) ──► channe
       │
       └─ sent → outboundSent(id, receipt)；unknown/failed → 对应终态 + notice，绝不自动重发
 ```
+
+`decide` 与 HTTP 批准只在“谁触发”上不同：两者都调用同一个 `approveTask`，都进同一个 `launch`，`auto-reject` 则只调用 `rejectTask`、不产生派工。自动批准被拒绝时（过期、已决定、workspace 无法解析）只写通知，不会留下半批准的派工。
 
 关键约束：
 

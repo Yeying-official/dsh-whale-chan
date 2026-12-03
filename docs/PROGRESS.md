@@ -41,7 +41,7 @@
 | `main` HEAD | `d3fc481`（v0.7.0 `--no-ff` 合并提交，`chore(merge): ws17 local knowledge mcp`）；WS18 集成提交 `36b6a19` 尚未合并，`main` 未前进                                                                                 |
 | 发布分支    | `docs/ws18`（基线 `36b6a19`，记录最终文档与发布坐标）；WS18-A/B/C 集成提交 `9187fb0`/`e4f3fe4`/`36b6a19`；合并坐标待回填                                                                                          |
 | 版本        | `0.8.0`（`package.json`、`PLUGIN_VERSION`、`check-pack` 三处一致）                                                                                                                                                |
-| 管理 API    | **24 条**（本版不加路由）；设置 **60 字段 / 10 block**（`targets.rows[].approvalMode` 是行内字段，不新增叶子字段）；schema 仍 2                                                                                   |
+| 管理 API    | **24 条**（本版不加路由）；设置 **60 字段 / 10 block**（`targets.rows[].approvalMode` 是行内字段，不新增叶子字段）；schema 仍 2；locale 中英各 **649** 个顶层 key（较 v0.7.0 的 643 增加 6）                      |
 | 全量测试    | **70 files（69 passed + 1 skipped）/ 1048 passed / 3 skipped**（本分支门禁实跑；基线 v0.7.0 为 70 files / 1021 passed / 3 skipped，本版 +27 passed、文件数不变）                                                  |
 | 打包        | `16 artifacts`，icon 711 bytes（与 v0.7.0 相同）                                                                                                                                                                  |
 | 真机        | **v0.8.0 未做真机验收**：自聊单与自动审批都没有真实账号证据，也没有在运行中的 DSH 桌面端重载插件复核；v0.7.0 知识库已定向验活（真实 OntoRAG）、in-DSH 面板未复核；v0.5.0 订阅/单聊与 v0.6.0 回复预算/重试仍未验收 |

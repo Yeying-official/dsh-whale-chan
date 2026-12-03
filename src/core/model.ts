@@ -154,6 +154,12 @@ export interface Task {
   readonly updatedAt: IsoTime
 }
 
+/**
+ * Who made an approval decision: the owner in the panel, or the target row's
+ * `approvalMode` acting automatically right after capture.
+ */
+export type ApprovalActor = 'owner' | 'approval-mode'
+
 /** A person's explicit authorization for one task. */
 export interface Approval {
   readonly id: string
@@ -162,7 +168,7 @@ export interface Approval {
   readonly requestedAt: IsoTime
   readonly expiresAt: IsoTime
   readonly decidedAt: IsoTime | null
-  readonly decidedBy: 'owner' | null
+  readonly decidedBy: ApprovalActor | null
   readonly note: string | null
 }
 

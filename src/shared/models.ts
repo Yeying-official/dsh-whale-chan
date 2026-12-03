@@ -188,8 +188,25 @@ export interface TaskDeliveryView {
   /** Stable code explaining a skip or a whole-run failure. */
   readonly reason?: string
   readonly counts: TaskDeliveryCountsView
+  /**
+   * Recipients this run handled.
+   *
+   * A run that reached resolution lists the recipients actually resolved to an
+   * address, including a run that later ends `failed` because items failed. A
+   * whole-run skip or a failure before any upload lists the safely screened
+   * offered recipients instead, which may still be unresolved names; a refused
+   * manifest lists none.
+   */
   readonly recipients: readonly { readonly kind: 'user' | 'group'; readonly label: string }[]
-  /** Workspace-relative file names, as the worker's manifest listed them. */
+  /**
+   * Workspace-relative files this run handled.
+   *
+   * A run that reached sending lists the canonical relative paths it attempted,
+   * de-duplicated by real file. A whole-run skip or a failure before any upload
+   * lists the safely screened offered files instead, which are relative but may
+   * not have been realpath-validated or de-duplicated yet; a refused manifest
+   * lists none.
+   */
   readonly files: readonly string[]
   readonly items: readonly TaskDeliveryItemView[]
   readonly startedAt?: string

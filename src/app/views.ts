@@ -243,9 +243,91 @@ export function tasksView(
   return { items: page.items.map(toTaskView), nextOffset: page.nextOffset }
 }
 
-/** The wire state of one item; a stored `sending` is never provable. */
-function deliveryItemState(value: string): TaskDeliveryItemState {
-  return value === 'sending' ? 'unknown' : (value as TaskDeliveryItemState)
+/**
+ * The wire state of one item.
+ *
+ * A stored `sending` is never provable (the process died before the result was
+ * written) and an unrecognized value cannot be interpreted, so both read as
+ * `unknown`; the union is checked rather than asserted.
+ */
+function deliveryItemState(value: unknown): TaskDeliveryItemState {
+  switch (value) {
+    case 'sent':
+      return 'sent'
+    case 'unknown':
+      return 'unknown'
+    case 'failed':
+      return 'failed'
+    case 'gone':
+      return 'gone'
+    case 'skipped':
+      return 'skipped'
+    case 'sending':
+      return 'unknown'
+    default:
+      return 'unknown'
+  }
+}
+
+function isRecordValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isDeliveryState(value: unknown): value is TaskDeliveryView['state'] {
+  return value === 'done' || value === 'skipped' || value === 'failed'
+}
+
+function isRecipientKind(value: unknown): value is 'user' | 'group' {
+  return value === 'user' || value === 'group'
+}
+
+/**
+ * Whether a stored row has the shape the wire view needs.
+ *
+ * A row can be valid JSON and still be unusable: `{"state":"done"}` parses, but
+ * has no `recipients`/`files`/`items`/`counts`, and mapping it would throw a
+ * `TypeError` inside `GET tasks/:id`. Every field the projection reads is
+ * checked here, so a damaged row degrades to `delivery: null` instead of 500.
+ */
+function isDeliverySummary(value: unknown): value is DeliverySummaryRecord {
+  if (!isRecordValue(value)) return false
+  if (!isDeliveryState(value['state'])) return false
+  if (value['reason'] !== undefined && typeof value['reason'] !== 'string') return false
+  const recipients = value['recipients']
+  if (
+    !Array.isArray(recipients) ||
+    !recipients.every(
+      (recipient) =>
+        isRecordValue(recipient) && isRecipientKind(recipient['kind']) && typeof recipient['label'] === 'string',
+    )
+  ) {
+    return false
+  }
+  const files = value['files']
+  if (!Array.isArray(files) || !files.every((file) => typeof file === 'string')) return false
+  const items = value['items']
+  if (
+    !Array.isArray(items) ||
+    !items.every((item) => {
+      if (!isRecordValue(item)) return false
+      if (typeof item['recipient'] !== 'string') return false
+      if (!isRecipientKind(item['kind'])) return false
+      if (typeof item['file'] !== 'string') return false
+      if (typeof item['state'] !== 'string') return false
+      return item['error'] === undefined || typeof item['error'] === 'string'
+    })
+  ) {
+    return false
+  }
+  const counts = value['counts']
+  if (!isRecordValue(counts)) return false
+  for (const key of ['sent', 'unknown', 'failed', 'gone', 'skipped'] as const) {
+    if (typeof counts[key] !== 'number' || !Number.isFinite(counts[key])) return false
+  }
+  for (const key of ['startedAt', 'finishedAt'] as const) {
+    if (value[key] !== undefined && typeof value[key] !== 'string') return false
+  }
+  return true
 }
 
 /**
@@ -293,17 +375,20 @@ export function taskDetailView(store: Store, id: string, delivery?: DeliverySumm
 /**
  * Read one delivery record without failing the task detail.
  *
- * A delivery row is auxiliary: a corrupt one must degrade to "no record shown",
- * never turn `GET tasks/:id` into a 500. Any other error still propagates.
+ * A delivery row is auxiliary: a corrupt row (unreadable JSON) or a valid-JSON
+ * row with the wrong shape must degrade to "no record shown", never turn
+ * `GET tasks/:id` into a 500. Any other error still propagates.
  */
 function deliverySummary(delivery: DeliverySummaryReader | undefined, id: string): DeliverySummaryRecord | undefined {
   if (delivery === undefined) return undefined
+  let value: unknown
   try {
-    return delivery.summary(id)
+    value = delivery.summary(id)
   } catch (error) {
     if (error instanceof StoreCorruptionError) return undefined
     throw error
   }
+  return isDeliverySummary(value) ? value : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

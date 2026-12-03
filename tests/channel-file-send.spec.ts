@@ -121,6 +121,11 @@ describe('buildFileSendArgs', () => {
     expect(() => buildFileSendArgs(request({ target: { kind: 'dm', peerUserId: 'cid-1' } }), settings())).toThrow(
       /conversation id/i,
     )
+    // A target value that starts with `-` can never become a flag.
+    expect(() => buildFileSendArgs(request({ target: { kind: 'group', conversationId: '-x' } }), settings())).toThrow(
+      /dash/i,
+    )
+    expect(() => buildFileSendArgs(request({ target: { kind: 'dm', peerUserId: '-rf' } }), settings())).toThrow(/dash/i)
   })
 
   it('refuses a path that names a directory', () => {
@@ -146,7 +151,7 @@ describe('sendFileDetailed', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]?.options?.cwd).toBe(directory)
     expect(calls[0]?.options?.cwd).toBe(dirname(filePath))
-    expect(calls[0]?.options?.timeoutMs).toBe(60_000)
+    expect(calls[0]?.options?.timeoutMs).toBe(180_000)
     expect(calls[0]?.args[calls[0].args.indexOf('--file') + 1]).toBe('report.md')
   })
 

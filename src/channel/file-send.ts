@@ -37,11 +37,12 @@ import type { CommandResult, FileSendRequest } from './types.ts'
 /**
  * Ceiling for one file upload.
  *
- * A file is uploaded before the message is accepted, so a send can legitimately
- * take longer than a text send; it still gets a hard bound, and a timeout is
- * classified as `unknown` rather than retried.
+ * A file is uploaded before the message is accepted, so a 20–100 MiB file can
+ * legitimately take longer than a text send; three minutes gives a slow uplink
+ * room while still bounding the command. A timeout is classified as `unknown`,
+ * never retried: the upload may already have completed.
  */
-export const FILE_SEND_TIMEOUT_MS = 60_000
+export const FILE_SEND_TIMEOUT_MS = 180_000
 
 /** A path that ends in a separator names a directory, not the file to send. */
 const TRAILING_SEPARATOR = /[\\/]$/
@@ -95,11 +96,20 @@ export function buildFileSendArgs(request: FileSendRequest, settings: Settings):
   const target = request.target
   if (target.kind === 'dm') {
     const address = parsePeerAddress(target.peerUserId)
+    // Defense in depth: a target that starts with `-` must never reach argv as
+    // the value of `--user`/`--open-dingtalk-id`, where dws could read it as a
+    // flag even though the parser already refuses such ids.
+    if (address.value.startsWith('-')) {
+      throw new ChannelError('invalid-target', 'the peer id must not start with a dash')
+    }
     args.push(address.flag, address.value)
   } else if (target.kind === 'group') {
     const conversationId = target.conversationId.trim()
     if (conversationId === '') {
       throw new ChannelError('invalid-target', 'file send target has no conversation id')
+    }
+    if (conversationId.startsWith('-')) {
+      throw new ChannelError('invalid-target', 'the conversation id must not start with a dash')
     }
     args.push('--chat-id', conversationId)
   } else {

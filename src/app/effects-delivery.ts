@@ -63,6 +63,14 @@ export const DELIVERY_FILE_NOT_REGULAR = 'file_not_regular'
 export const DELIVERY_FILE_TOO_LARGE = 'file_too_large'
 /** Stable code recorded when a defensive payload row names an unsafe file. */
 export const DELIVERY_UNSAFE_PATH = 'delivery_unsafe_path'
+/**
+ * How long a delivery waits before retrying while no channel is attached.
+ *
+ * The runtime starts the channel right after the queue, so the first retry
+ * usually succeeds; polling every second while a deployment intentionally runs
+ * without a channel would just churn the queue and the health counters.
+ */
+export const DELIVERY_CHANNEL_WAIT_MS = 30_000
 
 /** Payload the task path stages for one delivery. */
 export interface DeliverPayload {
@@ -147,22 +155,37 @@ function recipientView(recipient: DeliveryRecipient): DeliveryRecipientView {
 /** What the defensive payload reader found: a manifest, a refusal, or nothing. */
 type ManifestRead = { readonly manifest: DeliveryManifest } | { readonly error: string } | undefined
 
+/** The parser's bounds, repeated here because a defensive row is not trusted. */
+export interface DeliveryManifestLimits {
+  readonly maxRecipients: number
+  readonly maxFiles: number
+}
+
+const NAME_MAX = 80
+const ID_MAX = 256
+const FILE_PATH_MAX = 260
+/** C0 control characters and DEL: never valid in a recipient or a file name. */
+const CONTROL_CHARS = /[\u0000-\u001F\u007F]/
+
 /**
  * Read the manifest back out of the queued payload.
  *
  * The task path forwards the parser's own result, so this is a shape check for
- * an old or hand-written row, and it repeats the parser's path invariants: a
- * defensive row must never smuggle an absolute, drive-qualified, UNC, NUL or
- * traversing file name into a summary, an audit row or a send. Any such file
- * refuses the whole manifest (recorded as a visible skip), never a partial send.
+ * an old or hand-written row. It repeats the parser's invariants — bounds,
+ * control characters, identifier leading `-`, and the workspace-relative file
+ * rules — so a defensive row can never smuggle an over-limit manifest, an
+ * option-looking recipient or an absolute path into a summary, an audit row or
+ * a send. Any violation refuses the whole manifest as a visible skip.
  */
-function readManifest(value: unknown): ManifestRead {
+function readManifest(value: unknown, limits: DeliveryManifestLimits): ManifestRead {
   if (value === undefined || value === null) return undefined
   if (!isRecord(value)) return { error: 'delivery_invalid_shape' }
   const rawRecipients = value['recipients']
   const rawFiles = value['files']
   if (!Array.isArray(rawRecipients) || !Array.isArray(rawFiles)) return { error: 'delivery_invalid_shape' }
   if (rawRecipients.length === 0 || rawFiles.length === 0) return { error: 'delivery_invalid_shape' }
+  if (rawRecipients.length > limits.maxRecipients) return { error: 'delivery_too_many_recipients' }
+  if (rawFiles.length > limits.maxFiles) return { error: 'delivery_too_many_files' }
   const recipients: DeliveryRecipient[] = []
   for (const entry of rawRecipients) {
     const recipient = readRecipient(entry)
@@ -182,13 +205,16 @@ function readManifest(value: unknown): ManifestRead {
 /**
  * Normalize one workspace-relative file name, or refuse it.
  *
- * The rules mirror `isWorkspaceRelative` in `src/shared/delivery.ts`: the
- * defensive row is not trusted, so an absolute POSIX path, a drive letter, a
- * UNC prefix, a NUL byte or a `..` segment is refused here as well.
+ * The rules mirror `isWorkspaceRelative` in `src/shared/delivery.ts` plus the
+ * parser's length and control-character bounds: the defensive row is not
+ * trusted, so an absolute POSIX path, a drive letter, a UNC prefix, a control
+ * character, an over-long name or a `..` segment is refused here as well.
  */
 function safeRelativeFile(raw: string): string | undefined {
   const trimmed = raw.trim()
-  if (trimmed === '' || trimmed.includes('\u0000')) return undefined
+  if (trimmed === '') return undefined
+  if (trimmed.length > FILE_PATH_MAX) return undefined
+  if (CONTROL_CHARS.test(trimmed)) return undefined
   if (/^[A-Za-z]:/.test(trimmed)) return undefined
   if (trimmed.startsWith('/') || trimmed.startsWith('\\')) return undefined
   if (trimmed.split(/[\\/]/).includes('..')) return undefined
@@ -202,13 +228,18 @@ function readRecipient(value: unknown): DeliveryRecipient | undefined {
   if (!isRecord(value)) return undefined
   const rawKind = value['kind']
   if (rawKind !== 'user' && rawKind !== 'group') return undefined
-  const name = optionalText(value['name'])
-  const userId = optionalText(value['userId'])
-  const openDingTalkId = optionalText(value['openDingTalkId'])
-  const conversationId = optionalText(value['conversationId'])
-  if (name === undefined && userId === undefined && openDingTalkId === undefined && conversationId === undefined) {
-    return undefined
-  }
+  const name = readText(value['name'], NAME_MAX)
+  const userId = readText(value['userId'], ID_MAX, { identifier: true })
+  const openDingTalkId = readText(value['openDingTalkId'], ID_MAX, { identifier: true })
+  const conversationId = readText(value['conversationId'], ID_MAX, { identifier: true })
+  if (!name.ok || !userId.ok || !openDingTalkId.ok || !conversationId.ok) return undefined
+  // A recipient needs something addressable: an id, or a name the host may
+  // resolve when it is unique.
+  const identified =
+    rawKind === 'user'
+      ? userId.value !== undefined || openDingTalkId.value !== undefined || name.value !== undefined
+      : conversationId.value !== undefined || name.value !== undefined
+  if (!identified) return undefined
   const recipient: {
     kind: 'user' | 'group'
     name?: string
@@ -216,19 +247,36 @@ function readRecipient(value: unknown): DeliveryRecipient | undefined {
     openDingTalkId?: string
     conversationId?: string
   } = { kind: rawKind }
-  if (name !== undefined) recipient.name = name
-  if (userId !== undefined) recipient.userId = userId
-  if (openDingTalkId !== undefined) recipient.openDingTalkId = openDingTalkId
-  if (conversationId !== undefined) recipient.conversationId = conversationId
+  if (name.value !== undefined) recipient.name = name.value
+  if (userId.value !== undefined) recipient.userId = userId.value
+  if (openDingTalkId.value !== undefined) recipient.openDingTalkId = openDingTalkId.value
+  if (conversationId.value !== undefined) recipient.conversationId = conversationId.value
   return recipient
 }
 
-/** A present string field; `undefined` for missing/empty, and never a non-string. */
-function optionalText(value: unknown): string | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value !== 'string') return undefined
-  const trimmed = value.trim()
-  return trimmed === '' ? undefined : trimmed
+type TextOutcome = { readonly ok: true; readonly value: string | undefined } | { readonly ok: false }
+
+interface TextOptions {
+  /** Identifier that a downstream CLI may read as an option: reject a leading `-`. */
+  readonly identifier?: boolean
+}
+
+/**
+ * Read one optional string field with the parser's bounds.
+ *
+ * A non-string, an over-long value or a C0 control character refuses the whole
+ * manifest, exactly like `readText` in `src/shared/delivery.ts`; an identifier
+ * additionally refuses a leading `-` so it can never be read as a CLI flag.
+ */
+function readText(raw: unknown, max: number, options: TextOptions = {}): TextOutcome {
+  if (raw === undefined || raw === null) return { ok: true, value: undefined }
+  if (typeof raw !== 'string') return { ok: false }
+  const value = raw.trim()
+  if (value.length === 0) return { ok: true, value: undefined }
+  if (value.length > max) return { ok: false }
+  if (CONTROL_CHARS.test(value)) return { ok: false }
+  if (options.identifier === true && value.startsWith('-')) return { ok: false }
+  return { ok: true, value }
 }
 
 /** Whether a canonical path is strictly inside a canonical root. */
@@ -300,7 +348,8 @@ export class DeliveryEffects {
     if (this.deps.delivery.summary(taskId) !== undefined) return
 
     const assignmentId = readString(payload, 'assignmentId') ?? task.assignmentId ?? ''
-    const read = readManifest(isRecord(payload) ? payload['manifest'] : undefined)
+    const settings = this.deps.settings.current()
+    const read = readManifest(isRecord(payload) ? payload['manifest'] : undefined, settings.delivery)
     const payloadError = readString(payload, 'error')
     const manifest = read !== undefined && 'manifest' in read ? read.manifest : undefined
     const refused = stableDeliveryCode(payloadError ?? (read !== undefined && 'error' in read ? read.error : undefined))
@@ -308,7 +357,6 @@ export class DeliveryEffects {
     // at all, so it gets no record even when delivery is switched off.
     if (manifest === undefined && refused === undefined) return
     const startedAt = this.deps.clock.now().toISOString()
-    const settings = this.deps.settings.current()
     const offered = manifest === undefined ? { recipients: [], files: [] } : this.projectManifest(manifest)
 
     if (!settings.delivery.enabled) {
@@ -335,7 +383,7 @@ export class DeliveryEffects {
       // A channel that is not attached yet usually starts seconds later. A
       // terminal failure here would drop the files permanently, so the effect
       // stays waiting and health reports the pending row instead.
-      throw new Later('delivery channel is not ready')
+      throw new Later('delivery channel is not ready', DELIVERY_CHANNEL_WAIT_MS)
     }
 
     // Fail closed: check every file before the first upload. A partial send
@@ -459,12 +507,16 @@ export class DeliveryEffects {
     const counts = emptyCounts()
     for (const record of counted.values()) {
       const state = summaryItemState(record.state)
+      // A `sending` item is summarized as `unknown`; naming the reason makes the
+      // "we cannot prove it" case visible instead of looking like a plain
+      // unresolved send.
+      const reason = record.error ?? (record.state === 'sending' ? 'delivery_unproven' : undefined)
       items.push({
         recipient: record.recipient.label,
         kind: record.recipient.kind,
         file: record.file,
         state,
-        ...(record.error === undefined ? {} : { error: record.error }),
+        ...(reason === undefined ? {} : { error: reason }),
       })
       increment(counts, state)
       // A slot left `sending` by an earlier attempt has no result event of its
@@ -566,9 +618,19 @@ export class DeliveryEffects {
     }
     const wantedKind = recipient.kind === 'user' ? 'dm' : 'group'
     const wanted = name.toLowerCase()
-    const matches = candidates.filter(
-      (candidate) => candidate.kind === wantedKind && candidate.label.trim().toLowerCase() === wanted,
-    )
+    const matches = [
+      ...new Map(
+        candidates
+          .filter((candidate) => candidate.kind === wantedKind && candidate.label.trim().toLowerCase() === wanted)
+          // A candidate with no usable id cannot address anyone; dropping it
+          // before de-duplication also stops two empty ids from collapsing into
+          // one false "unique" match.
+          .filter((candidate) => candidate.id.trim() !== '')
+          // The same candidate may be reported twice by a defensive directory;
+          // counting it twice would turn a unique match into a false ambiguous.
+          .map((candidate) => [`${candidate.kind}:${candidate.id}`, candidate] as const),
+      ).values(),
+    ]
     if (matches.length === 0) return { ok: false, reason: 'recipient_not_found' }
     if (matches.length > 1) return { ok: false, reason: 'recipient_ambiguous' }
     const candidate = matches[0]
@@ -742,24 +804,30 @@ function summaryState(counts: DeliverySummaryRecord['counts']): DeliverySummaryS
   return 'done'
 }
 
+/** Escape one literal fragment for a `RegExp` constructor. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 /**
  * Remove local paths from a channel error before it is stored.
  *
  * The channel redacts its own messages, but a defensive adapter could still
- * report the path it was handed. Absolute, drive-qualified and UNC shapes are
- * replaced with `[path]`; the workspace itself is replaced exactly, including
- * when it appears without a separator.
+ * report the path it was handed. The workspace itself is matched
+ * case-insensitively and across either separator; then absolute, drive-
+ * qualified, UNC and `path=/…`/`[ /… ]` shapes are replaced with `[path]`.
  */
 function sanitizeDetailText(text: string, workspace: string): string {
   let cleaned = text
   const root = workspace.trim()
   if (root !== '') {
-    const prefixes = [`${root}${sep}`, root]
-    for (const prefix of prefixes) {
-      while (cleaned.includes(prefix)) cleaned = cleaned.split(prefix).join('[path]')
-    }
+    const pattern = root
+      .split(/[\\/]+/)
+      .map((segment) => escapeRegExp(segment))
+      .join('[\\\\/]+')
+    cleaned = cleaned.replace(new RegExp(`${pattern}[\\\\/]?`, 'gi'), '[path]')
   }
   return cleaned
-    .replace(/(?:[A-Za-z]:[\\/]|\\\\)[^\s"',;)]+/g, '[path]')
-    .replace(/(^|[\s("'])\/[^\s"',;)]*/g, '$1[path]')
+    .replace(/(?:[A-Za-z]:[\\/]|\\\\)[^\s"',;)\]]+/g, '[path]')
+    .replace(/(^|[\s("'\[=])\/[^\s"',;)\]]*/g, '$1[path]')
 }

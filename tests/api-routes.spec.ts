@@ -54,6 +54,13 @@ function seedThread(runtime: TestServer['runtime'], id: string, threadKey: strin
   runtime.engine.receive(inboundMessage({ id, threadKey, ...(at === undefined ? {} : { at }) }))
 }
 
+/** Write the raw delivery KV row, bypassing the typed store. */
+function writeRawDelivery(runtime: TestServer['runtime'], taskId: string, json: string): void {
+  runtime.store.db
+    .prepare('INSERT INTO kv (k, v_json) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v_json = excluded.v_json')
+    .run(`delivery.task:${taskId}`, json)
+}
+
 describe('read routes', () => {
   it('returns the state view', async () => {
     const { baseUrl, runtime } = await start()
@@ -270,15 +277,27 @@ describe('read routes', () => {
   it('degrades a corrupt delivery row to null instead of failing the task detail', async () => {
     const { baseUrl, runtime } = await start()
     const { taskId } = seedTask(runtime)
-    runtime.store.db
-      .prepare('INSERT INTO kv (k, v_json) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v_json = excluded.v_json')
-      .run(`delivery.task:${taskId}`, '{not json')
+    writeRawDelivery(runtime, taskId, '{not json')
 
     const response = await request(baseUrl, `/whale-chan/api/tasks/${taskId}`)
     expect(response.status).toBe(200)
     const body = (await response.json()) as { delivery: unknown }
     expect(body.delivery).toBeNull()
   })
+
+  it.each(['{}', '{"state":"done"}', 'null'])(
+    'degrades a shape-damaged delivery row (%s) to null instead of failing the task detail',
+    async (json) => {
+      const { baseUrl, runtime } = await start()
+      const { taskId } = seedTask(runtime)
+      writeRawDelivery(runtime, taskId, json)
+
+      const response = await request(baseUrl, `/whale-chan/api/tasks/${taskId}`)
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as { delivery: unknown }
+      expect(body.delivery).toBeNull()
+    },
+  )
 
   it('returns every settings block and the persona view', async () => {
     const { baseUrl } = await start()

@@ -92,8 +92,26 @@ export interface DeliverySummaryRecord {
   readonly state: DeliverySummaryState
   /** Stable code explaining a skip or a whole-run failure. */
   readonly reason?: string
+  /**
+   * Recipients this run handled.
+   *
+   * A run that reached resolution stores the recipients actually resolved to an
+   * address (also when it later ends `failed` because items failed). A whole-run
+   * skip or a failure before any upload (`delivery_disabled`, a refused
+   * manifest, `workspace_missing`, file validation) stores the safely screened
+   * offered list instead: names may still be unresolved. A refused manifest
+   * stores none.
+   */
   readonly recipients: readonly DeliveryRecipientView[]
-  /** Workspace-relative file names, exactly as the manifest listed them. */
+  /**
+   * Workspace-relative files this run handled.
+   *
+   * A run that reached sending stores the canonical relative paths it attempted,
+   * de-duplicated by real file. A whole-run skip or a failure before any upload
+   * stores the safely screened offered list instead: the paths are relative but
+   * may not have been realpath-validated or de-duplicated yet. A refused
+   * manifest stores none.
+   */
   readonly files: readonly string[]
   readonly items: readonly DeliverySummaryItem[]
   readonly counts: DeliveryCounts

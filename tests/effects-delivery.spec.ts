@@ -6,7 +6,7 @@ import { Engine } from '../src/core/index.ts'
 import type { DeliveryManifest } from '../src/shared/delivery.ts'
 import { DeliveryStore, type DeliverySummaryRecord } from '../src/app/delivery-store.ts'
 import { Effects } from '../src/app/effects.ts'
-import { DeliveryEffects } from '../src/app/effects-delivery.ts'
+import { DELIVERY_CHANNEL_WAIT_MS, DeliveryEffects } from '../src/app/effects-delivery.ts'
 import { Kv } from '../src/app/kv.ts'
 import { SettingsService } from '../src/app/settings.ts'
 import { Store } from '../src/app/store.ts'
@@ -215,6 +215,34 @@ describe('delivering one task result', () => {
     })
   })
 
+  it('counts a discovery candidate reported twice only once', async () => {
+    h.channel!.discoveryResults = [
+      { kind: 'dm', id: 'u-1', label: 'Alice' },
+      { kind: 'dm', id: 'u-1', label: 'Alice' },
+    ]
+    await succeed()
+    await writeReport()
+    await deliver({ recipients: [{ kind: 'user', name: 'Alice' }], files: ['report.md'] })
+
+    expect(h.channel?.fileSends).toHaveLength(1)
+    expect(h.channel?.fileSends[0]?.target).toEqual({ kind: 'dm', peerUserId: 'u-1' })
+    expect(summary()).toMatchObject({ state: 'done' })
+  })
+
+  it('does not let two empty-id candidates become a unique match', async () => {
+    h.channel!.discoveryResults = [
+      { kind: 'dm', id: '', label: 'Alice' },
+      { kind: 'dm', id: '', label: 'Alice' },
+    ]
+    await succeed()
+    await writeReport()
+    await deliver({ recipients: [{ kind: 'user', name: 'Alice' }], files: ['report.md'] })
+
+    expect(h.channel?.fileSends).toEqual([])
+    expect(summary()).toMatchObject({ state: 'failed', counts: { failed: 1 } })
+    expect(summary().items[0]).toMatchObject({ file: '*', state: 'failed', error: 'recipient_not_found' })
+  })
+
   it('marks an ambiguous name failed and keeps delivering to the other recipients', async () => {
     h.channel!.discoveryResults = [
       { kind: 'dm', id: 'u-1', label: 'Alice' },
@@ -405,7 +433,7 @@ describe('when the run must do nothing', () => {
     expect(deliveryAudit()).toEqual([])
 
     h.channel = channel
-    h.clock.advance(1_000)
+    h.clock.advance(DELIVERY_CHANNEL_WAIT_MS)
     await h.effects.idle()
 
     expect(channel?.fileSends).toHaveLength(1)
@@ -417,6 +445,12 @@ describe('when the run must do nothing', () => {
     await writeReport()
     h.channel = undefined
     await deliver({ recipients: [groupRecipient()], files: ['report.md'] })
+
+    // Waiting for a channel is a slow deferral, not a 1 Hz poll.
+    const pending = h.effects.pending()
+    expect(pending).toHaveLength(1)
+    expect((pending[0]?.dueAt ?? 0) - h.clock.now().getTime()).toBe(DELIVERY_CHANNEL_WAIT_MS)
+
     h.clock.advance(5_000)
     await h.effects.idle()
 
@@ -461,7 +495,11 @@ describe('idempotency', () => {
 
     expect(h.channel?.fileSends).toEqual([])
     expect(summary()).toMatchObject({ state: 'failed', counts: { unknown: 1 } })
-    expect(summary().items[0]).toMatchObject({ file: 'report.md', state: 'unknown' })
+    expect(summary().items[0]).toMatchObject({
+      file: 'report.md',
+      state: 'unknown',
+      error: 'delivery_unproven',
+    })
     expect(deliveryAudit()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -548,17 +586,19 @@ describe('dry run and per-file outcomes', () => {
     )
   })
 
-  it('never stores a local path from a channel error', async () => {
+  it('never stores a local path from a channel error, in any common shape', async () => {
     await succeed()
     await writeReport()
     const leaked = join(h.workspace, 'report.md')
-    h.channel!.fileSendResults = [{ result: 'failed', error: `upload failed: ${leaked}` }]
+    const slashed = leaked.replace(/\\/g, '/').toUpperCase()
+    h.channel!.fileSendResults = [{ result: 'failed', error: `upload failed: path=${leaked} [ ${slashed} ]` }]
     await deliver({ recipients: [groupRecipient()], files: ['report.md'] })
 
     const record = summary()
     const serialized = JSON.stringify({ record, events: deliveryAudit() })
     expect(record.state).toBe('failed')
     expect(record.items[0]?.error).toContain('[path]')
+    expect(record.items[0]?.error).not.toMatch(/[A-Za-z]:[\\/]/)
     expect(serialized).not.toContain(h.workspace)
   })
 })
@@ -578,6 +618,55 @@ describe('defensive payloads and canonical relative paths', () => {
     const serialized = JSON.stringify({ record, events: deliveryAudit() })
     expect(serialized).not.toContain(file)
     expect(serialized).not.toContain(h.workspace)
+  })
+
+  it.each(['bad\u0007name.md', `${'a'.repeat(261)}`])(
+    'refuses a control-character or over-long defensive file name',
+    async (file) => {
+      await succeed()
+      await writeReport()
+      await deliver({ recipients: [groupRecipient()], files: [file] })
+
+      expect(h.channel?.fileSends).toEqual([])
+      expect(summary()).toMatchObject({ state: 'skipped', reason: 'delivery_unsafe_path', files: [] })
+    },
+  )
+
+  it('refuses a defensive payload over the recipient limit', async () => {
+    await succeed()
+    await writeReport()
+    const recipients = Array.from({ length: 6 }, (_value, index) => userRecipient(`u-${index}`))
+    await deliver({ recipients, files: ['report.md'] })
+
+    expect(h.channel?.fileSends).toEqual([])
+    expect(summary()).toMatchObject({ state: 'skipped', reason: 'delivery_too_many_recipients', files: [] })
+  })
+
+  it('refuses a defensive payload over the file limit', async () => {
+    await succeed()
+    await writeReport()
+    const files = Array.from({ length: 6 }, () => 'report.md')
+    await deliver({ recipients: [groupRecipient()], files })
+
+    expect(h.channel?.fileSends).toEqual([])
+    expect(summary()).toMatchObject({ state: 'skipped', reason: 'delivery_too_many_files', files: [] })
+  })
+
+  it('refuses option-looking and control-character recipient text', async () => {
+    await succeed()
+    await writeReport()
+    await deliver({
+      recipients: [
+        { kind: 'user', userId: '-rf' },
+        { kind: 'group', conversationId: '--all' },
+        { kind: 'user', name: 'Alice\u0007' },
+        groupRecipient(),
+      ],
+      files: ['report.md'],
+    })
+
+    expect(h.channel?.fileSends).toEqual([])
+    expect(summary()).toMatchObject({ state: 'skipped', reason: 'delivery_invalid_shape', files: [] })
   })
 
   it('stores a canonical relative name for ./report.md', async () => {

@@ -1,8 +1,8 @@
 # WS19 · 任务成果外发（v0.9.0）
 
 > 分支：`feat/ws19-task-delivery`（worktree `dsh-60606bdd-c634`，实际基点为 `147cf50`；`main` 上 v0.8.0 合并提交 `fbc0bf4` 之后还有 `647255b` / `ce7350b` / `147cf50` 三个纯文档提交）
-> 实现提交：`7a684db`、`b42d13e`（A）→ `d1e6529`、`30d4030`（B）→ `847434a`（C）；文档/版本 `88ed1d2`
-> 合并坐标：**待协调者合并后回填**（合并提交、parents、文件数/增删行与 tag `v0.9.0` 尚未产生）
+> 实现提交：`7a684db`、`b42d13e`（A）→ `d1e6529`、`30d4030`（B）→ `847434a`（C）；文档/版本 `88ed1d2`；收尾 `b67ff18`
+> 合并坐标：**已合并**——`2383ad5`（`chore(merge): ws19 task result delivery`，parents `147cf50` + `b67ff18`，62 files / +5756 −393）；annotated tag `v0.9.0` 打在 `2383ad5`（本地、未 push）
 
 ## 1. 需求
 
@@ -171,4 +171,4 @@ worker 只在最终汇报的**最后**写一次：
 
 ## 12. 合并坐标
 
-**待协调者合并后回填**：`--no-ff` 合并提交、parents、文件数/增删行、tag `v0.9.0` 均尚未产生。当前分支坐标：`feat/ws19-task-delivery`，基线 `147cf50`，实现到 `847434a`，文档/版本 `88ed1d2`。
+**已合并**：`--no-ff` 合并到 `main` `2383ad5`（`chore(merge): ws19 task result delivery`，parents `147cf50` + `b67ff18`，62 files changed / +5756 −393）；tag `v0.9.0` 为 annotated，打在 `2383ad5`，message `v0.9.0: task result delivery through dws file sends`（本地、未 push）。分支内坐标：`feat/ws19-task-delivery`，基线 `147cf50`，实现到 `847434a`，文档/版本 `88ed1d2`，收尾 `b67ff18`。

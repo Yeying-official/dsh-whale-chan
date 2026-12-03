@@ -1,8 +1,8 @@
 # 012 发布
 
-> 当前状态：**v0.9.0 文档与版本已收口，等待协调者合并与打 tag**——WS19 的实现提交为 `7a684db` + `b42d13e`（A：设置块、清单解析、worker 提示词、执行器剥离清单）、`d1e6529` + `30d4030`（B：`sendFile`、`deliver` effect、`DeliveryStore`、任务详情 `delivery` 视图、失败语义与队列回收）、`847434a`（C：设置页与任务详情面板、i18n），文档/版本收口提交 `88ed1d2`。分支 `feat/ws19-task-delivery`，实际基点为 `147cf50`（`main` 上 `fbc0bf4` 是 v0.8.0 合并提交，其后还有 `647255b` / `ce7350b` / `147cf50` 三个纯文档提交）。管理 API 仍 **24 条**（不新增路由，`GET tasks/:id` 增加只读 `delivery` 字段），schema 仍 **2**、无迁移，设置 **64 字段 / 11 block**（新增 `delivery` block 的 4 个叶子字段），locale 中英各 **705** 个顶层 key（较 v0.8.0 的 649 增加 56），`npm pack` 仍 **16 个 artifacts**（icon 711 bytes），全量 **73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**（较 v0.8.0 的 70 files / 1048 passed 增加 3 files / 130 passed）。
+> 当前状态：**v0.9.0 已合并到 `main` 并打 annotated tag**——合并提交 `2383ad5`（`chore(merge): ws19 task result delivery`，parents `147cf50` + `b67ff18`，62 files / +5756 −393），annotated tag `v0.9.0` 打在 `2383ad5` 上（本地、未 push）。WS19 的实现提交为 `7a684db` + `b42d13e`（A：设置块、清单解析、worker 提示词、执行器剥离清单）、`d1e6529` + `30d4030`（B：`sendFile`、`deliver` effect、`DeliveryStore`、任务详情 `delivery` 视图、失败语义与队列回收）、`847434a`（C：设置页与任务详情面板、i18n），文档/版本收口提交 `88ed1d2`，收尾 `b67ff18`。分支 `feat/ws19-task-delivery` 已合入，实际基点为 `147cf50`（`main` 上 `fbc0bf4` 是 v0.8.0 合并提交，其后还有 `647255b` / `ce7350b` / `147cf50` 三个纯文档提交）。管理 API 仍 **24 条**（不新增路由，`GET tasks/:id` 增加只读 `delivery` 字段），schema 仍 **2**、无迁移，设置 **64 字段 / 11 block**（新增 `delivery` block 的 4 个叶子字段），locale 中英各 **705** 个顶层 key（较 v0.8.0 的 649 增加 56），`npm pack` 仍 **16 个 artifacts**（icon 711 bytes），全量 **73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**（较 v0.8.0 的 70 files / 1048 passed 增加 3 files / 130 passed）。
 >
-> 合并坐标：**待协调者合并后回填**（合并提交、parents、文件数/增删行、tag `v0.9.0` 都尚未产生）。本文件只记录分支内的门禁实测坐标：`feat/ws19-task-delivery`，基线 `147cf50`，实现到 `847434a`，文档/版本 `88ed1d2`。
+> 合并坐标：`2383ad5`（`--no-ff` 合并 `feat/ws19-task-delivery` 到 `main`，parents `147cf50` + `b67ff18`，62 files / +5756 −393）；tag `v0.9.0`（annotated，打在 `2383ad5`，message `v0.9.0: task result delivery through dws file sends`，本地、未 push）；`main` 领先 `origin/main` 8 个提交（6 个 WS19 实现/文档 + 1 个收尾 docs + 1 个 merge）。分支内坐标：基线 `147cf50`，实现到 `847434a`，文档/版本 `88ed1d2`，收尾 `b67ff18`。
 >
 > 版本 `0.9.0`，日期 `2026-12-03`。`private: true`，不发布到 npm。
 >
@@ -20,7 +20,7 @@
 | 发布渠道   | `private: true`，**不发 npm**；以本地目录或归档 bundle 安装到 DSH                                                                                                                                                                      |
 | 产物       | `pnpm build` 生成 `lib/`；`npm pack --dry-run` 为 **16 个 artifacts**（与 v0.8.0 相同），icon 711 bytes                                                                                                                                |
 | 文档       | `docs/` 与 `CHANGELOG.md` **只在仓库/发行页**；npm 包只含 `README.md` 与运行产物，README 里的 docs 链接包内不可达                                                                                                                      |
-| 合并与发布 | **未执行**：文档/版本收口提交 `88ed1d2` 之后由协调者以 `--no-ff` 合并并打 annotated tag `v0.9.0`；合并坐标与 tag 待回填                                                                                                                |
+| 合并与发布 | **已完成**：`--no-ff` 合并到 `main` `2383ad5`（`chore(merge): ws19 task result delivery`，parents `147cf50` + `b67ff18`，62 files / +5756 −393）；annotated tag `v0.9.0` 打在 `2383ad5`（本地、未 push）；profile 安装仍未执行         |
 
 ## 2. 发布门禁
 
@@ -57,7 +57,7 @@ git status --porcelain
 - [x] `scripts/check-pack.mjs` → 版本断言 `0.9.0`
 - [x] `CHANGELOG.md` → `## [0.9.0] - 2026-12-03`，含摘要、Added / Changed / Security / Migration / Known limitations；`0.8.0` 及更早段落保留
 - [x] `docs/compatibility.md` → 适用版本 `0.9.0`、最后核对 2026-12-03、§5.9 任务成果外发（行为、默认/触发、回退到 0.8.0 的后果）、回退说明
-- [x] `docs/PROGRESS.md` → 标题/快照时间 2026-12-03、状态段（WS19 完成、合并坐标待回填）、§1 新增 WS19 行、§2 发布门禁数字（73 / 1178 + 3、64 字段 / 24 路由、16 artifacts）
+- [x] `docs/PROGRESS.md` → 标题/快照时间 2026-12-03、状态段（WS19 完成、合并坐标 `2383ad5`）、§1 新增 WS19 行、§2 发布门禁数字（73 / 1178 + 3、64 字段 / 24 路由、16 artifacts）
 - [x] `README.md` → v0.9.0 状态、功能表「任务成果外发」、架构图 `deliver` / `DeliveryStore` / `channel.sendFile` / `TaskDetail.delivery`、安装验证版本 `0.9.0`、011 索引 64 字段、WS19 PR/报告索引、文末当前版本
 - [x] `docs/003-execution.md` → §4.1 `ExecutorResult.delivery/deliveryError`、§4.3 清单解析、§8.2 链路图、新增 §8.3「任务成果投递」
 - [x] `docs/005-panel.md` → 设置页 delivery block、任务详情投递区块（§3.8）、i18n 增量与总数、已知限制
@@ -68,10 +68,10 @@ git status --porcelain
 - [x] `docs/013-security.md` → §1.3 风险表、§2 控制表、新增 §13 任务成果投递威胁模型与防护
 - [x] `docs/008-cookbook.md` → 门禁数字、测试策略、16 artifacts、新增 block 的步骤与生成器历史句注意事项
 - [x] `docs/011-settings-contract.md` → 由 `scripts/generate-settings-docs.mjs` 重新生成（64 字段）；生成器头部叙述修复为 WS17/WS18 的 60/10 与 WS19 的 64/11，**未手改 011**
-- [x] `docs/pr/WS19-delivery.md` → 需求（用户确认两点）、决策、清单格式、文件级实现、数据/合约、失败语义、安全、测试证据、三轮评审修复、兼容/回退、已知限制、合并坐标（待回填）
+- [x] `docs/pr/WS19-delivery.md` → 需求（用户确认两点）、决策、清单格式、文件级实现、数据/合约、失败语义、安全、测试证据、三轮评审修复、兼容/回退、已知限制、合并坐标（`2383ad5` / `v0.9.0`）
 - [x] `docs/test-reports/WS19.md` → 实际命令、逐 spec 数字、全量结果、tsc/build/prettier/check-pack/docs 稳定性、覆盖矩阵、未覆盖项
-- [ ] 合并坐标：`--no-ff` 合并到 `main` 与合并提交（待协调者执行后回填）
-- [ ] 发布 tag：`v0.9.0`（annotated，待协调者在合并提交上执行；本地、未 push）
+- [x] 合并坐标：`--no-ff` 合并到 `main` `2383ad5`（`chore(merge): ws19 task result delivery`，parents `147cf50` + `b67ff18`，62 files / +5756 −393）
+- [x] 发布 tag：`v0.9.0`（annotated，打在 `2383ad5`，message `v0.9.0: task result delivery through dws file sends`；本地、未 push）
 - [ ] 真机复核：真实账号跑一次任务成果投递（清单 → 文件发送 → 回执），以及面板投递区块的现场观察（本版未做）
 - [ ] 发布后活体复核：重启 DSH 并重载 0.9.0 插件，确认设置页 block 与 `GET tasks/:id` 的 `delivery` 字段（本版未做）
 
@@ -214,9 +214,9 @@ node node_modules/vitest/vitest.mjs run tests/knowledge-live.spec.ts
 - 验收后把测试群目标设为 `enabled=false`（保留该行与工作区），让通道回到 `idle: no enabled targets`；审批模式目标改回 `manual`；投递验完把 `delivery.enabled` 按需关掉或保留，但不要留下指向真实工作区外的清单；知识库若只用于验活，验完把总开关或该行 `enabled` 关掉即可（配置与 key 保留在 `state.db`）。
 - v0.8.0 的历史真机待办（自聊单消息往返、自动批准/拒绝）与 v0.5.0/v0.6.0 的历史待办不变：① 单聊订阅与单聊出站回复；② 长引用正文完整、脚注最多 3 条且没有被截半；③ 可重试失败只重试一次后 `defer`，`decisions.attempts` +1；④ 关掉 `reply.autoRetry` 后同样的失败直接 `defer`。补验前先备份 `stateDir`，只在测试群执行。
 
-## 7. 打 tag（待执行）
+## 7. 打 tag（已执行）
 
-`v0.9.0` 的合并与 tag **尚未执行**，由协调者在文档/版本收口提交 `88ed1d2` 后统一完成。命令形状与 v0.8.0 相同：
+`v0.9.0` 的合并与 tag **已由协调者完成**：`--no-ff` 合并到 `main` `2383ad5`（`chore(merge): ws19 task result delivery`，parents `147cf50` + `b67ff18`，62 files / +5756 −393），annotated tag `v0.9.0` 打在该提交上（本地、未 push）。命令形状与 v0.8.0 相同：
 
 ```bash
 # 最终门禁（干净工作区）
@@ -230,10 +230,10 @@ git tag -a v0.9.0 -m "v0.9.0: task result delivery through dws file sends"
 git show --stat v0.9.0
 ```
 
-- **`v0.9.0` 待打 annotated tag**（本地、未 push）：合并提交、parents、文件数/增删行与 tag 坐标都待协调者回填（见文首）。
-- 实现提交：WS19-A `7a684db`（设置块与清单合约）、`b42d13e`（CommonMark 围栏解析）；WS19-B `d1e6529`（文件发送与 `deliver` effect）、`30d4030`（恢复与可见性加固）；WS19-C `847434a`（设置页与任务详情面板、i18n）；文档/版本 `88ed1d2`。
+- **`v0.9.0` 已打 annotated tag**（本地、未 push）：合并提交与 tag 坐标均为 `2383ad5`；tag message `v0.9.0: task result delivery through dws file sends`（见文首）。
+- 实现提交：WS19-A `7a684db`（设置块与清单合约）、`b42d13e`（CommonMark 围栏解析）；WS19-B `d1e6529`（文件发送与 `deliver` effect）、`30d4030`（恢复与可见性加固）；WS19-C `847434a`（设置页与任务详情面板、i18n）；文档/版本 `88ed1d2`；收尾 `b67ff18`。
 - 分支基点：`147cf50`（v0.8.0 合并提交 `fbc0bf4` 之后还有 `647255b` / `ce7350b` / `147cf50` 三个纯文档提交）。
-- 待 tag 指向的提交应包含版本 bump、CHANGELOG、compatibility、PROGRESS、README、003/005/006/007/008/009/010/012/013、011 生成结果与 WS19 报告/PR。
+- tag 指向的提交包含版本 bump、CHANGELOG、compatibility、PROGRESS、README、003/005/006/007/008/009/010/012/013、011 生成结果与 WS19 报告/PR。
 - 打 tag 后如需归档，再执行 `npm pack --ignore-scripts`；产物不入库（`.gitignore` 已忽略 `*.tgz`）。
 
 ## 8. 回滚

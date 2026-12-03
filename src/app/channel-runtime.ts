@@ -63,8 +63,32 @@ export interface ChannelHealthState {
 /** Receives every decoded inbound message. */
 export type ChannelEventSink = (message: InboundMessage) => void
 
+/**
+ * Where one produced file is handed to.
+ *
+ * A file goes to one concrete conversation or one person: the global at-me
+ * stream has no conversation of its own to upload to.
+ */
+export type ChannelFileTarget =
+  | { readonly kind: 'group'; readonly conversationId: string }
+  | { readonly kind: 'dm'; readonly peerUserId: string }
+
+/** One file send the runtime can perform. */
+export interface ChannelFileRequest {
+  readonly target: ChannelFileTarget
+  /** Absolute path of a file the app layer already validated. */
+  readonly filePath: string
+  readonly idempotencyKey: string
+}
+
+/** The file half of the outbound path, declared structurally. */
+export interface ChannelFileSender {
+  /** Send one file; `unknown` forbids a retry. */
+  sendFile(request: ChannelFileRequest): Promise<ChannelSendDetail>
+}
+
 /** Everything the runtime needs from one channel adapter. */
-export interface ChannelRuntime extends ChannelPort {
+export interface ChannelRuntime extends ChannelPort, ChannelFileSender {
   start(sink: ChannelEventSink): Promise<ChannelHealthState>
   stop(): Promise<void>
   sendWithReceipt(outbound: Outbound): Promise<ChannelSendDetail>

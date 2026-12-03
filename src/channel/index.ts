@@ -10,6 +10,7 @@ import type { Settings } from '../shared/settings.ts'
 import { probeAuth } from './auth.ts'
 import { discoverGroups, discoverPeers } from './discover.ts'
 import { ChannelError } from './errors.ts'
+import { sendFileDetailed } from './file-send.ts'
 import { createRunner, type SpawnFn } from './process.ts'
 import { sendDetailed, type SendDetail } from './sender.ts'
 import { ChannelSupervisor, type EventSink } from './supervisor.ts'
@@ -21,6 +22,7 @@ import type {
   ChannelLogger,
   CommandRunner,
   DwsTarget,
+  FileSendRequest,
   SendResult,
   TargetCandidate,
   ValidateResult,
@@ -142,6 +144,22 @@ export class DingTalkChannel {
     return sendDetailed(outbound, settings, { runner: await this.#runner() })
   }
 
+  /**
+   * Send one produced file; `unknown` forbids a retry.
+   *
+   * The file itself is validated by the caller (it must be a regular file
+   * inside the task workspace). Dry run skips the call without spawning dws,
+   * exactly like a text send.
+   */
+  async sendFile(request: FileSendRequest): Promise<SendDetail> {
+    const settings = await this.#options.settingsProvider()
+    if (settings.advanced.dryRun) {
+      this.#options.logger.info('channel: dry run is enabled; file send was skipped')
+      return { result: 'skipped' }
+    }
+    return sendFileDetailed(request, settings, { runner: await this.#runner() })
+  }
+
   async discoverGroups(query: string): Promise<TargetCandidate[]> {
     const settings = await this.#options.settingsProvider()
     return discoverGroups(query, settings, { runner: await this.#runner() })
@@ -201,6 +219,7 @@ export {
 export { createRunner, DwsProcess, parseReadyLine, runOnce } from './process.ts'
 export { send, sendDetailed, buildSendArgs } from './sender.ts'
 export type { SendDetail } from './sender.ts'
+export { FILE_SEND_TIMEOUT_MS, buildFileSendArgs, sendFile, sendFileDetailed } from './file-send.ts'
 export { ChannelSupervisor } from './supervisor.ts'
 export type { EventSink } from './supervisor.ts'
 export {

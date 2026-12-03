@@ -31,6 +31,44 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe('effects queue', () => {
+  it('reclaims a running row left by a crashed process on the first start', async () => {
+    const effects = new Effects(store, { now: () => 1_000_000 })
+    const seen: string[] = []
+    effects.handle('job', (_payload, key) => {
+      seen.push(key)
+    })
+    effects.enqueue('job', 'crashed', {})
+    // Simulate a previous process that claimed the row and died mid-attempt.
+    store.db.prepare("UPDATE effects SET state = 'running', attempts = 1 WHERE kind = 'job' AND key = 'crashed'").run()
+
+    effects.start({ concurrency: 1 })
+    await effects.idle()
+
+    expect(seen).toEqual(['crashed'])
+    expect(effects.pending()).toEqual([])
+  })
+
+  it('does not reclaim running rows on a later start after a drain', async () => {
+    const effects = new Effects(store, { now: () => 1_000_000 })
+    const seen: string[] = []
+    effects.handle('job', (_payload, key) => {
+      seen.push(key)
+    })
+    effects.start({ concurrency: 1 })
+    await effects.idle()
+    await effects.drain()
+
+    // A row that appears `running` after the instance already started belongs
+    // to this live process; a resume must not steal it.
+    effects.enqueue('job', 'live', {})
+    store.db.prepare("UPDATE effects SET state = 'running' WHERE kind = 'job' AND key = 'live'").run()
+    effects.start({ concurrency: 1 })
+    await effects.idle()
+
+    expect(seen).toEqual([])
+    expect(effects.pending()).toEqual([expect.objectContaining({ kind: 'job', key: 'live', state: 'running' })])
+  })
+
   it('runs due effects in due order and waits for start', async () => {
     let now = 1_000_000
     const effects = new Effects(store, { now: () => now })

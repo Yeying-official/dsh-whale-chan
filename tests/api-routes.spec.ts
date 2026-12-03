@@ -223,14 +223,61 @@ describe('read routes', () => {
       task: { id: string; status: string; approvalId: string }
       approval: { id: string; status: string }
       messages: { id: string }[]
+      delivery: unknown
     }
     expect(body.task).toMatchObject({ id: taskId, status: 'awaiting-approval', approvalId })
     expect(body.approval).toMatchObject({ id: approvalId, status: 'pending' })
     expect(body.messages.map((message) => message.id)).toEqual(['message-task'])
+    // No delivery record exists until the delivery effect has run.
+    expect(body.delivery).toBeNull()
 
     const missing = await request(baseUrl, '/whale-chan/api/tasks/task-missing')
     expect(missing.status).toBe(404)
     expect(await missing.json()).toMatchObject({ ok: false, error: { code: 'unknown_task' } })
+  })
+
+  it('projects a stored delivery record onto the task detail', async () => {
+    const { baseUrl, runtime } = await start()
+    const { taskId } = seedTask(runtime)
+    runtime.delivery?.putSummary({
+      taskId,
+      assignmentId: 'assignment-1',
+      state: 'failed',
+      reason: 'file_missing',
+      recipients: [{ kind: 'group', label: '项目群' }],
+      files: ['report.md'],
+      items: [{ recipient: '项目群', kind: 'group', file: 'report.md', state: 'failed', error: 'file_missing' }],
+      counts: { sent: 0, unknown: 0, failed: 1, gone: 0, skipped: 0 },
+      startedAt: '2026-11-02T09:00:00.000Z',
+      finishedAt: '2026-11-02T09:00:01.000Z',
+    })
+
+    const body = (await (await request(baseUrl, `/whale-chan/api/tasks/${taskId}`)).json()) as {
+      delivery: unknown
+    }
+    expect(body.delivery).toEqual({
+      state: 'failed',
+      reason: 'file_missing',
+      counts: { sent: 0, unknown: 0, failed: 1, gone: 0, skipped: 0 },
+      recipients: [{ kind: 'group', label: '项目群' }],
+      files: ['report.md'],
+      items: [{ recipient: '项目群', kind: 'group', file: 'report.md', state: 'failed', error: 'file_missing' }],
+      startedAt: '2026-11-02T09:00:00.000Z',
+      finishedAt: '2026-11-02T09:00:01.000Z',
+    })
+  })
+
+  it('degrades a corrupt delivery row to null instead of failing the task detail', async () => {
+    const { baseUrl, runtime } = await start()
+    const { taskId } = seedTask(runtime)
+    runtime.store.db
+      .prepare('INSERT INTO kv (k, v_json) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v_json = excluded.v_json')
+      .run(`delivery.task:${taskId}`, '{not json')
+
+    const response = await request(baseUrl, `/whale-chan/api/tasks/${taskId}`)
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { delivery: unknown }
+    expect(body.delivery).toBeNull()
   })
 
   it('returns every settings block and the persona view', async () => {

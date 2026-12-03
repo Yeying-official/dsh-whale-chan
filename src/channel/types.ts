@@ -133,5 +133,25 @@ export interface CommandResult {
 
 /** Runs one dws command with an argument array; the only seam tests replace. */
 export interface CommandRunner {
-  run(args: readonly string[], options?: { timeoutMs?: number }): Promise<CommandResult>
+  run(args: readonly string[], options?: { timeoutMs?: number; cwd?: string }): Promise<CommandResult>
+}
+
+/**
+ * Where one produced file is handed to.
+ *
+ * It is deliberately narrower than `DwsTarget`: a file goes to one concrete
+ * conversation or one person, never to the global at-me subscription. A `dm`
+ * peer id keeps the `open:<openDingTalkId>` convention, so the same
+ * `parsePeerAddress` decides between `--user` and `--open-dingtalk-id`.
+ */
+export type FileSendTarget =
+  | { readonly kind: 'group'; readonly conversationId: string }
+  | { readonly kind: 'dm'; readonly peerUserId: string }
+
+/** One file send: the target, the absolute local path and its idempotency key. */
+export interface FileSendRequest {
+  readonly target: FileSendTarget
+  /** Absolute path of a file the caller already validated. */
+  readonly filePath: string
+  readonly idempotencyKey: string
 }

@@ -152,6 +152,20 @@ describe('DingTalkChannel lifecycle and operations', () => {
     expect(existsSync(ledger)).toBe(true)
   })
 
+  it('forwards a file send through the same facade', async () => {
+    const directory = tempDir()
+    const ledger = join(directory, 'ledger.jsonl')
+    const instance = channel(() => settings(), { FAKE_DWS_LEDGER: ledger })
+    const detail = await instance.sendFile({
+      target: { kind: 'group', conversationId: 'cid-1' },
+      filePath: join(directory, 'report.md'),
+      idempotencyKey: 'file-key-1',
+    })
+    expect(detail).toMatchObject({ result: 'sent' })
+    expect(detail.receipt).toBeTruthy()
+    expect(existsSync(ledger)).toBe(true)
+  })
+
   it('exposes discovery, validation and auth through the facade', async () => {
     const chats = writeJson(tempDir(), 'chats.json', {
       groups: [{ name: 'AI工程师孵化中心', openConversationId: 'cid-1' }],

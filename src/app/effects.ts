@@ -12,6 +12,11 @@
  * same instant. `Later` defers one attempt by a second without counting it as a
  * failure, which a handler uses when it is merely not allowed to run yet.
  *
+ * A process that dies mid-attempt leaves its row `running`. The first `start()`
+ * of the next process therefore reclaims every `running` row as `waiting`
+ * (keeping `attempts`), so crash recovery is possible at all; later starts on
+ * the same instance never touch running rows, which are its own live work.
+ *
  * A row keeps at most one active execution. The partial unique index admits one
  * `waiting`/`running` row per `(kind, key)`; enqueueing that key while its
  * attempt is running cannot insert a second row, so it rewrites the payload,
@@ -108,6 +113,7 @@ export class Effects {
   private concurrency = 1
   private started = false
   private stopped = false
+  private everStarted = false
   private pumpScheduled = false
   private timer: ReturnType<typeof setTimeout> | undefined
 
@@ -159,9 +165,22 @@ export class Effects {
     this.kick()
   }
 
-  /** Begin dispatching due rows; rows enqueued before `start` wait for it. */
+  /**
+   * Begin dispatching due rows; rows enqueued before `start` wait for it.
+   *
+   * The first start of an instance also reclaims rows a previous process left
+   * in `running`: a process that died mid-attempt never cleared its claim, and
+   * without this the row would stay invisible forever. `attempts` is kept, so a
+   * row that keeps crashing still reaches its limit and becomes `dead`. A later
+   * start (a resume after `drain`) never reclaims anything: this instance's
+   * in-flight rows are legitimate.
+   */
   start(options: StartOptions = {}): void {
     if (options.concurrency !== undefined) this.concurrency = Math.max(1, Math.floor(options.concurrency))
+    if (!this.everStarted) {
+      this.everStarted = true
+      this.reclaimRunning()
+    }
     this.started = true
     this.stopped = false
     this.kick()
@@ -191,6 +210,22 @@ export class Effects {
       }
       return
     }
+  }
+
+  /**
+   * Re-open rows a dead process left `running`.
+   *
+   * Only the first `start()` of this instance calls it; at that moment nothing
+   * is in flight here, so every `running` row belongs to an attempt that can no
+   * longer finish. `attempts` is deliberately untouched: a crash loop must
+   * still reach the handler's attempt limit instead of retrying forever.
+   */
+  private reclaimRunning(): void {
+    const at = this.now()
+    this.statement(
+      `UPDATE effects SET state = 'waiting', last_error = 'reclaimed after restart', due_at = ?, updated_at = ?
+       WHERE state = 'running'`,
+    ).run(at, at)
   }
 
   /** Rows still waiting or running, earliest due first. */

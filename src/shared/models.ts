@@ -141,6 +141,59 @@ export interface TaskDetail {
   readonly task: Task
   readonly approval: Approval | null
   readonly messages: readonly MessageView[]
+  /**
+   * The result delivery of a succeeded task, when one was attempted.
+   *
+   * `null` means no delivery record exists (no manifest, or the run never
+   * succeeded); a record whose `state` is `failed` is always a visible failure,
+   * never a silent shortfall.
+   */
+  readonly delivery?: TaskDeliveryView | null
+}
+
+/**
+ * Outcome of one whole file-delivery run.
+ *
+ * `failed` also covers a recipient whose conversation is `gone`: the file did
+ * not reach the recipient, so the run did not do what the task asked.
+ */
+export type TaskDeliveryState = 'done' | 'skipped' | 'failed'
+
+/** Outcome of one file handoff; `unknown` is never retried, `gone` is a failure. */
+export type TaskDeliveryItemState = 'sent' | 'unknown' | 'failed' | 'gone' | 'skipped'
+
+/** One file/recipient handoff as the task detail shows it. */
+export interface TaskDeliveryItemView {
+  readonly recipient: string
+  readonly kind: 'user' | 'group'
+  /** Workspace-relative file name; `*` marks a recipient-resolution failure. */
+  readonly file: string
+  readonly state: TaskDeliveryItemState
+  /** Stable failure code, when the item failed. */
+  readonly error?: string
+}
+
+/** How many items ended in each state. */
+export interface TaskDeliveryCountsView {
+  readonly sent: number
+  readonly unknown: number
+  readonly failed: number
+  readonly gone: number
+  readonly skipped: number
+}
+
+/** The delivered (or refused) files of one succeeded task. */
+export interface TaskDeliveryView {
+  readonly state: TaskDeliveryState
+  /** Stable code explaining a skip or a whole-run failure. */
+  readonly reason?: string
+  readonly counts: TaskDeliveryCountsView
+  readonly recipients: readonly { readonly kind: 'user' | 'group'; readonly label: string }[]
+  /** Workspace-relative file names, as the worker's manifest listed them. */
+  readonly files: readonly string[]
+  readonly items: readonly TaskDeliveryItemView[]
+  readonly startedAt?: string
+  readonly finishedAt?: string
 }
 
 export interface ThreadsPage {

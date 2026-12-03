@@ -50,7 +50,7 @@
 自动化（详见 [WS18 验收报告](../test-reports/WS18.md)）：
 
 - 全量 **70 files（69 passed + 1 skipped）/ 1048 passed / 3 skipped**（基线 v0.7.0 为 1021 passed；本版 +27 passed、文件数不变）。
-- 逐 spec：`channel-normalize` 22 → 28（+6）、`brain-policy` 27 → 34（+7）、`settings` 23 → 26（+3）、`pipeline-chat` 29 → 30（+1）、`pipeline-task` 9 → 14（+5）、`client-targets` 21 → 26（+5）；`api-routes` 仍 40 条，目标夹具改为断言 `approvalMode`。
+- 逐 spec：`channel-normalize` 22 → 28（+6）、`brain-policy` 27 → 34（+7）、`settings` 23 → 26（+3）、`pipeline-chat` 29 → 30（+1）、`pipeline-task` 9 → 14（+5）、`client-targets` 25 → 30（+5）；`api-routes` 仍 40 条，目标夹具改为断言 `approvalMode`。
 - 门禁：`tsc --noEmit` 0 错误；build 成功；Prettier 通过；`check-pack` → 16 artifacts / icon 711 bytes / 版本断言 `0.8.0`；`docs:settings` → 60 fields，重新生成后 `git diff --exit-code docs/011-settings-contract.md` 无输出。
 - 配置契约：管理 API 仍 24 条，设置仍 60 字段 / 10 block（`approvalMode` 是行内字段），schema 仍 2；locale 中英各 649 个顶层 key（+6）。
 

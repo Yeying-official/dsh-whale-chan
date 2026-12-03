@@ -46,7 +46,7 @@ git status --porcelain
 - `git diff --exit-code docs/011-settings-contract.md`：无输出（生成模板与已提交的 011 同步；任何差异都说明生成器模板落后于正文，必须先把模板改对再提交，不能靠手工改 011）；
 - `git status --porcelain`：为空。
 
-测试数相对 v0.7.0（**1021 / 70**）增加 **27 passed**，文件数仍 70（没有新增 spec 文件）：`channel-normalize` 22 → 28（+6，自聊单例外与边界）、`brain-policy` 27 → 34（+7，`findTargetRow` / `approvalModeFor` 优先级与默认值）、`settings` 23 → 26（+3，旧行读成 `manual`、三值枚举、拒绝未知值）、`pipeline-chat` 29 → 30（+1，分类前回声短路）、`pipeline-task` 9 → 14（+5，自动批准/拒绝、过期通知、已决定静默、幂等）、`client-targets` 21 → 26（+5，列、两档警示、缺失字段按 `manual`、保存携带字段）。`api-routes` 仍 40 条，但目标夹具改为断言 `GET targets` 输出 `approvalMode`。
+测试数相对 v0.7.0（**1021 / 70**）增加 **27 passed**，文件数仍 70（没有新增 spec 文件）：`channel-normalize` 22 → 28（+6，自聊单例外与边界）、`brain-policy` 27 → 34（+7，`findTargetRow` / `approvalModeFor` 优先级与默认值）、`settings` 23 → 26（+3，旧行读成 `manual`、三值枚举、拒绝未知值）、`pipeline-chat` 29 → 30（+1，分类前回声短路）、`pipeline-task` 9 → 14（+5，自动批准/拒绝、过期通知、已决定静默、幂等）、`client-targets` 25 → 30（+5，列、两档警示、缺失字段按 `manual`、保存携带字段）。`api-routes` 仍 40 条，但目标夹具改为断言 `GET targets` 输出 `approvalMode`。
 
 ## 3. 版本与变更日志
 

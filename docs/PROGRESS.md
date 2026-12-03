@@ -59,7 +59,7 @@ WS18 增加两件事：① **自聊单**——通道只对“`dm` 目标 id 等�
 | 审批模式 schema/wire | 通过（测试/生成） | `settings` 23 → 26（+3）：旧行读 `manual`、三值枚举、拒绝未知值；`api-routes` 40 条断言 `GET targets` 输出 `approvalMode`                 |
 | 模式解析             | 通过（测试）      | `brain-policy` 27 → 34（+7）：`findTargetRow` 与回复闸门同优先级、`approvalModeFor` 缺行回退 `manual`                                     |
 | 自动裁决 effect      | 通过（测试）      | `pipeline-task` 9 → 14（+5）：自动批准后派工、自动拒绝、过期 → `task_decision_refused`、已决定静默跳过、重复 `decide` 幂等                |
-| 面板审批模式列       | 通过（测试）      | `client-targets` 21 → 26（+5）：三条文案、按模式两条警示、缺失字段按 `manual`、保存每行携带字段                                           |
+| 面板审批模式列       | 通过（测试）      | `client-targets` 25 → 30（+5）：三条文案、按模式两条警示、缺失字段按 `manual`、保存每行携带字段                                           |
 | 真机 / 活体          | **未做**          | 没有真实账号自聊单，没有真实任务的自动派工/拒绝，也没有在运行中的 DSH 桌面端重载插件观察面板列与新 effect                                 |
 | 文档随版本更新       | 完成（本快照）    | README / CHANGELOG / 002 / 003 / 005 / 006 / 007 / 010 / 011 / 012 / 013 / 兼容矩阵 / PR / WS18 报告 / 本文件                             |
 
@@ -72,7 +72,7 @@ WS18 增加两件事：① **自聊单**——通道只对“`dm` 目标 id 等�
 - `node <tsdown>/dist/run.mjs`（等价 `pnpm build`）：成功（宿主 ESM + 客户端 CJS）。
 - `node <prettier>/bin/prettier.cjs --check .`（等价 `pnpm format:check`）通过；`node scripts/check-pack.mjs` → `16 artifacts`，icon 711 bytes，版本断言 `0.8.0`。
 - `node scripts/generate-settings-docs.mjs` → `wrote docs/011-settings-contract.md with 60 fields`；重新生成后 `git diff --exit-code docs/011-settings-contract.md` 无输出。
-- 单测证据（见 [WS18 报告](test-reports/WS18.md)）：`channel-normalize` 28、`brain-policy` 34、`settings` 26、`pipeline-chat` 30、`pipeline-task` 14、`client-targets` 30（26 条声明，含参数化）、`api-routes` 40。
+- 单测证据（见 [WS18 报告](test-reports/WS18.md)）：`channel-normalize` 28、`brain-policy` 34、`settings` 26、`pipeline-chat` 30、`pipeline-task` 14、`client-targets` 30（含参数化用例）、`api-routes` 40。
 - 增量相对 v0.7.0：**+27 passed、文件数不变（70）**——`channel-normalize` +6、`brain-policy` +7、`settings` +3、`pipeline-chat` +1、`pipeline-task` +5、`client-targets` +5；没有新增 spec 文件。
 - **没有真机证据、没有活体重载**：未在真实账号上跑过自聊单，未让自动批准/拒绝派过真实任务，也未在运行中的 DSH 桌面端重载插件观察目标页新列与 `decide` effect；三者都只有单元/集成测试与假 `dws` 夹具证据。
 - 文档门禁：README / CHANGELOG / 002 / 003 / 005 / 006 / 007 / 010 / 011 / 012 / 013 / 兼容矩阵 / PR / 报告链接核对通过；`docs/011` 由生成器产出，未手改。

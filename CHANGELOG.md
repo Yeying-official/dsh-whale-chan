@@ -22,7 +22,7 @@
 - **分类前回声短路**（`src/app/effects-chat.ts`）：`classify` 在花模型调用之前先用 `isEcho` 比对最近出站文本，命中即 `defer(decisionId, 'echo')`。自聊单里助手自己的回复会作为入站事件回来，这一步让每个回合只留下一条回声事件、零分类调用，也不会被误判为任务；`compose` 保留原有的 echo 检查作为其它线程的兜底。
 - **任务裁决从“只有人”变成“人或有意的自动模式”**：`classify` 在创建任务后按捕获时的目标解析 `approvalMode`，非 `manual` 时 enqueue `decide`。模式随 effect payload 固化，之后改设置不回溯；重试同一 effect 也按捕获时的意图裁决。人已经决定过的任务（不再是 `awaiting-approval`）被静默跳过，不产生第二条通知；过期等 `UserError` 变成一条 `task_decision_refused` 通知（`reason` 为稳定错误码，如 `approvalExpired`），不重试。
 - **面板保存语义**：保存的目标块中每一行都带 `approvalMode`（strict schema 要求），未知值在读取草稿时被收敛为 `manual` 后回写；老宿主省略该字段时面板显示并保存 `manual`，不会因为升级后的第一次保存意外打开自动裁决。
-- **文案与测试**：locale 中英各 643 → **649** 个顶层 key（`targets.approvalMode.*` 3 个、`settings.rows.approvalMode` 与两条按模式警示 3 个）；全量测试 1021 → **1048 passed**（+27，文件数仍 70），其中 `channel-normalize` 22 → 28、`brain-policy` 27 → 34、`settings` 23 → 26、`pipeline-chat` 29 → 30、`pipeline-task` 9 → 14、`client-targets` 21 → 26。
+- **文案与测试**：locale 中英各 643 → **649** 个顶层 key（`targets.approvalMode.*` 3 个、`settings.rows.approvalMode` 与两条按模式警示 3 个）；全量测试 1021 → **1048 passed**（+27，文件数仍 70），其中 `channel-normalize` 22 → 28、`brain-policy` 27 → 34、`settings` 23 → 26、`pipeline-chat` 29 → 30、`pipeline-task` 9 → 14、`client-targets` 25 → 30。
 
 ### Security
 

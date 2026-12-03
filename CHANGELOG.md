@@ -2,6 +2,52 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.8.0] - 2026-12-03
+
+**新增“目标级审批模式”，并放开“自聊单”这条通道例外**（WS18）。目标行新增 `approvalMode`（`manual` / `auto-approve` / `auto-reject`，默认 `manual`）：`auto-approve` 在任务捕获后立即按主人的选择批准并派工，`auto-reject` 在捕获后立即拒绝；自动决定记录为 `decidedBy = 'approval-mode'`，审计 actor 仍显示 `owner`，机器可读信号是 `approvals.decided_by`。通道侧只对“`dm` 目标、且目标 id 等于主人自己的 userId”放行主人自己账号发出的事件（自聊单），群、@我、其它单聊与 `open:` 形式仍走 self 过滤；回复链在分类前新增回声短路，助手自己的回复回到自聊单时记为 `defer(reason=echo)`，每个回合一次回声事件、零分类调用。管理 API 仍 **24 条**，设置仍 **60 字段 / 10 block**（`approvalMode` 是 `targets.rows` 的行内字段，不计入叶子字段），schema 仍 **2**、无迁移；locale 中英各 643 → **649** 个顶层 key（新增 6 个审批模式文案）；`npm pack` 仍 **16 个 artifacts**。全量 **70 files（69 passed + 1 skipped）/ 1048 passed / 3 skipped**（v0.7.0 为 1021 passed，本版 +27）。**本版没有真机验收，也没有在运行中的 DSH 桌面端重载插件做活体验收。**
+
+### Added
+
+- **`ApprovalMode` 与 `APPROVAL_MODES`**（`src/shared/limits.ts`）：`manual` / `auto-approve` / `auto-reject` 三个值，与 `TargetKind`、`ReplyMode` 放在同一处共享常量里；类型只描述“任务捕获后怎么裁决”，不参与回复策略。
+- **目标行字段 `targets.rows[].approvalMode`**（`src/shared/settings.ts`）：`z.enum(APPROVAL_MODES).default('manual')`，行对象仍是 strict；旧数据库里没有该字段的目标行**按 `manual` 解析**，因此升级本身不会让任何任务被自动决定。
+- **线协议字段**（`src/shared/models.ts`、`src/app/views.ts`）：`Target.approvalMode` 是可选字段，`GET targets` 为每一行投影当前值；旧宿主不发该字段时面板按 `manual` 读取。管理 API 没有新增路由。
+- **`findTargetRow` / `approvalModeFor`**（`src/brain/policy.ts`）：把原先私有的目标行解析顺序导出为纯函数（at-me 行 → `group:<cid>` 行 → 创建线程的行），并新增“这一行决定任务怎么裁决”的解析入口；没有匹配行时回退 `manual`。回复闸门与任务裁决因此共用同一套优先级。
+- **`decide` 效果**（`src/app/effects-task.ts`）：新的持久 effect，payload 为 `{taskId, approvalMode}`。只处理 `awaiting-approval` 任务；`auto-approve` 调 `engine.approveTask({ by: 'approval-mode' })` 后 enqueue 与 HTTP 批准路由相同的 `launch`（同一 `assignmentId` 与工作区），`auto-reject` 调 `engine.rejectTask({ by: 'approval-mode' })`。
+- **`ApprovalActor`**（`src/core/model.ts`、`src/core/engine.ts`）：`'owner' | 'approval-mode'`；`Approval.decidedBy` 与 `approveTask` / `rejectTask` 的 `by` 使用它。HTTP 批准路由仍固定传 `owner`，所以既有行为不变。
+- **面板「审批模式」列**（`src/client/fields.tsx`、`src/client/pages/targets.tsx`）：目标行编辑器新增下拉（人工审批 / 自动批准 / 自动拒绝）与按模式的警示文案；`toRows` 把缺失字段读成 `manual`，`rowsFromValue` 只白名单三个值，新发现的行与「添加」的行都从 `manual` 起步，保存时每行都显式携带该字段。
+
+### Changed
+
+- **通道 self 过滤新增自聊单例外**（`src/channel/normalize.ts`）：只有当目标 `kind === 'dm'`、目标 id 去空白后等于 `ownerUserId`、且 owner id 非空时，主人在自己账号下发的事件才不被判 `self`。`group`、`at-me`、其它 `dm` 以及 `open:<openDingtalkId>` 形态的自聊目标仍会被过滤——通道拿不到主人的 open id，无法证明那是自己。
+- **分类前回声短路**（`src/app/effects-chat.ts`）：`classify` 在花模型调用之前先用 `isEcho` 比对最近出站文本，命中即 `defer(decisionId, 'echo')`。自聊单里助手自己的回复会作为入站事件回来，这一步让每个回合只留下一条回声事件、零分类调用，也不会被误判为任务；`compose` 保留原有的 echo 检查作为其它线程的兜底。
+- **任务裁决从“只有人”变成“人或有意的自动模式”**：`classify` 在创建任务后按捕获时的目标解析 `approvalMode`，非 `manual` 时 enqueue `decide`。模式随 effect payload 固化，之后改设置不回溯；重试同一 effect 也按捕获时的意图裁决。人已经决定过的任务（不再是 `awaiting-approval`）被静默跳过，不产生第二条通知；过期等 `UserError` 变成一条 `task_decision_refused` 通知（`reason` 为稳定错误码，如 `approvalExpired`），不重试。
+- **面板保存语义**：保存的目标块中每一行都带 `approvalMode`（strict schema 要求），未知值在读取草稿时被收敛为 `manual` 后回写；老宿主省略该字段时面板显示并保存 `manual`，不会因为升级后的第一次保存意外打开自动裁决。
+- **文案与测试**：locale 中英各 643 → **649** 个顶层 key（`targets.approvalMode.*` 3 个、`settings.rows.approvalMode` 与两条按模式警示 3 个）；全量测试 1021 → **1048 passed**（+27，文件数仍 70），其中 `channel-normalize` 22 → 28、`brain-policy` 27 → 34、`settings` 23 → 26、`pipeline-chat` 29 → 30、`pipeline-task` 9 → 14、`client-targets` 21 → 26。
+
+### Security
+
+- **自动批准是明确的选择，不是默认值**：`approvalMode` 默认 `manual`；只有主人在目标行显式选择 `auto-approve` 后，捕获的任务才会跳过人工确认。领域仍先写入 `pending` Approval 再立即批准，派工、工作区、权限预设与超时都走与 HTTP 批准完全相同的路径，没有第二条执行入口。建议只对低风险、专用工作区的目标开启，并保留 `tasks.permissionPreset` 的窄权限。
+- **自动拒绝是失败关闭**：`auto-reject` 在捕获后立即拒绝，不派工、不建会话；它适合“这个群只聊天、不接活”的场景，比让任务堆在待批准里更干净。
+- **自聊单只放行主人自己的账号**：通道例外仅覆盖“dm 目标 id == owner userId”这一种形态，且 owner id 为空时绝不放行；群消息、@ 我、别人的单聊与 `open:` 目标仍按 `self` 丢弃。回声在分类前被丢弃，因此自聊单不会因为“自己回自己”触发模型调用或任务捕获。
+- **审计口径未变**：自动决定仍写 `approvals.decided_by = 'approval-mode'` 与批准备注，但审计页的 actor 仍显示 `owner`（既有 `views.ts` 映射）；需要区分“人批的”和“模式批的”时，查数据库字段而不是审计 actor。
+
+### Migration
+
+- **无 schema 变化、无迁移脚本**：`SCHEMA_VERSION` 仍为 2，`approvals.decided_by` 仍是 TEXT（只多了一个合法取值），没有新表、新列或新索引。
+- **旧目标行读成 `manual`**：升级后所有既有目标行都是人工审批，行为与 v0.7.0 一致；想让某个目标自动裁决，需要在「目标」页显式改这一行并保存。**不需要重放或修复历史消息**，也不会追溯裁决已存在的待批准任务。
+- **旧客户端 / 旧宿主**：旧面板读取时忽略新字段（不显示列）；它保存目标块时不会带 `approvalMode`，0.8.0 的 schema 会把缺失值按 `manual` 解析，因此所有行会回到人工审批——方向是安全的（不会意外打开自动裁决），但已配置的自动模式会丢失，正常升级应同时升级面板。旧宿主（0.7.0 运行）省略该字段，0.8.0 面板按 `manual` 显示与保存。
+- **回退到 v0.7.0 会让 `targets` 整块回退默认值**：v0.7.0 的目标行 schema 是 strict，会把 `approvalMode` 当成未知字段，于是整个 `targets` block 在内存中回退默认值（`rows=[]`）并在健康检查里记一条 warning——与之前新增字段的回退模式相同。**回退前先记录 `targets` 的值；回退期间不要重新保存目标块**（那会用空行覆盖数据库里的真实配置）。库里的行不会被删除，重新升级到 0.8.0 即可恢复；回退后通道没有目标、不会订阅，这是预期行为。
+- **回退后的行为差异**：自聊单重新被 self 过滤（主人自己账号发的消息全部丢弃），分类前的回声短路消失（回声会在 compose 阶段被兜底丢弃，但会多花一次分类调用），面板少一列且不再接受 `approvalMode`。消息、任务、批准、审计与会话都不受影响。
+- **更早版本**：v0.6.0 及更早同样能打开同一个库（schema 仍 2）；它们的 strict schema 同样会拒绝新字段，把 `targets` 回退默认值，规则同上。
+
+### Known limitations
+
+- **审计页 actor 仍显示 `owner`**：自动批准/拒绝的事件在审计视图里与人工操作不可区分；机器可读信号只有 `approvals.decided_by`，需要在数据库或后续版本的面板里查看。
+- **模式在捕获时解析，之后改设置不回溯**：把某行从 `manual` 改成 `auto-approve` 只影响之后捕获的任务；已经 `awaiting-approval` 的任务仍需人工处理。effect payload 固化模式是刻意的（崩溃重试不会因为设置变化而改变决定）。
+- **`open:` 自聊目标仍会被 self 过滤**：只有裸 `userId` 形态能被通道识别；`open:<openDingtalkId>` 的单聊目标若指向主人自己，事件仍会被丢弃。
+- **自聊单每回合一次回声事件**：助手自己的回复会作为入站事件回来，在分类前被 `defer(reason=echo)` 丢弃——不花分类调用，但会在决策与审计里留下一条记录，这是“证明它是回声”的代价。
+- **没有真机验收，也没有活体插件重载**：本版只有单元/集成测试与构建门禁；没有在真实钉钉账号上跑过自聊单或自动批准，也没有在运行中的 DSH 桌面端重载插件观察面板列与新 effect。真实账号的 `dws` 事件形状、（自聊单的）发送回执与自动派工的时序都未现场确认，见 [WS18 验收报告](docs/test-reports/WS18.md)。
+
 ## [0.7.0] - 2026-11-30
 
 **新增“本地知识库 MCP”这条可选检索通道**（WS17）。回复链路本来就有一次联网检索；现在同一次检索会**并行**查询主人在面板里配置的本地 MCP 服务器（最多 3 台，0 台即 no-op；HTTP JSON-RPC），把事实与文档标题作为独立的「本地知识库资料」段注入回复提示词。**不配置就是 no-op**：总开关关闭、没有服务器或没填全端点时，提示词与 v0.6.0 逐字节一致。新增设置 block `knowledge`（2 个字段 / 每行 12 个字段）、3 条管理路由（`GET knowledge`、`POST knowledge/test`、`POST knowledge/search`）、面板第 8 个页签与第六份模板 `prompts/knowledge.md`。管理 API 21 → **24 条**，设置 58/9 → **60/10**，locale 中英各 **643** 个顶层 key（按「`meta` 除外」口径 642），`npm pack` 15 → **16 个 artifacts**。schema 仍为 2、无迁移、无新依赖、`engines.dsh` 与 `dsh.compatibility` 不变。**已在真实本地 OntoRAG MCP 上做定向验活（3 条通过）；in-DSH 桌面端的面板复核未做。**

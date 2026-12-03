@@ -373,6 +373,12 @@ const MENTION_ONLY_HINTS = {
   dm: 'settings.rows.mentionOnly.dm',
 } as const
 
+/** Consequence of each automatic approval mode; `manual` has no warning. */
+const APPROVAL_WARNINGS = {
+  'auto-approve': 'settings.rows.approvalModeApproveWarning',
+  'auto-reject': 'settings.rows.approvalModeRejectWarning',
+} as const
+
 /** Stack a control and its inline hint inside one table cell. */
 const CELL_STACK = { display: 'flex', flexDirection: 'column', gap: 4 } as const
 
@@ -542,7 +548,7 @@ export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: 
                         ))}
                       </select>
                       {row.approvalMode !== 'manual' ? (
-                        <span className="wc-cell-meta">{t('settings.rows.approvalModeWarning')}</span>
+                        <span className="wc-cell-meta">{t(APPROVAL_WARNINGS[row.approvalMode])}</span>
                       ) : null}
                     </div>
                   </td>

@@ -491,7 +491,7 @@ describe('target approval mode', () => {
     renderTargets(handler({ targets: targetsFixture([targetFixture({ approvalMode: 'auto-approve' })]) }))
     await screen.findByDisplayValue('项目群')
     expect(approvalSelect(1).value).toBe('auto-approve')
-    expect(screen.getByText(zh['settings.rows.approvalModeWarning'])).toBeTruthy()
+    expect(screen.getByText(zh['settings.rows.approvalModeApproveWarning'])).toBeTruthy()
   })
 
   it('marks the draft dirty and saves the changed mode for that row', async () => {
@@ -500,6 +500,8 @@ describe('target approval mode', () => {
     await screen.findByDisplayValue('项目群')
     await user.selectOptions(approvalSelect(1), 'auto-reject')
     expect(screen.getByText(zh['targets.dirty'])).toBeTruthy()
+    expect(screen.getByText(zh['settings.rows.approvalModeRejectWarning'])).toBeTruthy()
+    expect(screen.queryByText(zh['settings.rows.approvalModeApproveWarning'])).toBeNull()
     await user.click(screen.getByRole('button', { name: zh['targets.save'] }))
     await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/targets')).toHaveLength(1))
     const body = requestBodies(view.fetchMock, 'PUT', 'settings/targets')[0] as {
@@ -515,7 +517,8 @@ describe('target approval mode', () => {
     const view = renderTargets(handler())
     await screen.findByDisplayValue('项目群')
     expect(approvalSelect(1).value).toBe('manual')
-    expect(screen.queryByText(zh['settings.rows.approvalModeWarning'])).toBeNull()
+    expect(screen.queryByText(zh['settings.rows.approvalModeApproveWarning'])).toBeNull()
+    expect(screen.queryByText(zh['settings.rows.approvalModeRejectWarning'])).toBeNull()
     await user.click(screen.getByRole('switch', { name: `${zh['settings.rows.mentionOnly']} 1` }))
     await user.click(screen.getByRole('button', { name: zh['targets.save'] }))
     await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/targets')).toHaveLength(1))

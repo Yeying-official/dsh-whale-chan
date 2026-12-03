@@ -3,7 +3,7 @@
 - 分支：`docs/ws18`（worktree `ws18-docs`，文档与版本收口）；实现分布在 WS18-A/B/C 三个分支
 - 基线与集成：`36b6a19`（`chore(merge): ws18 targets approval mode panel`，已含三个功能的合并）
 - 提交：WS18-A `9810cca`（通道自聊单）、`80d6477`（分类前回声短路）、`07dba8e`（协议文档），集成合并 `9187fb0`；WS18-B `c53b715`（合约/wire）、`75054fb`（策略解析）、`392c5f6`（`ApprovalActor`）、`305f66b`（`decide` effect），集成合并 `e4f3fe4`；WS18-C `409f6b6`（面板列）、`936486f`（组件测试）、`e954d80`（按模式警示修复），集成合并 `36b6a19`
-- 状态：实现与自动化验收完成（**70 files（69 passed + 1 skipped）/ 1048 passed / 3 skipped**）；**未合并、未打 tag、未真机验收、未做活体重载**
+- 状态：实现与自动化验收完成（**70 files（69 passed + 1 skipped）/ 1048 passed / 3 skipped**）；已以 `--no-ff` 合并到 `main` `fbc0bf4`，annotated tag `v0.8.0`（本地、未 push）；**未真机验收、未做活体重载**
 - 关联：[002 授权与回复策略](../002-authorization.md)、[003 执行](../003-execution.md)、[005 面板](../005-panel.md)、[006 部署](../006-deployment.md)、[007 架构](../007-architecture.md)、[011 设置合约](../011-settings-contract.md)、[012 发布](../012-release.md)、[013 安全](../013-security.md)、[兼容矩阵](../compatibility.md)、[WS18 验收报告](../test-reports/WS18.md)
 
 ## 1. 需求
@@ -82,6 +82,6 @@
 
 - 基线：`36b6a19`（集成提交，含 WS18-A/B/C 三次合并）
 - 实现提交：`9810cca`、`80d6477`、`07dba8e`（合并 `9187fb0`）；`c53b715`、`75054fb`、`392c5f6`、`305f66b`（合并 `e4f3fe4`）；`409f6b6`、`936486f`、`e954d80`（合并 `36b6a19`）
-- 文档与版本收口：本分支 `docs/ws18`（提交见 `git log`）
-- **合并坐标：待回填（lead 合并并打 tag 后更新本节）。**
-- **tag：待回填。**
+- 文档与版本收口：`04a1874`（`docs/ws18` 上的文档与版本提交，已并入合并提交）
+- **合并坐标：`--no-ff` 合并到 `main` `fbc0bf4`（`chore(merge): ws18 self dm and approval modes`，parents `51e67d5` + `04a1874`，43 files / +1488 −361）。**
+- **tag：`v0.8.0`（annotated，打在 `fbc0bf4`，本地、未 push）。**

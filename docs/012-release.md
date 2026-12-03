@@ -1,8 +1,8 @@
 # 012 发布
 
-> 当前状态：**v0.8.0 待合并**——WS18 已完成（自聊单通道例外、目标级审批模式、目标页面板列三个分支），文档与版本收口在本分支 `docs/ws18`（基线为集成提交 `36b6a19`）。管理 API 仍 **24 条**，schema 仍 **2**，设置仍 **60 字段 / 10 block**（`approvalMode` 是 `targets.rows` 的行内字段，不是新的叶子字段），locale 中英各 **649** 个顶层 key（较 v0.7.0 的 643 增加 6 个），`npm pack` 仍 **16 个 artifacts**，全量 **70 files（69 passed + 1 skipped）/ 1048 passed / 3 skipped**（较 v0.7.0 的 1021 passed 增加 27）。
+> 当前状态：**v0.8.0 已收口完成**——已以 `--no-ff` 合并到 `main` `fbc0bf4`（`chore(merge): ws18 self dm and approval modes`），annotated tag `v0.8.0` 打在 `fbc0bf4` 上（本地、未 push）。WS18 已完成（自聊单通道例外、目标级审批模式、目标页面板列三个分支，集成链 `9187fb0` → `e4f3fe4` → `36b6a19` → `04a1874`）。管理 API 仍 **24 条**，schema 仍 **2**，设置仍 **60 字段 / 10 block**（`approvalMode` 是 `targets.rows` 的行内字段，不是新的叶子字段），locale 中英各 **649** 个顶层 key（较 v0.7.0 的 643 增加 6 个），`npm pack` 仍 **16 个 artifacts**，全量 **70 files（69 passed + 1 skipped）/ 1048 passed / 3 skipped**（较 v0.7.0 的 1021 passed 增加 27）。
 >
-> 合并坐标：待回填（lead 合并并打 tag 后更新本节）。
+> 合并坐标：`fbc0bf4`（`--no-ff` 合并 `dsh-409ab061-a28b` 到 `main`，parents `51e67d5` + `04a1874`，43 files / +1488 −361）；tag `v0.8.0`（annotated，打在 `fbc0bf4`，本地、未 push）。
 >
 > 版本 `0.8.0`，日期 `2026-12-03`。`private: true`，不发布到 npm。
 >
@@ -20,7 +20,7 @@
 | 发布渠道   | `private: true`，**不发 npm**；以本地目录或归档 bundle 安装到 DSH                                                                                                                                             |
 | 产物       | `pnpm build` 生成 `lib/`；`npm pack --dry-run` 为 **16 个 artifacts**（与 v0.7.0 相同），icon 711 bytes                                                                                                       |
 | 文档       | `docs/` 与 `CHANGELOG.md` **只在仓库/发行页**；npm 包只含 `README.md` 与运行产物，README 里的 docs 链接包内不可达                                                                                             |
-| 合并与发布 | 实现/文档代理只准备发布提交；合并、tag、push 与 profile 安装由发布负责人执行（本版尚未合并，坐标待回填）                                                                                                      |
+| 合并与发布 | 本版已由 `lead` 于 2026-12-03 完成 `--no-ff` 合并（`main` `fbc0bf4`）与本地 annotated tag `v0.8.0`（均未 push）；profile 安装仍未执行                                                                         |
 
 ## 2. 发布门禁
 
@@ -55,7 +55,7 @@ git status --porcelain
 - [x] `scripts/check-pack.mjs` → 版本断言 `0.8.0`
 - [x] `CHANGELOG.md` → `## [0.8.0] - 2026-12-03`，含摘要、Added / Changed / Security / Migration / Known limitations；`0.7.0` 及更早段落保留
 - [x] `docs/compatibility.md` → 适用版本 `0.8.0`、最后核对 2026-12-03、§5.7 审批模式与 §5.8 自聊单（行为、默认、回退）、回退到 0.7.0 的 strict schema 后果
-- [x] `docs/PROGRESS.md` → 标题/快照时间 2026-12-03、状态段（WS18 完成、分支与提交、合并待回填）、§1 新增 WS18 行、§2 发布门禁数字（70 / 1048 + 3、60 字段 / 24 路由、16 artifacts）
+- [x] `docs/PROGRESS.md` → 标题/快照时间 2026-12-03、状态段（WS18 完成、合并坐标 `fbc0bf4` 与 tag `v0.8.0`）、§1 新增 WS18 行、§2 发布门禁数字（70 / 1048 + 3、60 字段 / 24 路由、16 artifacts）
 - [x] `README.md` → v0.8.0 状态、功能表「目标级审批模式」与「自聊单」、架构计数仍 8 页签 / 24 路由 / 60 字段、安装验证版本 `0.8.0`、011 索引 60 字段、WS18 PR/报告索引、文末当前版本
 - [x] `docs/002-authorization.md` → §5.1 自聊单通道例外及边界、§7 审批模式小节、§8 设置映射
 - [x] `docs/003-execution.md` → §2 批准门：三值模式、`decide` 效果、捕获时解析、过期/已决定语义、与 HTTP 批准共用 launch
@@ -65,14 +65,12 @@ git status --porcelain
 - [x] `docs/010-design.md` → §7 批准语义（默认人工、目标级自动模式是显式选择）、§10 版本 `0.8.0`
 - [x] `docs/013-security.md` → §2 人工批准控制的口径与 §7 风险表述（自动模式是显式豁免）
 - [x] `docs/011-settings-contract.md` → 由 `scripts/generate-settings-docs.mjs` 重新生成（60 字段）；生成器头部叙述更新到 WS18/v0.8.0，**未手改 011**
-- [x] `docs/pr/WS18-self-dm-approval-modes.md` → 需求、决策、文件级实现、测试证据、评审修复、兼容/回退、已知限制、合并坐标（`待回填`）
+- [x] `docs/pr/WS18-self-dm-approval-modes.md` → 需求、决策、文件级实现、测试证据、评审修复、兼容/回退、已知限制、合并坐标（`fbc0bf4` / `v0.8.0`）
 - [x] `docs/test-reports/WS18.md` → 实际命令、逐 spec 数字、全量结果、tsc/build/prettier/check-pack/docs-diff、覆盖矩阵、未覆盖项
-- [ ] 合并坐标：`--no-ff` 合并与 tag 由发布负责人执行
-- [ ] 发布 tag：`v0.8.0`（待发布负责人打 annotated tag；本分支不 tag、不 push）
+- [x] 合并坐标：`--no-ff` 合并到 `main` `fbc0bf4`（`chore(merge): ws18 self dm and approval modes`，parents `51e67d5` + `04a1874`，43 files / +1488 −361）
+- [x] 发布 tag：`v0.8.0`（annotated，打在 `fbc0bf4`，本地、未 push）
 - [ ] 真机复核：真实账号自聊单一次、自动批准/自动拒绝各一次（本版未做）；in-DSH 桌面端重载插件观察目标页新列与新 effect（本版未做）
 - [ ] 发布复核人确认“自聊单与审批模式只有自动化测试证据、未做真机验收与活体重载”的表述与 [WS18 报告](test-reports/WS18.md)、CHANGELOG 一致
-
-> 合并坐标：待回填（lead 合并并打 tag 后更新本节）。
 
 ## 4. 安装与卸载
 
@@ -203,9 +201,9 @@ node node_modules/vitest/vitest.mjs run tests/knowledge-live.spec.ts
 - 验收后把测试群目标设为 `enabled=false`（保留该行与工作区），让通道回到 `idle: no enabled targets`；审批模式目标改回 `manual`；知识库若只用于验活，验完把总开关或该行 `enabled` 关掉即可（配置与 key 保留在 `state.db`）。
 - v0.5.0/v0.6.0 需要补的历史真机清单不变：① 单聊订阅与单聊出站回复；② 长引用正文完整、脚注最多 3 条且没有被截半；③ 可重试失败只重试一次后 `defer`，`decisions.attempts` +1；④ 关掉 `reply.autoRetry` 后同样的失败直接 `defer`。补验前先备份 `stateDir`，只在测试群执行。
 
-## 7. 打 tag（待执行）
+## 7. 打 tag（已执行）
 
-`v0.8.0` 的合并与 tag 由发布负责人执行；本分支（`docs/ws18`）只准备发布提交，不合并、不 tag、不 push。
+`v0.8.0` 的合并与 tag 已由发布负责人（`lead`）于 2026-12-03 执行：`--no-ff` 合并到 `main` `fbc0bf4`，annotated tag `v0.8.0` 打在该提交上（本地、未 push）。
 
 ```bash
 # 最终门禁（干净工作区）
@@ -219,9 +217,9 @@ git tag -a v0.8.0 -m "dsh-whale-chan-assistant 0.8.0"
 git show --stat v0.8.0
 ```
 
-- **`v0.8.0` 尚未打 tag**；合并提交与 tag 坐标待回填（见文首与 §3 末尾的占位行）。
+- **`v0.8.0` 已打 annotated tag**（本地、未 push）：合并提交与 tag 坐标均为 `fbc0bf4`（见文首与 §3）。
 - 实现提交：WS18-A（自聊单通道例外与回声短路）`9810cca`、`80d6477`、`07dba8e`，集成合并 `9187fb0`；WS18-B（审批模式后端）`c53b715`、`75054fb`、`392c5f6`、`305f66b`，集成合并 `e4f3fe4`；WS18-C（面板列）`409f6b6`、`936486f`、`e954d80`，集成合并 `36b6a19`。
-- tag 指向的提交应包含版本 bump、CHANGELOG、compatibility、PROGRESS、README、002/003/005/006/007/010/013、011 生成结果与 WS18 报告/PR。
+- tag 指向的提交包含版本 bump、CHANGELOG、compatibility、PROGRESS、README、002/003/005/006/007/010/013、011 生成结果与 WS18 报告/PR。
 - 打 tag 后如需归档，再执行 `npm pack --ignore-scripts`；产物不入库（`.gitignore` 已忽略 `*.tgz`）。
 
 ## 8. 回滚

@@ -213,9 +213,11 @@ node scripts/check-pack.mjs
 git status --porcelain
 
 # annotated tag（合并提交产生后执行）
-git tag -a v0.8.0 -m "dsh-whale-chan-assistant 0.8.0"
+git tag -a v0.8.0 -m "v0.8.0: self dm channel exception and per-target approval modes"
 git show --stat v0.8.0
 ```
+
+本版实际执行的就是这条命令；tag 对象为 annotated，tagger 2026-12-03 +0800，本地未 push。
 
 - **`v0.8.0` 已打 annotated tag**（本地、未 push）：合并提交与 tag 坐标均为 `fbc0bf4`（见文首与 §3）。
 - 实现提交：WS18-A（自聊单通道例外与回声短路）`9810cca`、`80d6477`、`07dba8e`，集成合并 `9187fb0`；WS18-B（审批模式后端）`c53b715`、`75054fb`、`392c5f6`、`305f66b`，集成合并 `e4f3fe4`；WS18-C（面板列）`409f6b6`、`936486f`、`e954d80`，集成合并 `36b6a19`。

@@ -75,6 +75,35 @@ describe('automatic replies', () => {
   })
 })
 
+describe('the pre-classification echo guard', () => {
+  /** Classifier requests are the model calls bounded to the JSON answer. */
+  function classifyCalls(h: PipelineHarness): number {
+    return h.model.current.requests.filter((request) => request.maxChars === 800).length
+  }
+
+  function latestDecision(h: PipelineHarness) {
+    const row = h.runtime.store.db.prepare('SELECT id FROM decisions ORDER BY rowid DESC LIMIT 1').get() as Record<
+      string,
+      unknown
+    >
+    return h.runtime.engine.decision(String(row['id']))
+  }
+
+  it('defers an echoed outbound body before the classifier is called', async () => {
+    const h = await start()
+    await deliver(h)
+    const sent = h.channel.sends[0]?.text ?? ''
+    expect(sent.length).toBeGreaterThan(0)
+    expect(classifyCalls(h)).toBe(1)
+
+    await deliver(h, { id: 'message-self-echo', text: sent })
+
+    expect(classifyCalls(h)).toBe(1)
+    expect(h.channel.sends).toHaveLength(1)
+    expect(latestDecision(h)).toMatchObject({ status: 'deferred', reason: 'echo' })
+  })
+})
+
 describe('the reply gate downgrades or refuses', () => {
   it('drafts without sending when the target asks for review', async () => {
     const h = await start({

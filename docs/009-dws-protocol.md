@@ -160,14 +160,18 @@ DSH 宿主进程不保证继承交互 shell 的 `PATH`。Windows 上 npm 全局�
 
 ### 4.3 跳过原因（固定顺序）**[F]**
 
-| 顺序 | skip          | 条件                                                                                 |
-| ---- | ------------- | ------------------------------------------------------------------------------------ |
-| 1    | `unsupported` | 撤回/系统/群成员变化/已读/reaction 等类型，或带 `recallAt`/`isRecall`                |
-| 2    | `malformed`   | 非对象、缺消息 id、缺发送者、群消息缺会话 id                                         |
-| 3    | `self`        | 发送者 open id/userId 命中 ownerUserId，或昵称等于 ownerNick（T3 无 staffId 时兜底） |
-| 4    | `broadcast`   | 纯广播且未直接 @ 本人，且 `ignoreBroadcast` 打开                                     |
-| 5    | `unsupported` | 正文为空但检测到图片/文件/语音/视频等媒体迹象（`detail=media-only`）                 |
-| 6    | `empty`       | 正文为空**且**没有任何媒体迹象                                                       |
+| 顺序 | skip          | 条件                                                                                                           |
+| ---- | ------------- | -------------------------------------------------------------------------------------------------------------- |
+| 1    | `unsupported` | 撤回/系统/群成员变化/已读/reaction 等类型，或带 `recallAt`/`isRecall`                                          |
+| 2    | `malformed`   | 非对象、缺消息 id、缺发送者、群消息缺会话 id                                                                   |
+| 3    | `self`        | 发送者 open id/userId 命中 ownerUserId，或昵称等于 ownerNick（T3 无 staffId 时兜底）；自聊 dm 目标除外（见下） |
+| 4    | `broadcast`   | 纯广播且未直接 @ 本人，且 `ignoreBroadcast` 打开                                                               |
+| 5    | `unsupported` | 正文为空但检测到图片/文件/语音/视频等媒体迹象（`detail=media-only`）                                           |
+| 6    | `empty`       | 正文为空**且**没有任何媒体迹象                                                                                 |
+
+**`self` 的唯一例外（自聊单聊）**：`dm` 目标行的 id 与 `ownerUserId` 在两侧 trim 后相等时，该会话是主人自己的单聊（“自聊”），其入站消息视为**预期输入**，不再按 `self` 跳过；其它目标（其它 dm、群、at-me）保持原有过滤，`reason=self`、`detail=sender-is-owner` 不变。**只有裸 `userId` 形态能识别**：`open:<openDingTalkId>` 目标无法比较（通道不掌握主人的 open id），必须继续过滤。**[F]**
+
+自聊的副作用：助手自己的回复会作为一条入站事件回来。brain 的 `isEcho` 在**分类之前**比对同一 `threadKey` 最近的出站正文并直接 `defer(reason=echo)`，因此不消耗分类模型调用，也不会被误判为 task；`compose` 原有的 echo 检查保留为兜底。普通会话行为不变：与出站正文完全相同的消息本来就会在 `compose` 被丢弃。**[F]**
 
 纯媒体事件在 v1 **不回复**：核心 `InboundMessage` 没有附件字段，回复一张没有说明的图片也没有意义，因此以 `unsupported` + `detail=media-only` 跳过；带文字说明的图文仍按文字处理。
 

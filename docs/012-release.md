@@ -8,7 +8,7 @@
 >
 > 真机：**已在本机 DSH Desktop `0.3.0-rc.1` 上完成装载、启用、面板与只读路由验活**（2026-12-14，Windows）：`list_bundles` 显示 `0.10.0` 且无 `incompatible-version`、`set_bundle(enabled=true)` → `application: applied`（无需重启）、侧栏出现「DSH助理」、8 个页签渲染、概览健康检查全绿（`dws` 可用 / 状态目录 writable / 数据库 schema v2）、`GET overview|tasks|audit|health` 全 200 `application/json`。**真实钉钉订阅/收发/任务执行未验证；`0.2.1-rc.5` 本轮未重跑；`0.2.2`–`0.2.9` 与 macOS/Linux 未验证。** 证据见 [WS20 测试报告](test-reports/WS20.md)。
 >
-> 门禁口径：`typecheck` 0 错误、`test` 1180 passed / 3 skipped / 74 files、`build` 成功、`pack:check` 16 artifacts / icon 711 bytes、`format:check` 通过、`docs/011` 生成无差异。**运行期出现过并行负载导致的 3 条 `channel-*` 用例超时（单独复跑 29 passed）与一次 vitest runner 级异常（68/74 执行后重跑通过）**；最终干净全量复跑由协调者在文档提交后执行并回填，详见 [WS20 报告](test-reports/WS20.md) §6/§10。
+> 门禁口径：`typecheck` 0 错误、`test` 1180 passed / 3 skipped / 74 files、`build` 成功、`pack:check` 16 artifacts / icon 711 bytes、`format:check` 通过、`docs/011` 生成无差异。**运行期出现过并行负载导致的 3 条 `channel-*` 用例超时（单独复跑 29 passed）与一次 vitest runner 级异常（68/74 执行后重跑通过）**；最终干净全量复跑于 **2026-12-14 11:02:06** 完成，`pnpm test` **exit 0**（74 files / 1180 passed / 3 skipped，Duration 32.30s），伴随一条 `[vitest-pool]` worker 回收告警（`channel-ttl.spec.ts`，该文件用例已通过）。详见 [WS20 报告](test-reports/WS20.md) §6/§10。
 >
 > 历史（v0.9.0，2026-12-03）：已 `--no-ff` 合并到 `main` `2383ad5`（`chore(merge): ws19 task result delivery`，parents `147cf50` + `b67ff18`，62 files / +5756 −393），annotated tag `v0.9.0` 打在 `2383ad5`（本地、未 push）；管理 API 24 条，schema 2，设置 64 / 11，测试 1178 / 73（+3 skipped），16 artifacts；任务成果外发只有单元/集成测试与 fake `dws` 证据，真实文件发送与面板投递区块未验证。历史（v0.8.0，2026-12-03）：合并 `main` `fbc0bf4`，tag `v0.8.0` 打在 `fbc0bf4`（本地、未 push），设置 60 / 10、测试 1048 / 70。历史（v0.7.0，2026-11-30）：合并 `main` `d3fc481`，tag `v0.7.0` 打在 `d3fc481`，知识库 HTTP 路径做过定向验活（真实 OntoRAG，3 条通过）。v0.6.0（2026-11-05）实现提交 `18ac297` / `c0d4b39`，未合并、未打 tag。v0.5.0（2026-11-04）合并 `main` `858f6fd`，tag `v0.5.0` 指向 `3a8c788`（本地、未 push）。更早：v0.4.0 合并 `main` `d0ed2e6`，tag `v0.4.0` 指向 `c82027a`。
 
@@ -53,13 +53,13 @@ git status --porcelain
 
 **运行期的红与复跑（如实记录，不当成“从未失败”）**：
 
-| 序  | 场景                             | 结果                                                                                                                       |
-| --- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| a   | 10:25 全量（协调者独立复核）     | exit 0：74 files / 1180 passed / 3 skipped；伴随一条 `[vitest-pool]` worker 回收告警（`client-audit.spec.ts`，用例已通过） |
-| b   | 10:33 全量（文档任务并行负载下） | **exit 1**：`channel-facade` / `channel-review` / `channel-supervisor` 各一条用例 5000 ms 超时；本版未改 `src/channel`     |
-| c   | 10:35 单独复跑上述 3 个 spec     | exit 0：29 passed                                                                                                          |
-| d   | 实现期另一次全量                 | 6 个 vitest runner 级错误（只执行 68/74），随后重跑通过（来自实施报告）                                                    |
-| e   | 最终干净全量复跑                 | **待协调者在文档提交后执行并回填**；回填前本文只称“干净复跑下通过”，不称“门禁已最终确认”                                   |
+| 序  | 场景                             | 结果                                                                                                                                                                                               |
+| --- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a   | 10:25 全量（协调者独立复核）     | exit 0：74 files / 1180 passed / 3 skipped；伴随一条 `[vitest-pool]` worker 回收告警（`client-audit.spec.ts`，用例已通过）                                                                         |
+| b   | 10:33 全量（文档任务并行负载下） | **exit 1**：`channel-facade` / `channel-review` / `channel-supervisor` 各一条用例 5000 ms 超时；本版未改 `src/channel`                                                                             |
+| c   | 10:35 单独复跑上述 3 个 spec     | exit 0：29 passed                                                                                                                                                                                  |
+| d   | 实现期另一次全量                 | 6 个 vitest runner 级错误（只执行 68/74），随后重跑通过（来自实施报告）                                                                                                                            |
+| e   | 11:02 最终干净全量复跑（协调者） | **exit 0**：74 files（73 passed + 1 skipped）/ 1180 passed / 3 skipped，Duration 32.30s；伴随一条 `[vitest-pool]: Timeout terminating forks worker ... channel-ttl.spec.ts` 告警，该文件用例已通过 |
 
 测试数相对 v0.9.0（**73 files / 1178 passed / 3 skipped**）增加 **+2 passed、+1 file**：新增 `tests/host-route.spec.ts`（2 例，钉住管理路由的 `kind`/`path`/`auth` 与“缺头即 403”）；`tests/contract.spec.ts` 数量不变（14 例），只把 manifest 断言同步成双区间与两条 `compatibility`。逐项见 [WS20 报告](test-reports/WS20.md) §4。
 
@@ -87,7 +87,7 @@ git status --porcelain
 - [x] `docs/test-reports/WS20.md` → 代表性通过运行、逐 spec 增量、运行异常与复跑、真机装载与面板/网络证据、覆盖矩阵、未覆盖项
 - [ ] 合并坐标：待 `--no-ff` 合并后回填（合并提交 hash 与本版 docs 提交）
 - [ ] 发布 tag：待合并后打 `v0.10.0`（annotated）并回填
-- [ ] 最终干净全量复跑：待协调者在文档提交后执行并回填 [WS20 报告](test-reports/WS20.md) §6/§10
+- [x] 最终干净全量复跑：2026-12-14 11:02:06 `pnpm test` exit 0（74 files / 1180 passed / 3 skipped，Duration 32.30s；`channel-ttl` 的 worker 回收告警不影响结论）；运行期异常见 §2 a–e 与 [WS20 报告](test-reports/WS20.md) §6/§10
 - [ ] 真实钉钉链路：订阅、收发、任务批准/执行与文件投递仍未在 0.3.0 上验证（本版未做）
 
 ## 4. 安装与卸载

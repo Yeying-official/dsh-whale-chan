@@ -56,16 +56,16 @@
 
 WS20 只做宿主契约适配：让同一个 bundle 同时被 DSH `0.2.1-rc.5` 与 `0.3.0-rc.1` 接受，并且不改变任何产品行为。三处改动分别是 `engines.dsh` 双区间（唯一导致“装不上”的原因）、管理路由显式 `auth: 'anonymous'`（0.3.0 把默认值改为 `required`）、客户端槽位类型增强说明符迁到 `dsh-client-ui-slots/client`（只在类型检查层）。设置、管理 API、schema、面板页签、`cordis.patch.yml` 与所有回复/任务/投递逻辑均未改。自动化验收见 [WS20 报告](test-reports/WS20.md)，设计与取舍见 [WS20 PR](pr/WS20-dsh-0.3-compat.md)。历史结论（WS19 与更早）仍有效：见 [WS19 报告](test-reports/WS19.md)、[WS18 报告](test-reports/WS18.md)、[WS17 报告](test-reports/WS17.md)、[WS16 报告](test-reports/WS16.md)、[WS15 报告](test-reports/WS15.md)、[WS14 报告](test-reports/WS14.md)、[WS14-live](test-reports/WS14-live.md)、[WS12 报告](test-reports/WS12-persona.md)、[WS9/WS10 报告](test-reports/WS9-10.md)、[WS8 报告](test-reports/WS8-live.md)。
 
-| 项              | 结论                | 关键证据                                                                                                                                                                                          |
-| --------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 装载声明        | 通过（真机 + 门禁） | `list_bundles` 为 `0.10.0` 且无 `incompatible-version`；`set_bundle(enabled=true)` → `application: applied`；`check-pack` 逐条校验两条 `compatibility` 与双区间 `engines.dsh`                     |
-| 管理路由 `auth` | 通过（测试 + 真机） | `host-route` 2 条（`prefix` / `/whale-chan` / `anonymous` / handler 是函数；缺 `x-whale-chan-request` → 403 `forbidden`）；真机 `overview`/`tasks`/`audit`/`health` 全 200 `application/json`     |
-| 客户端槽位类型  | 通过（类型层）      | `pnpm typecheck` 0 错误；槽位名、`MainPanelId`、`SidebarPanelIconOwnerProps`、locale 与 external 均未变，组件测试渲染行为不变                                                                     |
-| 版本一致性      | 通过（门禁）        | `contract` 14 条（manifest 断言同步，含“范围必须同时含两个版本”）；`check-pack` 版本断言 `0.10.0`                                                                                                 |
-| 无行为变化      | 完成（核对）        | 24 条路由 / 64 字段 / 11 block / schema 2 / 8 页签 / `cordis.patch.yml` 未改；`docs/011` 生成无差异；面板设置页仍 8 个子块                                                                        |
-| 全量测试        | 通过（含限定）      | 1180 passed / 3 skipped / 74 files；并行负载下 3 条 `channel-*` 超时与一次 runner 异常均已单独复跑推翻，**最终干净复跑待回填**（报告 §6/§10）                                                     |
-| 真机真实链路    | **未做**            | 订阅/收发/任务执行/文件投递未在 `0.3.0` 上验证；`0.2.1-rc.5` 本轮未重跑；`0.2.2`–`0.2.9` 与 macOS/Linux 未验证                                                                                    |
-| 文档随版本更新  | 完成（本快照）      | README / CHANGELOG / 006 / 007 / 008 / 010 / 012 / 013 / 兼容矩阵 / WS20 PR / WS20 报告 / 本文件；**005 与 009 未改**（本版无面板页签/字段变化、无 `dws` 协议变化）；**011 未手改**，生成后无差异 |
+| 项              | 结论                | 关键证据                                                                                                                                                                                                                                   |
+| --------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 装载声明        | 通过（真机 + 门禁） | `list_bundles` 为 `0.10.0` 且无 `incompatible-version`；`set_bundle(enabled=true)` → `application: applied`；`check-pack` 逐条校验两条 `compatibility` 与双区间 `engines.dsh`                                                              |
+| 管理路由 `auth` | 通过（测试 + 真机） | `host-route` 2 条（`prefix` / `/whale-chan` / `anonymous` / handler 是函数；缺 `x-whale-chan-request` → 403 `forbidden`）；真机 `overview`/`tasks`/`audit`/`health` 全 200 `application/json`                                              |
+| 客户端槽位类型  | 通过（类型层）      | `pnpm typecheck` 0 错误；槽位名、`MainPanelId`、`SidebarPanelIconOwnerProps`、locale 与 external 均未变，组件测试渲染行为不变                                                                                                              |
+| 版本一致性      | 通过（门禁）        | `contract` 14 条（manifest 断言同步，含“范围必须同时含两个版本”）；`check-pack` 版本断言 `0.10.0`                                                                                                                                          |
+| 无行为变化      | 完成（核对）        | 24 条路由 / 64 字段 / 11 block / schema 2 / 8 页签 / `cordis.patch.yml` 未改；`docs/011` 生成无差异；面板设置页仍 8 个子块                                                                                                                 |
+| 全量测试        | 通过（含限定）      | 最终干净全量复跑（11:02:06）exit 0：74 files / 1180 passed / 3 skipped（Duration 32.30s）；并行负载下 3 条 `channel-*` 超时与一次 runner 异常均已单独复跑推翻，最终复跑仍带一条 `channel-ttl` worker 回收告警（用例已通过）（报告 §6/§10） |
+| 真机真实链路    | **未做**            | 订阅/收发/任务执行/文件投递未在 `0.3.0` 上验证；`0.2.1-rc.5` 本轮未重跑；`0.2.2`–`0.2.9` 与 macOS/Linux 未验证                                                                                                                             |
+| 文档随版本更新  | 完成（本快照）      | README / CHANGELOG / 006 / 007 / 008 / 010 / 012 / 013 / 兼容矩阵 / WS20 PR / WS20 报告 / 本文件；**005 与 009 未改**（本版无面板页签/字段变化、无 `dws` 协议变化）；**011 未手改**，生成后无差异                                          |
 
 > v0.10.0 的对外口径统一是“在 `0.3.0-rc.1` 上装得上、开得开、只读路由读得通；真实钉钉链路与 `0.2.1-rc.5` 都没有在本轮重跑”。不要把“装载/面板已验证”写成“0.3.0 全链路验收通过”，也不要写“两次门禁全绿、从未失败”。
 
@@ -89,7 +89,7 @@ WS20 只做宿主契约适配：让同一个 bundle 同时被 DSH `0.2.1-rc.5` �
 - **v0.10.0 未验证真实钉钉链路**：订阅、收发、分类、回复、任务批准/执行与文件投递都没有在 `0.3.0-rc.1` 上跑过；本轮只观察插件管理器、面板渲染与四条只读 GET（`overview`/`tasks`/`audit`/`health`）。
 - **`dsh.compatibility` 不再是宿主判据**：0.3.0 的 `DshManifest` 已不读它，真正门禁只有 `engines.dsh`；该 map 是本项目自有人类可读声明 + `check-pack` 断言，删掉会让“支持哪些宿主”失去可审计性。
 - **`auth: 'anonymous'` 依赖宿主 policy 语义**：当前宿主仍在 policy 之前跑 Host/Origin 栅栏，`anonymous` 只跳过凭据认证；若未来宿主改变该值的行为或去掉栅栏，必须重新评审这条声明——`tests/host-route.spec.ts` 只能证明“我们提交了什么”。
-- **门禁运行期有环境竞争**：并行负载下出现过 3 条 `channel-*` 用例 5000 ms 超时（单独复跑 29 passed）与一次 vitest runner 级异常（只执行 68/74，随后重跑通过）；最终干净全量复跑待协调者回填，见 [WS20 报告](test-reports/WS20.md) §6/§10。
+- **门禁运行期有环境竞争**：并行负载下出现过 3 条 `channel-*` 用例 5000 ms 超时（单独复跑 29 passed）与一次 vitest runner 级异常（只执行 68/74，随后重跑通过）；最终干净全量复跑（11:02:06）**exit 0**（74 files / 1180 passed / 3 skipped），但仍带一条 `channel-ttl` worker 回收告警（用例已通过）。见 [WS20 报告](test-reports/WS20.md) §6/§10。
 - **回退有硬约束**：回到 v0.9.0 在 `0.3.0-rc.1` 上会被 `incompatible-version` 重新拒绝装载，必须同时把 DSH 降回 `0.2.1-rc.5`。
 - **v0.9.0 未做真实账号验收（历史，本版未补验）**：任务成果外发只有单元/集成测试与 fake `dws` 夹具证据；没有用真实账号发送过文件，`--msg-type file` 的上传、大小限制与回执字段都未验证，面板投递区块也没有在运行中的 DSH 桌面端观察。
 - **投递崩溃窗口（H2）**：`assignmentEnded` 提交成功与 `deliver` 入队之间进程崩溃会丢掉清单；没有东西会重读执行器结果，修复需要把投递意图写进结束事务。

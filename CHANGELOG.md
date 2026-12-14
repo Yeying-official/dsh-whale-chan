@@ -49,7 +49,7 @@
 - **`dsh.compatibility` 不再是宿主判据**：它只是仓库声明 + `check-pack` 断言；真正决定能否装载的是 `engines.dsh`。
 - **`anonymous` 依赖宿主 policy 语义**：若未来宿主改变该值的行为或去掉 Host/Origin 栅栏，必须重新评审这条声明；测试只能证明“我们提交了什么”。
 - **依赖升级的回归面**：React 18 → 19、cordis 4.0.5 → 4.2.0、schemastery 3.18.5 → 3.20.0 的差异由全量门禁与组件测试覆盖，但没有逐项比对上游 changelog。
-- **门禁运行期的环境竞争**：并行负载下出现过 3 条 `channel-*` 用例 5000 ms 超时（单独复跑 29 passed）与一次 vitest runner 级异常（68/74 执行后重跑通过）；最终干净全量复跑由协调者在文档提交后回填，见 [WS20 报告](docs/test-reports/WS20.md) §6/§10。
+- **门禁运行期的环境竞争**：最终干净全量复跑（11:02:06）**exit 0**：74 files / 1180 passed / 3 skipped；并行负载下仍出现过 3 条 `channel-*` 用例 5000 ms 超时（单独复跑 29 passed）与一次 vitest runner 级异常（68/74 执行后重跑通过），最终复跑本身也带一条 `channel-ttl` 的 worker 回收告警（用例已通过）。见 [WS20 报告](docs/test-reports/WS20.md) §6/§10。
 
 ## [0.9.0] - 2026-12-03
 

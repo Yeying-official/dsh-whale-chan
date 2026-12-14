@@ -84,7 +84,7 @@ DSH Desktop 升级到 `0.3.0-rc.1` 后，已安装的 `dsh-whale-chan-assistant`
 - `pnpm pack:check` → `pack check passed: 16 artifacts, icon 711 bytes`；
 - `pnpm format:check` 通过；`pnpm docs:settings` → `wrote docs/011-settings-contract.md with 64 fields`，`git diff --exit-code docs/011-settings-contract.md` 无差异。
 
-**运行期的红与复跑（不隐藏）**：主机并行负载下有过两次异常——一次全量 exit 1（`channel-facade` / `channel-review` / `channel-supervisor` 三条 5000 ms 超时，本版未改 `src/channel`，单独复跑这 3 个 spec 为 29 passed / exit 0）；实现期另一次全量出现 6 个 vitest **runner 级**错误（只执行 68/74），随后重跑通过。最终干净全量复跑由协调者在文档提交后执行并回填到 [WS20 报告](../test-reports/WS20.md) §6/§10——在回填之前，本版的门禁只称“在干净复跑下通过”，不称“从未失败”。
+**运行期的红与复跑（不隐藏）**：主机并行负载下有过两次异常——一次全量 exit 1（`channel-facade` / `channel-review` / `channel-supervisor` 三条 5000 ms 超时，本版未改 `src/channel`，单独复跑这 3 个 spec 为 29 passed / exit 0）；实现期另一次全量出现 6 个 vitest **runner 级**错误（只执行 68/74），随后重跑通过。**最终干净全量复跑（2026-12-14 11:02:06）exit 0**：74 files / 1180 passed / 3 skipped，带一条 `channel-ttl` 的 worker 回收告警（用例已通过），见 [WS20 报告](../test-reports/WS20.md) §6/§10。门禁“通过”不等于“从未失败”。
 
 ## 6. 安全影响
 

@@ -74,7 +74,7 @@ git status --porcelain
 - [x] `tests/contract.spec.ts` → manifest 断言同步（14 例不变）
 - [x] `CHANGELOG.md` → `## [0.10.0] - 2026-12-14`，含摘要、Added / Changed / Fixed / Security / Migration / Known limitations；`0.9.0` 及更早段落保留
 - [x] `docs/compatibility.md` → 适用版本 `0.10.0`、最后核对 2026-12-14、§2 版本表新增 `0.3.0-rc.1` 与 §2.1 真实装载证据、§5.10 兼容修复小节、判定流程更新
-- [x] `docs/PROGRESS.md` → 快照时间 2026-12-14、WS20 行（分支/提交/门禁/真机）、发布坐标“待合并后回填”
+- [x] `docs/PROGRESS.md` → 快照时间 2026-12-14、WS20 行（分支/提交/门禁/真机）、发布坐标已回填（`039988a` / `v0.10.0`）
 - [x] `README.md` → v0.10.0 状态、DSH 兼容表、架构与路由说明补 `managementRoute`、安装后验证版本 `0.10.0`、WS20 PR/报告索引、文末当前版本
 - [x] `docs/006-deployment.md` → §1 宿主要求、§10.5 升级到 0.10.0（DSH 0.3.0-rc.1 要求、重载生效、无迁移、`auth` 语义、回退注意）
 - [x] `docs/007-architecture.md` → §6.5 `managementRoute()` 与三层准入、§8 测试索引加 `tests/host-route.spec.ts`、§9 两条宿主兼容限制、状态行

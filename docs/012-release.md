@@ -1,8 +1,8 @@
 # 012 发布
 
-> 当前状态：**v0.10.0 在 `feat/ws20-dsh-0.3-compat` 分支上完成，尚未合并、尚未打 tag**。分支 worktree `dsh-d1e7174a-2032`，基线 `0ff96ba`；实现提交 `4585f15`（`chore(release): support DSH 0.3.0-rc.1 and bump to 0.10.0`）、`3f49059`（`fix(host): declare anonymous auth for the management route`）、`3e67cb4`（`fix(client): target the ui-slots client augmentation`）、`62495ab`（`docs(host): clarify the management route auth layers`），其后是本次文档提交。管理 API 仍 **24 条**、设置仍 **64 字段 / 11 block**、`state.db` schema 仍 **2** 且无迁移，`npm pack` 仍 **16 个 artifacts**（icon 711 bytes）；`engines.dsh` 首次改为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，`dsh.compatibility` 同时标记两个宿主版本。全量 **74 files（73 passed + 1 skipped）/ 1180 passed / 3 skipped**（v0.9.0 基线为 73 files / 1178 passed / 3 skipped，本版 +1 file / +2 passed）。
+> 当前状态：**v0.10.0 已 `--no-ff` 合并到 `main` 并打 annotated tag**——合并提交 `039988a`（`chore(merge): ws20 dsh 0.3 compatibility`，parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头），20 files / +2125 −1480），annotated tag `v0.10.0` 打在 `039988a` 上（message `v0.10.0: DSH 0.3.0-rc.1 compatibility`，本地、未 push）。分支 `feat/ws20-dsh-0.3-compat`（worktree `dsh-d1e7174a-2032`，基线 `0ff96ba`）的实现/文档提交为 `4585f15`（`chore(release): support DSH 0.3.0-rc.1 and bump to 0.10.0`）、`3f49059`（`fix(host): declare anonymous auth for the management route`）、`3e67cb4`（`fix(client): target the ui-slots client augmentation`）、`62495ab`（`docs(host): clarify the management route auth layers`）、`71d2ed0`、`d4dd934`、`95cc6ad`（文档）、`b29a1c4`（证据归属修正）、`949fa3d`（最终复跑回填）。管理 API 仍 **24 条**、设置仍 **64 字段 / 11 block**、`state.db` schema 仍 **2** 且无迁移，`npm pack` 仍 **16 个 artifacts**（icon 711 bytes）；`engines.dsh` 首次改为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，`dsh.compatibility` 同时标记两个宿主版本。全量 **74 files（73 passed + 1 skipped）/ 1180 passed / 3 skipped**（v0.9.0 基线为 73 files / 1178 passed / 3 skipped，本版 +1 file / +2 passed）。
 >
-> 合并坐标：**待合并后回填**。计划为 `--no-ff` 合并 `feat/ws20-dsh-0.3-compat` 到 `main`，annotated tag `v0.10.0` 打在合并提交上（本地、不 push）。本文与 [PROGRESS](PROGRESS.md)、[WS20 PR](pr/WS20-dsh-0.3-compat.md) 不预写 hash，合并后由一次 `docs(ws20): ...` 提交回填。
+> 合并坐标：`039988a`（`039988adf6fbc76fa997f9ba21c9318a1152aeb0`，`--no-ff` 合并 `feat/ws20-dsh-0.3-compat` 到 `main`，parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头），20 files / +2125 −1480）；tag `v0.10.0`（annotated，打在 `039988a`，message `v0.10.0: DSH 0.3.0-rc.1 compatibility`，本地、未 push）；本次坐标回填提交后 `main` 比 `origin/main`（`0ff96ba`）多 **11** 个提交（9 个 WS20 分支提交 + 1 个 merge + 1 个坐标 docs 提交）。分支内坐标：基线 `0ff96ba`，实现/文档提交 `4585f15`、`3f49059`、`3e67cb4`、`62495ab`、`71d2ed0`、`d4dd934`、`95cc6ad`、`b29a1c4`、`949fa3d`。
 >
 > 版本 `0.10.0`，日期 `2026-12-14`。`private: true`，不发布到 npm。
 >
@@ -14,16 +14,16 @@
 
 ## 1. 发布决策
 
-| 项         | 规则                                                                                                                                                                                                                                                                            |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 版本       | `0.10.0`；`package.json`、`src/shared/limits.ts` 的 `PLUGIN_VERSION`、`scripts/check-pack.mjs` 三处一致                                                                                                                                                                         |
-| 版本真源   | `tests/contract.spec.ts` 断言 manifest 版本等于 `PLUGIN_VERSION`；`check-pack` 再断言一次                                                                                                                                                                                       |
-| 宿主兼容   | `engines.dsh = "^0.2.1-rc.5 \|\| ^0.3.0-rc.1"`；`dsh.compatibility.dshReleases` 同时标记 `0.2.1-rc.5` 与 `0.3.0-rc.1`。**注意**：0.3.0 的 `DshManifest` 已不读 `dsh.compatibility`，实际门禁只有 `engines.dsh`；该 map 是本项目自有的人类可读声明 + `check-pack` 断言，不要删除 |
-| 合约       | 管理 API 仍 **24 条**（本版不加路由、不改路由语义）；设置仍 **64 字段 / 11 block**；schema 仍 **2**、无迁移；面板仍 **8 个页签**；`cordis.patch.yml` 未改                                                                                                                       |
-| 发布渠道   | `private: true`，**不发 npm**；以本地目录或归档 bundle 安装到 DSH                                                                                                                                                                                                               |
-| 产物       | `pnpm build` 生成 `lib/`；`npm pack --dry-run` 为 **16 个 artifacts**（与 v0.9.0 相同），icon 711 bytes                                                                                                                                                                         |
-| 文档       | `docs/` 与 `CHANGELOG.md` **只在仓库/发行页**；npm 包只含 `README.md` 与运行产物，README 里的 docs 链接包内不可达                                                                                                                                                               |
-| 合并与发布 | **未执行**：待 `--no-ff` 合并到 `main` 并打 annotated tag `v0.10.0`；profile 安装已做过真机验证（把 worktree 产物临时放入主检出），正式重建由主检出完成                                                                                                                         |
+| 项         | 规则                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 版本       | `0.10.0`；`package.json`、`src/shared/limits.ts` 的 `PLUGIN_VERSION`、`scripts/check-pack.mjs` 三处一致                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 版本真源   | `tests/contract.spec.ts` 断言 manifest 版本等于 `PLUGIN_VERSION`；`check-pack` 再断言一次                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 宿主兼容   | `engines.dsh = "^0.2.1-rc.5 \|\| ^0.3.0-rc.1"`；`dsh.compatibility.dshReleases` 同时标记 `0.2.1-rc.5` 与 `0.3.0-rc.1`。**注意**：0.3.0 的 `DshManifest` 已不读 `dsh.compatibility`，实际门禁只有 `engines.dsh`；该 map 是本项目自有的人类可读声明 + `check-pack` 断言，不要删除                                                                                                                                                                                                                                                                         |
+| 合约       | 管理 API 仍 **24 条**（本版不加路由、不改路由语义）；设置仍 **64 字段 / 11 block**；schema 仍 **2**、无迁移；面板仍 **8 个页签**；`cordis.patch.yml` 未改                                                                                                                                                                                                                                                                                                                                                                                               |
+| 发布渠道   | `private: true`，**不发 npm**；以本地目录或归档 bundle 安装到 DSH                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 产物       | `pnpm build` 生成 `lib/`；`npm pack --dry-run` 为 **16 个 artifacts**（与 v0.9.0 相同），icon 711 bytes                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 文档       | `docs/` 与 `CHANGELOG.md` **只在仓库/发行页**；npm 包只含 `README.md` 与运行产物，README 里的 docs 链接包内不可达                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 合并与发布 | **已完成**：`--no-ff` 合并到 `main` `039988a`（`chore(merge): ws20 dsh 0.3 compatibility`，parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头），20 files / +2125 −1480）；annotated tag `v0.10.0` 打在 `039988a`（message `v0.10.0: DSH 0.3.0-rc.1 compatibility`，本地、未 push）；合并后主检出 `pnpm install --frozen-lockfile && pnpm build && node scripts/check-pack.mjs` 成功（16 artifacts / icon 711 bytes），`set_bundle(enabled=true)` → `applied`、`list_bundles` 显示 `0.10.0` 且无错误、面板仍渲染、`GET /whale-chan/api/health` 仍 200 |
 
 ## 2. 发布门禁
 
@@ -85,8 +85,8 @@ git status --porcelain
 - [x] `docs/005-panel.md` / `docs/009-dws-protocol.md` → **未改**：本版没有面板页签/字段变化，也没有 `dws` 协议变化
 - [x] `docs/pr/WS20-dsh-0.3-compat.md` → 需求、根因证据、决策与取舍、文件级改动、测试证据、安全影响、兼容/回退、已知限制
 - [x] `docs/test-reports/WS20.md` → 代表性通过运行、逐 spec 增量、运行异常与复跑、真机装载与面板/网络证据、覆盖矩阵、未覆盖项
-- [ ] 合并坐标：待 `--no-ff` 合并后回填（合并提交 hash 与本版 docs 提交）
-- [ ] 发布 tag：待合并后打 `v0.10.0`（annotated）并回填
+- [x] 合并坐标：`039988a`（`chore(merge): ws20 dsh 0.3 compatibility`，parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头），20 files / +2125 −1480）；分支提交 `4585f15`、`3f49059`、`3e67cb4`、`62495ab`、`71d2ed0`、`d4dd934`、`95cc6ad`、`b29a1c4`、`949fa3d`；坐标回填提交见 `git log`
+- [x] 发布 tag：`v0.10.0`（annotated，打在 `039988a`，message `v0.10.0: DSH 0.3.0-rc.1 compatibility`，本地、未 push）
 - [x] 最终干净全量复跑：2026-12-14 11:02:06 `pnpm test` exit 0（74 files / 1180 passed / 3 skipped，Duration 32.30s；`channel-ttl` 的 worker 回收告警不影响结论）；运行期异常见 §2 a–e 与 [WS20 报告](test-reports/WS20.md) §6/§10
 - [ ] 真实钉钉链路：订阅、收发、任务批准/执行与文件投递仍未在 0.3.0 上验证（本版未做）
 
@@ -191,9 +191,9 @@ v0.10.0 下次真机窗口建议（不要把结果提前写成既成事实）：
 - 验收后把测试群目标设为 `enabled=false`（保留该行与工作区），让通道回到 `idle: no enabled targets`。
 - v0.9.0 及更早的真机待办不变（文件发送、自聊单、审批模式、知识库面板、订阅/单聊、回复预算/重试），本版没有补验。
 
-## 7. 打 tag（待执行）
+## 7. 打 tag（已执行）
 
-`v0.10.0` 的合并与 tag **尚未执行**。合并后由协调者按下述命令形状执行，并回填本文件与 [PROGRESS](PROGRESS.md) 的坐标：
+`v0.10.0` 的合并与 tag **已由协调者执行**：`--no-ff` 合并到 `main` `039988a`（parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头）），annotated tag `v0.10.0` 打在该提交上（本地、未 push）。实际命令形状：
 
 ```bash
 # 最终门禁（干净工作区）
@@ -207,12 +207,12 @@ git switch main
 git merge --no-ff feat/ws20-dsh-0.3-compat
 
 # annotated tag（合并提交产生后执行）
-git tag -a v0.10.0 -m "v0.10.0: accept DSH 0.3.0-rc.1"
+git tag -a v0.10.0 -m "v0.10.0: DSH 0.3.0-rc.1 compatibility"
 git show --stat v0.10.0
 ```
 
-- tag message 建议为 `v0.10.0: accept DSH 0.3.0-rc.1`（最终以协调者实际打的为准，本文件不预写已被执行的结论）。
-- 分支内坐标：基线 `0ff96ba`，实现 `4585f15` / `3f49059` / `3e67cb4` / `62495ab`，其后为 2–3 个 `docs(ws20): ...` 提交。
+- tag message 为 `v0.10.0: DSH 0.3.0-rc.1 compatibility`（见文首）；合并提交与 tag 坐标均为 `039988a`。
+- 分支内坐标：基线 `0ff96ba`，实现 `4585f15` / `3f49059` / `3e67cb4` / `62495ab`，其后为 `71d2ed0` / `d4dd934` / `95cc6ad` / `b29a1c4` / `949fa3d` 五个文档提交（共 9 个分支提交 + 1 个 merge）。
 - tag 指向的提交应包含版本 bump、`engines.dsh` 与 `compatibility`、路由 `auth` 声明、客户端说明符、`host-route` 测试，以及 README / CHANGELOG / 006 / 007 / 008 / 010 / 012 / 013 / 兼容矩阵 / PROGRESS / WS20 PR 与报告；`docs/011` 无差异（不需要改动）。
 - 打 tag 后如需归档，再执行 `npm pack --ignore-scripts`；产物不入库（`.gitignore` 已忽略 `*.tgz`）。
 
@@ -233,14 +233,14 @@ git show --stat v0.10.0
 
 ## 9. 发布后验证
 
-**v0.10.0 的发布后复核已部分完成**（真机装载/启用/面板/只读路由），合并与打 tag 之后仍需按下面清单核对；在完成前不要把它写成既成事实：
+**v0.10.0 的合并与 tag 已完成，发布后复核已部分完成**：合并前的真机装载/启用/面板/只读路由验活通过；合并后主检出重建并复验——`pnpm install --frozen-lockfile && pnpm build && node scripts/check-pack.mjs` 成功（16 artifacts / icon 711 bytes）、`set_bundle(enabled=true)` → `applied`、`list_bundles` 显示 `0.10.0` 且无错误、面板仍渲染、`GET /whale-chan/api/health` 仍 200。下列其余项仍需按清单核对：
 
 - 插件管理器显示版本 `0.10.0`、无 `incompatible-version`；`set_bundle(enabled=true)` 返回 `applied`。
 - 面板显示 `0.10.0`，健康检查全绿或仅 channel idle（未配置目标）；页签仍为 8 个；设置页仍为 8 个子块。
 - `GET /whale-chan/api/state` 版本 `0.10.0`；`API_ROUTES` 仍为 24 条；`GET /whale-chan/api/settings` 仍为 64 字段 / 11 block。
 - `state.db` 的 `PRAGMA user_version` 仍为 2，没有新表；设置、任务、审批与审计行数与升级前一致（至少抽查）。
 - 日志里没有 `agent-preset/not-found`、没有 `incompatible-version`、没有路由注册错误；`effects` 无 dead 行。
-- 记录发布日期、tag、安装来源与验证人；回填 `docs/PROGRESS.md` 与本文的合并坐标。
+- 记录发布日期、tag、安装来源与验证人（合并与 tag 坐标已在本文 §1/§3 与 [PROGRESS](PROGRESS.md) 回填）。
 
 历史（v0.9.0，2026-12-03）：未做发布后活体复核（插件没有为 0.9.0 重载），任务成果外发与投递面板区块至今没有真机证据。历史（v0.8.0，2026-12-03）：用户手动重启 DSH 并重载插件，`GET state` → `0.8.0`、`GET health` → `ok`、自聊单订阅 `ready`、`GET targets` 带 `approvalMode`；真实账号往返未验证。
 

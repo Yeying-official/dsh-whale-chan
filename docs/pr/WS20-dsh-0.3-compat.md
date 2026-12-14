@@ -2,7 +2,7 @@
 
 > 分支：`feat/ws20-dsh-0.3-compat`（worktree `dsh-d1e7174a-2032`，基线 `0ff96ba`）
 > 实现提交：`4585f15`（兼容声明、依赖与版本 0.10.0）、`3f49059`（路由声明 `auth`）、`3e67cb4`（客户端槽位增强路径）、`62495ab`（路由鉴权分层注释）；文档提交见 §9
-> 合并坐标：**待合并后回填**（本文不预写 hash；合并 `--no-ff` 后由协调者补一次文档提交回填）
+> 合并坐标：**已合并**——`039988a`（`039988adf6fbc76fa997f9ba21c9318a1152aeb0`，`chore(merge): ws20 dsh 0.3 compatibility`，`--no-ff` 合并 `feat/ws20-dsh-0.3-compat` 到 `main`，parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头），20 files / +2125 −1480）；annotated tag `v0.10.0` 打在 `039988a`（message `v0.10.0: DSH 0.3.0-rc.1 compatibility`，本地、未 push）
 > 真机：**已在本机 DSH Desktop `0.3.0-rc.1` 上装载、启用并观察面板与页面网络记录**（2026-12-14，Windows）；真实钉钉订阅/收发/任务执行未验证，`0.2.1-rc.5` 未在本轮重跑
 
 ## 1. 需求
@@ -113,4 +113,4 @@ DSH Desktop 升级到 `0.3.0-rc.1` 后，已安装的 `dsh-whale-chan-assistant`
 
 ## 9. 合并坐标
 
-**待合并后回填**：分支 `feat/ws20-dsh-0.3-compat` 待以 `--no-ff` 合并到 `main`，tag `v0.10.0` 待打（annotated）。本文与 [012 发布](../012-release.md)、[PROGRESS](../PROGRESS.md) 里的合并提交与 tag 坐标在合并后由协调者用一次 `docs(ws20): ...` 提交补上，本文不预留空白 hash。
+**已合并**：`--no-ff` 合并到 `main` `039988a`（`chore(merge): ws20 dsh 0.3 compatibility`，parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头），20 files / +2125 −1480）；annotated tag `v0.10.0` 打在 `039988a`（message `v0.10.0: DSH 0.3.0-rc.1 compatibility`，本地、未 push）。分支内坐标：`feat/ws20-dsh-0.3-compat`，基线 `0ff96ba`，实现 `4585f15` / `3f49059` / `3e67cb4` / `62495ab`，文档 `71d2ed0` / `d4dd934` / `95cc6ad` / `b29a1c4` / `949fa3d`。合并后主检出重建并复验通过（16 artifacts / icon 711 bytes、`set_bundle` → `applied`、`/whale-chan/api/health` 200）。

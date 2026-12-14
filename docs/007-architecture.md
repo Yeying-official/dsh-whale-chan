@@ -1,6 +1,6 @@
 # 007 架构
 
-> 当前状态：WS1 建立 core 领域层、SQLite 存储、持久 effect 队列与 pass 调度器；WS2 实现 dws 通道；WS3 实现人设、提示、分类、检索与回复策略；WS4 实现 DSH 任务执行器、会话式回复模型与两套 agent preset；WS5a 实现持久化设置服务（schema v2）、管理 API、视图与状态目录锁；WS5b 完成组合根：通道订阅、回复流水线、任务执行与结果回帖、暂停/恢复、过期清扫与真实健康；WS6 实现面板；WS14 增加会话归档、回复器/worker generation 与工作区记录重建；WS15 增加按目标的订阅健康（`GET channel`）、服务端拒绝的可观测性与单聊 open id 出站规则；WS17 增加本地知识库 MCP 通道（`src/knowledge`）、`composeReply` 的知识库提示段与 3 条管理路由，管理 API 增至 **24 条**；WS19 增加任务成果投递（`deliver` effect、`DeliveryStore`、`channel.sendFile` 与 `GET tasks/:id` 的 `delivery` 字段），设置增至 **64 字段 / 11 block**，schema 仍 2、无迁移。**本文是各层整合的统一入口**：每层对外提供什么端口、依赖允许指向哪里，以本文为准。
+> 当前状态：WS1 建立 core 领域层、SQLite 存储、持久 effect 队列与 pass 调度器；WS2 实现 dws 通道；WS3 实现人设、提示、分类、检索与回复策略；WS4 实现 DSH 任务执行器、会话式回复模型与两套 agent preset；WS5a 实现持久化设置服务（schema v2）、管理 API、视图与状态目录锁；WS5b 完成组合根：通道订阅、回复流水线、任务执行与结果回帖、暂停/恢复、过期清扫与真实健康；WS6 实现面板；WS14 增加会话归档、回复器/worker generation 与工作区记录重建；WS15 增加按目标的订阅健康（`GET channel`）、服务端拒绝的可观测性与单聊 open id 出站规则；WS17 增加本地知识库 MCP 通道（`src/knowledge`）、`composeReply` 的知识库提示段与 3 条管理路由，管理 API 增至 **24 条**；WS19 增加任务成果投递（`deliver` effect、`DeliveryStore`、`channel.sendFile` 与 `GET tasks/:id` 的 `delivery` 字段），设置增至 **64 字段 / 11 block**，schema 仍 2、无迁移；WS20（v0.10.0）做宿主契约适配：`engines.dsh` 改为双区间、管理路由由 `managementRoute()` 显式声明 `auth: 'anonymous'`、客户端槽位类型增强改指 `dsh-client-ui-slots/client`，**分层规则与数据面均未改变**（24 条路由、64/11、schema 2 不变）。**本文是各层整合的统一入口**：每层对外提供什么端口、依赖允许指向哪里，以本文为准。
 
 ## 1. 分层与依赖方向
 
@@ -246,6 +246,17 @@ Outbound 有两条入口，共用同一个发送处理器：
 
 `createHttpHandler(HttpDeps)` 实现 24 条冻结路由；`httpDeps(runtime)` 用 getter 惰性取 `settings`/`store`/`engine`/`effects`/`clock`（WS17 起还有 `knowledge`），因此路由可以在启动完成前挂载，未就绪时统一返回 503。`Runtime` 打开 `<stateDir>/state.db`、`SettingsService`、`Engine`、`Effects`，并持有 `<stateDir>/.lock`（proper-lockfile，stale 10 s）。通道端口 `ChannelPort` 来自组合根；没有通道时 `targets/discover|validate` 返回 503 `channel_unavailable`。任务动作只 `enqueue('launch', …)`，实际执行由 `launch` handler 负责。知识库路由在网关缺席时返回 `503 knowledge_unavailable`（只有手工构造的测试路由器会走到），`POST knowledge/test` 的未知服务器是 `404 unknown_server`。
 
+**挂载契约（WS20）**：`registerHttp(ctx, runtime)` 不再内联路由对象，而是调用导出的 `managementRoute(handler)`：
+
+```ts
+// src/app/http.ts
+export function managementRoute(handler: WebRoute['handler']): WebRoute {
+  return { kind: 'prefix', path: '/whale-chan', auth: 'anonymous', handler }
+}
+```
+
+这条声明有明确的原因：DSH `0.3.0` 把 `webServer.register` 的 `auth` 默认值改成 `'required'`，不声明就会被宿主的凭据认证挡住（面板与所有 `/whale-chan/api/*` 一起失效）；`0.2.1-rc.5` 则原样保存 route、忽略不认识的 `auth` 键，因此显式声明对它是惰性的。三层准入因此依次是：**宿主 `webserver/authorize` 的 Host/Origin 信任栅栏 → 宿主 policy（`anonymous` 只跳过凭据认证）→ 插件 `createHttpHandler` 内部的 `x-whale-chan-request: 1` 守卫**（守卫在路由匹配与读取请求体之前执行，服务不发 CORS 头、不处理 preflight）。这是把 v0.9.0 已有的威胁模型写成显式契约，**不是新增匿名暴露面**；`tests/host-route.spec.ts` 用记录型 fake `webServer` 钉住 `kind`/`path`/`auth` 与“缺头即 403”，因此这条接缝在没有真实 socket 时也能回归。
+
 视图全部由 `src/app/views.ts` 从领域对象投影到 `src/shared/models.ts`：domain `approved` → 面板 `queued`，审计行来自 `events` 表（引擎事件由 Runtime 的 `emit` 写入）。`targetsView` 额外填充只读的 `workspace` 投影（`ready` 带具体目录，`per-conversation` 的 `path` 为 `null`），字段来自 `WorkspaceService`，不落库、不可写。
 
 ### 6.6 组合根（WS5b，`src/app/runtime.ts`）
@@ -485,9 +496,10 @@ worker 汇报 ──► src/shared/delivery.ts（parseDeliveryManifest）
 | `tests/executor-session.spec.ts`     | 回合匹配、订阅/扫描竞态、超时、中止、工作区标题保留/显式改名（23 条）                                                                                                                                                                                                        |
 | `tests/executor-role-model.spec.ts`  | 模型路由映射、空配置不注入、已有选择不覆盖、解析失败回退（12 条）                                                                                                                                                                                                            |
 | `tests/presets.spec.ts`              | 宿主行仍在、两套 preset 的字段与工具集、中性人设前缀、无重复 id（17 条）                                                                                                                                                                                                     |
-| `tests/contract.spec.ts`             | 分层依赖规则（含 `src/knowledge`）、共享合约（含 24 条路由与版本一致）、文档数量                                                                                                                                                                                             |
+| `tests/contract.spec.ts`             | 分层依赖规则（含 `src/knowledge`）、共享合约（含 24 条路由与版本一致）、manifest 的 `engines.dsh` 双区间与两条 `dsh.compatibility`、文档数量（14 条）                                                                                                                        |
 | `tests/settings-service.spec.ts`     | 默认值、持久化、revision、冲突、深合并、损坏降级、v1→v2、history（16 条）                                                                                                                                                                                                    |
 | `tests/api-routes.spec.ts`           | 24 条路由、分页、错误码、audit、channel 503/400、`GET channel` 200/503、归档 200/400/404/405/403/503、知识库三路由 200/400/404/503/405 与 key 不序列化（WS17）、`GET targets` 输出 `approvalMode`（WS18）、`GET tasks/:id` 的 `delivery` 视图与损坏记录降级（WS19）（45 条） |
+| `tests/host-route.spec.ts`           | 管理路由挂载接缝（WS20）：`registerHttp` 只挂一条 `prefix` 路由，`path` 为 `/whale-chan`、`auth` 为 `'anonymous'`、`handler` 是函数；缺 `x-whale-chan-request` 头返回 403 `forbidden`（2 条）                                                                                |
 | `tests/knowledge-mcp-client.spec.ts` | JSON-RPC/SSE 解码、一次 initialize 回退（仅 `-32002`）、通用 `-32600` 不重发、超时/中止/401/3xx/`too_large`/HTTP 错误/非法响应映射、密钥脱敏与响应上限（16 条）                                                                                                              |
 | `tests/knowledge-normalize.spec.ts`  | 三种返回形状（纯文本、JSON、嵌套 `result`）、裸标题字符串、解包深度、事实/文档名清洗、去重与上限（10 条）                                                                                                                                                                    |
 | `tests/knowledge-reader.spec.ts`     | URL/auth/`extraArguments` 校验、每台超时与事实预算、并发合并、降级原因、缓存键（含 `authHeader`）（18 条）                                                                                                                                                                   |
@@ -534,6 +546,8 @@ worker 汇报 ──► src/shared/delivery.ts（parseDeliveryManifest）
 - **名字只做唯一精确匹配**：收件人只给 `name` 时，只有 `discover` 返回恰好一个大小写不敏感的精确匹配才发送；同名、昵称差异与群名变体都会被记为 `recipient_ambiguous`/`recipient_not_found`。这是防误发的取舍，不是模糊搜索。
 - **投递记录无 TTL、无重试入口**：KV 里的 item 与摘要随任务永久保留；面板不提供“重发某个文件”，失败后只能重新发起任务。`unknown`/`failed`/`gone` 都不会自动重试。
 - **没有真实 `dws` 文件发送验收**：`--msg-type file` 的命令形状来自 help 与既有发送契约，回执沿用文本发送分类；真实账号的文件上传、大小限制与回执字段均未验证，只有 fake `dws` 夹具与单元/集成测试证据。
+- **宿主兼容面只有一条机器判据**：DSH `0.3.0` 起 `DshManifest` 不再读 `dsh.compatibility`，门禁只剩 `engines.dsh`；仓库里的 `dsh.compatibility` 是自有人类可读声明 + `check-pack` 断言。`0.2.2`–`0.2.9` 机械上落在 `^0.2.1-rc.5` 区间内却从未验证，`0.3.x` 也只验证了 `0.3.0-rc.1`。
+- **管理路由的 `auth: 'anonymous'` 依赖宿主 policy 语义**：当前宿主仍在 policy 之前跑 Host/Origin 栅栏，`anonymous` 只跳过凭据认证；若未来宿主改了这个语义或去掉栅栏，这条声明的暴露面会随之变化，必须重新评审。
 
 ## 相关文档
 
@@ -546,4 +560,6 @@ worker 汇报 ──► src/shared/delivery.ts（parseDeliveryManifest）
 - [WS17 PR](pr/WS17-knowledge-mcp.md)
 - [WS19 PR](pr/WS19-delivery.md)
 - [WS19 测试报告](test-reports/WS19.md)
+- [WS20 PR](pr/WS20-dsh-0.3-compat.md)
+- [WS20 测试报告](test-reports/WS20.md)
 - [WS17 测试报告](test-reports/WS17.md)

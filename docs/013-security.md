@@ -1,6 +1,6 @@
 # 013 安全基线
 
-> 状态：**v1.0 安全基线（2026-11-03）**，WS8 Windows 真机 T0–T4 已完成；v0.2.0 在 §4 与 §8 补记按会话共享工作区的边界；v0.3.0–v0.7.0 的增量边界分别记在 §9–§12（人设默认/预设、会话归档、订阅错误、本地知识库 MCP）；v0.9.0 的任务成果投递边界记在 §13。实现或威胁模型变化时，先改本文与对应测试，再改代码。
+> 状态：**v1.0 安全基线（2026-11-03）**，WS8 Windows 真机 T0–T4 已完成；v0.2.0 在 §4 与 §8 补记按会话共享工作区的边界；v0.3.0–v0.7.0 的增量边界分别记在 §9–§12（人设默认/预设、会话归档、订阅错误、本地知识库 MCP）；v0.9.0 的任务成果投递边界记在 §13；v0.10.0 的管理路由鉴权分层记在 §14。实现或威胁模型变化时，先改本文与对应测试，再改代码。
 >
 > 范围：`dsh-whale-chan-assistant` 插件本身的授权、发送、任务、数据与事件响应。DSH 宿主、`dws` 供应链、钉钉服务端与操作系统安全不在本文保证范围内，只在“明确不防御”一节列出。
 
@@ -51,7 +51,7 @@
 | 结果文本脱敏 | 任务结果只保留标题与摘要，不输出内部路由、工具名、会话 ID、工作区路径；worker prompt 与结果模板双重约束                                                                                                                                                      | `src/executor/task.ts`、`src/app/effects-task.ts`、`tests/pipeline-task.spec.ts`                       |
 | 提示注入边界 | 消息/引用/检索结果是数据；分类器只接受严格 JSON；回复删除身份声明、凭证脱敏、URL 白名单、系统提示回声弃稿                                                                                                                                                    | `docs/004` §5/§8、`prompts/safety.md`、`tests/brain-*.spec.ts`                                         |
 | 发送者名单   | `blockedSenders` 优先；`allowedSenders` 非空时只允许名单内 userId；只做去空白后的全等匹配，不按昵称                                                                                                                                                          | `docs/002` §6、`tests/brain-policy.spec.ts`                                                            |
-| 同源 API     | 所有管理请求要求 `x-whale-chan-request: 1`；服务不发送 CORS 允许头，跨源页面无法伪造                                                                                                                                                                         | `src/shared/api.ts`、`tests/api-routes.spec.ts`                                                        |
+| 同源 API     | 所有管理请求要求 `x-whale-chan-request: 1`；服务不发送 CORS 允许头，跨源页面无法伪造。v0.10.0 起路由在 DSH 侧显式声明 `auth: 'anonymous'`（0.3.0 的默认值是 `required`），把“宿主信任栅栏 → policy → 插件请求头守卫”这条既有链路写成契约（见 §14）           | `src/shared/api.ts`、`src/app/http.ts`、`tests/api-routes.spec.ts`、`tests/host-route.spec.ts`         |
 | 失败关闭     | 模板缺失/空白、授权缺失、状态目录不可写、数据库版本更高时，不启动订阅或任务                                                                                                                                                                                  | `docs/006` §10、`tests/runtime-pipeline.spec.ts`                                                       |
 | 演练         | `advanced.dryRun` 下发送返回 `skipped`，不 spawn、不改 Outbound 状态                                                                                                                                                                                         | `docs/006` §6、`tests/channel-send.spec.ts`                                                            |
 | 成果投递     | 只发任务工作区内、经 `realpath` 验证的普通文件；清单解析先拒绝绝对路径/盘符/`..`/控制字符；数量与单文件大小受 `delivery.maxRecipients` / `maxFiles` / `maxFileBytes` 约束；收件人名字只在唯一精确匹配时使用；item 摘要保证不重发；审计不含绝对路径（v0.9.0） | `docs/003` §8.3、`docs/007` §6.11、`tests/delivery-manifest.spec.ts`、`tests/effects-delivery.spec.ts` |
@@ -237,6 +237,28 @@ v0.9.0 让任务成功后把**任务工作区里的文件**发给清单指定的
 - **`auto-approve` 没有人工核对环节**：自动批准与清单授权同时发生，没有人再看任务说明里的收件人与成果；这类目标只应用于低风险、专用工作区。
 - **已知缺口**：`assignmentEnded` 与 `deliver` 入队之间的崩溃会丢清单；通道长期缺席时投递一直 `waiting`；投递记录无 TTL、面板没有重发入口；**真实 `dws` 文件发送未验证**（只有 fake `dws`）。详见 [WS19 测试报告](test-reports/WS19.md)。
 
+## 14. 管理路由的鉴权分层（v0.10.0）
+
+v0.10.0 为接受 DSH `0.3.0-rc.1` 而显式声明管理路由的鉴权策略。这一节把**已有的**三层准入写成契约，避免把“声明”误读成“放宽”。
+
+**DSH 侧的变化**：`0.3.0` 把 `webServer.register` 的 `auth` 默认值改为 `'required'`；本插件的 `/whale-chan` prefix 路由原先没有这个字段。现在由 `src/app/http.ts` 的 `managementRoute()` 返回 `{ kind:'prefix', path:'/whale-chan', auth:'anonymous', handler }`。`0.2.1-rc.5` 原样保存 route、忽略不认识的 `auth` 键，因此对它是惰性数据。
+
+**三层准入（依次生效，缺一不可）**：
+
+| 层           | 谁执行                    | 作用                                                                                             | 本插件的关系                                                     |
+| ------------ | ------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| 宿主信任栅栏 | DSH `webserver/authorize` | Host/Origin 校验，跨站页面在这一层就被拒绝                                                       | 插件不绕过、也不能绕过；`anonymous` 不跳过它                     |
+| 宿主 policy  | DSH web server            | `anonymous` = **只跳过凭据认证**；不是“公开可读”，也不改变栅栏                                   | 插件显式选择这一档，因为面板本来就是本机同源页面、不持有宿主凭据 |
+| 插件准入守卫 | `createHttpHandler`       | 在任何路由匹配与读取请求体之前要求 `x-whale-chan-request: 1`；服务不发 CORS 头、不处理 preflight | 无论 policy 是什么都在 handler 内部执行，是真正的准入判断        |
+
+要点：
+
+- **不是新增匿名暴露面**：可达集合与 v0.9.0 相同——本机同源页面 + 显式带守卫头的请求。声明只是把这段语义从“隐式”变成“显式”，因此可以回归（`tests/host-route.spec.ts` 钉住 `kind`/`path`/`auth` 与“缺头即 403”）。
+- **不是降低安全性**：如果漏写 `auth`，0.3.0 会把路由送进宿主凭据认证链，行为不再等同于 0.2.1（是否被该链放行取决于 `dsh-client-connection` 的认证实现，本轮**没有**在默认 policy 下做对照实验，因此按“语义变化、需显式声明”处理，而不是“已观察失败”）。显式声明是让行为可断言，不是打开一个口子。
+- **仍然不防御的**：拿到本机同源页面执行能力或操作系统用户权限的攻击者可以伪造守卫头（见 §3）；`state.db` 仍是明文（见 §4）。这一节只保证“跨源页面无法通过栅栏 + policy + 守卫这三层”。
+- **依赖宿主的 `anonymous` 语义**：若未来宿主改变该值的行为或去掉栅栏，必须重新评审本声明；`tests/host-route.spec.ts` 只钉住“我们提交了什么”，不能代替对宿主实现的核对。
+- **无数据面变化**：没有新路由（仍 **24 条**）、没有新设置字段（仍 **64 / 11**）、没有 schema 变更（仍 2）。设计与取舍见 [WS20 PR](pr/WS20-dsh-0.3-compat.md)。
+
 ## 相关文档
 
 - [002 授权与回复策略](002-authorization.md)
@@ -246,4 +268,5 @@ v0.9.0 让任务成功后把**任务工作区里的文件**发给清单指定的
 - [009 DWS 协议](009-dws-protocol.md)
 - [012 发布](012-release.md)
 - [015 本地知识库 MCP](015-knowledge-mcp.md)
+- [WS20 PR](pr/WS20-dsh-0.3-compat.md)
 - [兼容矩阵](compatibility.md)

@@ -251,10 +251,15 @@ describe('repository and layer invariants', () => {
     expect(manifest.type).toBe('module')
     expect(manifest.main).toBe('lib/index.js')
     expect(manifest.icon).toBe('assets/icon.svg')
-    expect(manifest.engines).toEqual({ node: '^22.19.0 || >=24.0.0', dsh: '^0.2.1-rc.5' })
+    expect(manifest.engines).toEqual({ node: '^22.19.0 || >=24.0.0', dsh: '^0.2.1-rc.5 || ^0.3.0-rc.1' })
     const dsh = manifest.dsh as Record<string, unknown>
     expect(dsh.manifestVersion).toBe(1)
-    expect(dsh.compatibility).toEqual({ dshReleases: { '0.2.1-rc.5': 'compatible' } })
+    expect(dsh.compatibility).toEqual({
+      dshReleases: { '0.2.1-rc.5': 'compatible', '0.3.0-rc.1': 'compatible' },
+    })
+    // The range must keep admitting the previous release while it admits 0.3.0.
+    expect(manifest.engines).toMatchObject({ dsh: expect.stringContaining('0.2.1-rc.5') })
+    expect(manifest.engines).toMatchObject({ dsh: expect.stringContaining('0.3.0-rc.1') })
     expect((dsh.client as Record<string, unknown>).platform).toBe('web')
     expect(manifest.files).toEqual(
       expect.arrayContaining(['lib', 'assets', 'prompts', 'locale/*.json', 'cordis.patch.yml', 'README.md', 'LICENSE']),

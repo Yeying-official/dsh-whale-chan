@@ -12,7 +12,7 @@
  * status codes. It never writes SQL and never builds a wire object by hand.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-host-webserver'
+import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -705,11 +705,29 @@ export function httpDeps(runtime: Runtime): HttpDeps {
   }
 }
 
+/**
+ * The prefix route mounted on DSH's web server.
+ *
+ * DSH 0.3.0 makes `auth` default to `'required'` on `webServer.register`, so a
+ * route that omits it would sit behind the host's own authentication. This
+ * route never had that protection: it keeps the 0.2.1 threat model, where
+ * `createHttpHandler` rejects any request without `x-whale-chan-request: 1`
+ * before routing or reading a body, and the server sends no CORS headers and
+ * handles no preflight. Declaring `anonymous` here states that existing model
+ * explicitly; it does not add a new anonymous surface. On 0.3.0 the host still
+ * runs its `webserver/authorize` trust fence (Host/Origin) before this policy,
+ * and `anonymous` only skips credential authentication; the plugin's own
+ * `x-whale-chan-request` guard remains the admission check inside the handler.
+ * 0.2.1 ignored the unknown `auth` key, so its runtime behavior was identical
+ * to this declaration.
+ */
+export function managementRoute(handler: WebRoute['handler']): WebRoute {
+  // `path` stays the 0.2.1 mount point: it must be an absolute pathname with no
+  // trailing slash, and every API path is matched again inside the handler.
+  return { kind: 'prefix', path: '/whale-chan', auth: 'anonymous', handler }
+}
+
 /** Mount the management prefix on DSH's web server and return its disposer. */
 export function registerHttp(ctx: Context, runtime: Runtime): () => void {
-  return ctx.webServer.register({
-    kind: 'prefix',
-    path: '/whale-chan',
-    handler: createHttpHandler(httpDeps(runtime)),
-  })
+  return ctx.webServer.register(managementRoute(createHttpHandler(httpDeps(runtime))))
 }

@@ -7,8 +7,8 @@
 - Node.js 24（`engines` 允许 `^22.19.0 || >=24.0.0`，但只在 24 上验证）。
 - pnpm 11.4.0（`packageManager` 固定；`pnpm install --frozen-lockfile` 必须可复现）。
 - Windows 10/11 为当前验证平台；macOS/Linux 未验证，见 [兼容矩阵](compatibility.md)。
-- DSH 包固定 `0.2.1-rc.5`；不要在未评估 `dsh.compatibility` 的情况下自行升级。
-- 当前全量门禁：**73 个测试文件（72 passed + 1 skipped）/ 1178 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。
+- DSH 包固定在 `0.3.0-rc.1`（devDeps），peer 声明为 `^0.2.1-rc.5 || ^0.3.0-rc.1`；`engines.dsh` 用同一双区间。**不要在未评估 `engines.dsh` 的情况下自行升级**——0.3.0 的 `DshManifest` 已不读 `dsh.compatibility`，真正的门禁只剩 `engines.dsh`。
+- 当前全量门禁：**74 个测试文件（73 passed + 1 skipped）/ 1180 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。
 
 ## 2. 常用命令
 
@@ -68,6 +68,21 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 5. `tests/api-routes.spec.ts` / `tests/task-actions.spec.ts`：覆盖成功、分页、错误码与同源守卫。
 6. 更新 `docs/011` 的“管理 API 变更”与 `docs/005` 的页签路由表。24 条是当前冻结数量（WS14 新增 `POST targets/:id/archive-sessions`，WS15 新增只读 `GET channel`，WS17 新增 `GET knowledge` / `POST knowledge/test` / `POST knowledge/search`；WS18 与 WS19 都不新增路由，WS19 只在 `GET tasks/:id` 增加只读 `delivery` 字段），可对照 [WS17 PR](pr/WS17-knowledge-mcp.md)；新增端点属于合约变更，需要评审。
 
+### 6.0 改动宿主兼容声明（WS20）
+
+改 `engines.dsh` / `dsh.compatibility` 时，下面四处必须一起动，否则门禁或文档会自相矛盾：
+
+1. `package.json`：改 `engines.dsh` 区间，并在 `dsh.compatibility.dshReleases` 里逐条写清哪个宿主版本被验证过。
+2. `scripts/check-pack.mjs`：同步版本断言、`engines.dsh` 字面量与 `compatibility` 的逐条断言（现在会分别校验 `0.2.1-rc.5` 与 `0.3.0-rc.1`）。
+3. `tests/contract.spec.ts`：`manifest.engines` 与 `dsh.compatibility` 是精确比对；新增版本时要连断言一起改（14 例，数量不变）。
+4. 文档：`docs/compatibility.md` 的版本表与判定流程、`docs/006-deployment.md` §10.5 的升级说明、[WS20 PR](pr/WS20-dsh-0.3-compat.md) 的取舍记录。
+
+注意事项：
+
+- **区间语义**：`^0.2.1-rc.5` 覆盖 `>=0.2.1-rc.5 <0.3.0`，所以 `0.2.2`–`0.2.9` 会“机械地”被接受——没验证过的版本不要写进“已支持”，只写“区间会接受但未验证”。
+- **`dsh.compatibility` 不再是宿主判据**：它现在只是仓库声明 + `check-pack` 断言。想让某个宿主版本真正可用，必须让 `engines.dsh` 接受它，并在该宿主上做装载/启用/面板验证。
+- **依赖升级同步**：devDeps 决定开发与门禁在哪个宿主类型下编译，peerDeps 决定 profile 里的解析是否报 unmet。升级 DSH 包时两者一起改，并跑全量 `pnpm test`——0.3.0 的客户端槽位类型增强在 `@deepseek-ai/dsh-client-ui-slots/client` 子路径，类型层改动只会在 `pnpm typecheck` 暴露。
+
 ### 6.1 新增一台知识库 MCP 服务器（WS17）
 
 知识库**不需要改代码**就能接一台新服务器：在面板「知识库」页添加一行，填 HTTP(S) 端点、认证方式（无/请求头/Bearer）、只读查询工具名、查询参数名与可选 `extraArguments`，保存后在页面里「测试连接」并跑一次检索。最多 3 台，字段与默认值见 [011](011-settings-contract.md)，协议范围、OntoRAG 示例、降级矩阵与排障见 [015 本地知识库 MCP](015-knowledge-mcp.md)。
@@ -91,6 +106,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 - **执行器**：fake `SessionHost`；覆盖批准门、工作区、模型路由、超时/取消、重试、回调次数、清单解析与 `summary` 剥离。
 - **投递**：`delivery-manifest`（纯解析，不需要宿主）、`effects-delivery`（fake channel + 临时 KV/Store）、`channel-file-send`（fake `dws` 夹具），覆盖工作区越界、大小/数量上限、名字歧义、`unknown` 不重发与崩溃槽位。真实 `dws` 文件发送不在自动化范围内，见 [WS19 报告](test-reports/WS19.md)。
 - **API**：真实 handler + 临时 Store；覆盖 24 条路由、错误码、分页、同源头；知识库三条路由用 fake `KnowledgeGateway` 覆盖 200/400/404/503/405 与“永不序列化 API key”。
+- **宿主接缝**：`tests/host-route.spec.ts` 用记录型 fake `webServer` 捕获 `registerHttp` 挂载的 route，直接调用 handler 的 stub 请求/响应，钉住 `kind`/`path`/`auth: 'anonymous'` 与“缺 `x-whale-chan-request` 即 403”。它不开 socket、不构造 `Runtime`，因此在没有宿主的环境里也能回归装载契约。
 - **知识库**：`tests/fixtures/mcp-server.ts` 起一个真实的本地 HTTP JSON-RPC 服务器（不是 mock `fetch`），覆盖 tools/list、tools/call、SSE、401、超大响应与超时；`knowledge-*.spec.ts` 不访问外网，`knowledge-live.spec.ts` 默认跳过，只有显式 `WHALE_KNOWLEDGE_LIVE=1` 才连真实 OntoRAG。
 - **会话身份/归档**：`tests/session-recovery.spec.ts` 与 `tests/session-archive.spec.ts` 用 fake registry、persistence 与 `SessionHost` 覆盖 generation、工作区重建、候选并集与轮换；归档的破坏性边界（不删目录、不 unarchive）由这些 spec 钉住，不要改成真实文件系统删除。
 - **客户端**：真实组件 + mock fetch；覆盖八页签、批准流、409 恢复、知识库保存/探测/检索、i18n、无障碍。
@@ -99,7 +115,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 ## 9. 打包与发布
 
 - `package.json.files` 只发布 `lib`、`assets`、`prompts`、`locale/*.json`、`cordis.patch.yml`、`README.md`、`LICENSE`；`src`/`tests`/`docs` 不随包。
-- 当前 `npm pack` 为 16 个 artifacts（WS17 新增 `prompts/knowledge.md`；WS19 没有新增打包文件，`src/shared/delivery.ts` 打进 `lib/index.js`）；改 `files` 必须同步 `scripts/check-pack.mjs` 的期望与文档。
+- 当前 `npm pack` 为 16 个 artifacts（WS17 新增 `prompts/knowledge.md`；WS19 与 WS20 都没有新增打包文件，`src/shared/delivery.ts` 与 `managementRoute()` 都打进 `lib/index.js`）；改 `files` 必须同步 `scripts/check-pack.mjs` 的期望与文档。
 - `cordis.patch.yml` 同时声明宿主行与两套 agent preset；改 preset 的工具集要更新 `tests/presets.spec.ts` 与 `docs/006` §5。
 - 版本 bump、tag、干净 profile 安装与回滚见 [012 发布](012-release.md)；本文不重复发布步骤。
 
@@ -113,6 +129,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 - 改分层/effect/outbox → [007 架构](007-architecture.md)；
 - 改安全边界 → [013 安全基线](013-security.md)；
 - 改安装/兼容/版本 → 根 README、[兼容矩阵](compatibility.md)、[012 发布](012-release.md)。
+- 改宿主装载契约（`engines.dsh`、管理路由 `auth`、客户端槽位说明符） → [兼容矩阵](compatibility.md) §2/§5.10、[006 部署](006-deployment.md) §10.5、[013 安全基线](013-security.md) §14 与 [WS20 PR](pr/WS20-dsh-0.3-compat.md)；同时更新 `scripts/check-pack.mjs` 与 `tests/contract.spec.ts`（见 §6.0）。
 
 文档与实现不一致时，先判断哪边是错的：安全/状态机/合约以测试与冻结合约为准，叙述性文档跟随实现修正。
 

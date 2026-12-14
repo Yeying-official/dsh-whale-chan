@@ -1,9 +1,10 @@
 # 006 部署
 
-> 当前状态：WS0 冻结 `cordis.patch.yml` 的宿主机行；WS2 补充本机 `dws` 个人授权的检查、登录、验证与停止说明；WS4 增加两套 agent preset、插件工作区与会话创建排障；WS18 补充 v0.8.0 的升级/回退注意事项（§10.5）；WS19 把 §10.5 更新到 v0.9.0（无迁移、需重载、回退注意）。完整的 bundle 安装、升级、卸载与 profile 隔离见 [012 发布](012-release.md) 与根 README；本文不指导修改 `~/.dsh`。
+> 当前状态：WS0 冻结 `cordis.patch.yml` 的宿主机行；WS2 补充本机 `dws` 个人授权的检查、登录、验证与停止说明；WS4 增加两套 agent preset、插件工作区与会话创建排障；WS18 补充 v0.8.0 的升级/回退注意事项（§10.5）；WS19 把 §10.5 更新到 v0.9.0（无迁移、需重载、回退注意）；WS20 把 §10.5 更新到 v0.10.0（DSH `0.3.0-rc.1` 要求、重载生效、路由 `auth` 语义、回退注意）。完整的 bundle 安装、升级、卸载与 profile 隔离见 [012 发布](012-release.md) 与根 README；本文不指导修改 `~/.dsh`。
 
 ## 1. 前置条件
 
+- DSH Desktop `0.2.1-rc.5` 或 `0.3.0-rc.1`（`engines.dsh` 声明这两个版本；`0.2.2`–`0.2.9`、其它 `0.3.x` 与 `0.4.x` 及以后未验证，见 [兼容矩阵](compatibility.md) §2）。
 - 本机安装 `dws`（个人授权 CLI）。通道按 **v1.0.66 的 help 契约**实现；其它版本先按第 2 节核对事件键与参数。
 - 个人授权已完成（`dws auth login`），且授权账号就是希望DSH助理代为读取/发言的本人账号。
 - 插件运行在 DSH 宿主进程中。Windows 下通道会自动解析 npm 全局 shim（见 §2.2），也可以把设置 `dws.binaryPath` 写成可执行文件的绝对路径来显式覆盖。
@@ -341,13 +342,18 @@ Windows 上 `auth` 为 `error` 但终端里 `dws --version` 正常时，先看�
 - **模板缺失 = 插件不可用**：这是包完整性问题，不是运行时配置；health 的 `prompts` 为 error，通道与任务都不工作。修复方式是重新安装完整 bundle，而不是改设置。
 - 通道健康把「禁用监控 / 主人暂停 / 没有 enabled target」都视为正常 idle（`ok`）；只有「应有订阅却 stopped」才是 `degraded`。启用 targets 为 0 时 `monitor.running` 仍为 `false`，这是事实而非故障。
 
-### 10.5 升级到 0.9.0
+### 10.5 升级到 0.10.0
 
-- **无需迁移**：`SCHEMA_VERSION` 仍为 2，没有新表、新列或迁移脚本；`delivery` 设置块 4 个字段都带默认值（`enabled=true`、5 / 5 / 20 MiB），旧库缺行时按默认值解析，**不需要重新保存设置**；投递记录写在既有的 `kv` 表里。管理 API 仍 24 条，`GET tasks/:id` 只多一个只读 `delivery` 字段。
-- **生效方式**：升级 bundle 后需要**重载插件或重启 DSH**（宿主与客户端包都在 `lib/`，运行中的进程不会热替换）。重载后：设置页出现「任务成果投递」block；任务详情在结果卡片下出现只读投递区块（只有投递记录时才显示，没有清单的任务与旧版完全一样）；新任务才可能带清单，历史任务不会被补投。
-- **默认行为不变**：`delivery.enabled=true` 只是允许这条链路，**没有清单的任务零动作**。升级本身不会让插件向任何人发送文件。
-- **回退注意**：回到 v0.8.0 可打开同一个库，但 0.8.0 的执行器**不会剥离清单**，worker 写出的 `whale-delivery` JSON 会留在 `summary` 并可能进入群回复；0.8.0 没有 `deliver` handler，已排队的投递会停在 `waiting`，重新升级后按摘要与槽位幂等继续（已发送的不会重发）。`delivery` 设置行对 0.8.0 是未知 block，会被忽略并记 warning，但行保留；回退期间不要重新保存设置。完整步骤与数据处置见 [012 发布](012-release.md) §8。
-- **本版证据**：文件发送只经 fake `dws` 夹具与单元/集成测试，**真实 `dws` 文件发送与真实账号收件未验证**；升级后建议先开 `advanced.dryRun` 观察一次投递记录，再关闭演练。注意 dryRun 的 `skipped` 是**终态**（会写进该任务的投递摘要），关闭演练后**同一任务不会补发**；要用真实投递必须重新发起任务。见 [WS19 测试报告](test-reports/WS19.md)。
+0.10.0 是**宿主契约适配版本**（WS20）：它让同一个 bundle 同时被 DSH `0.2.1-rc.5` 与 `0.3.0-rc.1` 接受，不改变任何产品行为。
+
+- **宿主要求**：DSH Desktop `0.2.1-rc.5` 或 `0.3.0-rc.1`（`engines.dsh = "^0.2.1-rc.5 || ^0.3.0-rc.1"`）。`0.2.2`–`0.2.9`、其它 `0.3.x` 与 `0.4.x` 及以后**未验证**，不要自行假定可用。**升级顺序很重要**：v0.9.0 的 `engines.dsh` 只接受 `^0.2.1-rc.5`，所以先升 DSH 到 `0.3.0-rc.1` 再升插件，中间会有一段插件被 `incompatible-version` 停用的窗口；反过来（先升插件到 0.10.0）则可以无窗口过渡。
+- **生效方式**：先 `pnpm install --frozen-lockfile && pnpm build`，再让宿主重新求值 bundle。在 `0.3.0-rc.1` 上实测：`plugin_manager set_bundle(enabled=true)` 返回 `application: applied`，**不需要重启 DSH**；如果是直接替换 profile 里 `lib/` 下的产物，仍应停用→启用一次 bundle（宿主与客户端包都在 `lib/`，运行中的进程不会热替换已加载的模块）。重载后侧栏出现「DSH助理」，设置页仍是 8 个子块，面板仍是 8 个页签。
+- **无需迁移**：`SCHEMA_VERSION` 仍为 2，没有新表、新列或迁移脚本；设置仍 **64 字段 / 11 block**、管理 API 仍 **24 条**、面板仍 **8 个页签**、`cordis.patch.yml` 未改。`delivery`（v0.9.0 引入）等既有设置行的解析方式不变，**不需要重新保存设置**，历史任务、审批、审计与会话 generation 都不受影响。
+- **管理路由的 `auth` 语义（本版唯一涉及安全的改动）**：DSH `0.3.0` 把 `webServer.register` 的 `auth` 默认值改成 `'required'`，`/whale-chan` prefix 路由现在显式声明 `auth: 'anonymous'`。**这不是新增匿名暴露**：宿主 `webserver/authorize` 的 Host/Origin 信任栅栏仍在最前面，`anonymous` 只跳过凭据认证，插件自己的 `x-whale-chan-request: 1` 守卫仍是 handler 内的准入判断（不发 CORS 头、不处理 preflight），因此可达集合与 v0.9.0 相同。`0.2.1-rc.5` 的 `register` 会忽略这个键，运行时行为不变。详见 [013 安全基线](013-security.md) §14。
+- **回退注意（重要）**：回到 v0.9.0 在 `0.3.0-rc.1` 上会**重新被拒绝装载**（它的 `engines.dsh` 只有 `^0.2.1-rc.5`），bundle 再次被停用——也就是说 0.3.0 宿主上只能停留在 0.10.0 或更新版本，回退前必须同时把 DSH 降回 `0.2.1-rc.5`。数据层没有障碍：schema 仍是 2，`state.db`、工作区与会话都能被 0.9.0 打开；`0.2.1-rc.5` 宿主上的回退不受本版影响。完整回滚步骤见 [012 发布](012-release.md) §8。
+- **本版证据**：`pnpm typecheck` 0 错误；`pnpm test` **74 files（73 passed + 1 skipped）/ 1180 passed / 3 skipped**；`pnpm build` 成功；`pnpm pack:check` 16 artifacts / icon 711 bytes；`docs/011` 生成无差异。真机侧在 `0.3.0-rc.1` 上完成装载、启用、8 页签渲染与四条只读路由 200 的观察，**但真实钉钉订阅/收发/任务执行未验证，`0.2.1-rc.5` 本轮也没有重跑**。见 [WS20 测试报告](test-reports/WS20.md)。
+
+> 历史（v0.9.0）：升级到 0.9.0 时无迁移、需重载，新增 `delivery` block 与只读投递视图。它的文件发送只有 fake `dws` 夹具与单元/集成测试证据，真实文件发送与收件未验证；相关建议（先开 `advanced.dryRun` 观察一次投递记录，注意 dryRun 的 `skipped` 是终态、同一任务不会补发）仍然适用，见 [WS19 测试报告](test-reports/WS19.md)。
 
 ## 11. 本地知识库 MCP（v0.7.0）
 

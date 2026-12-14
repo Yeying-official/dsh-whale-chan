@@ -2,6 +2,55 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.10.0] - 2026-12-14
+
+**兼容 DSH `0.3.0-rc.1`（WS20）**。0.9.0 在 0.3.0 上装不上的原因是 `engines.dsh` 只有 `^0.2.1-rc.5`：宿主的 `plugin-compatibility` 判 `incompatible-version` 并停用整个 bundle。本版把声明改为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，并在 `dsh.compatibility.dshReleases` 里同时标记两个版本。除此之外只有两处**宿主契约**适配：`0.3.0` 的 `webServer.register` 把 `auth` 默认值改为 `'required'`，`/whale-chan` 路由现在由导出的 `managementRoute()` 显式声明 `auth: 'anonymous'`（三层准入与 v0.9.0 完全一致：宿主 Host/Origin 信任栅栏 → policy 只跳过凭据认证 → 插件 `x-whale-chan-request: 1` 守卫）；客户端槽位类型增强的说明符改到 `@deepseek-ai/dsh-client-ui-slots/client`（只在类型检查层生效）。**没有任何行为、设置、API 或 schema 变化**：管理 API 仍 **24 条**，设置仍 **64 字段 / 11 block**，`state.db` schema 仍 **2**、无迁移，面板仍 **8 个页签**，`cordis.patch.yml` 未改；`npm pack` 仍 **16 个 artifacts**（icon 711 bytes）。全量 **74 files（73 passed + 1 skipped）/ 1180 passed / 3 skipped**（较 v0.9.0 的 73 files / 1178 passed 增加 `tests/host-route.spec.ts` 的 2 例）。**已在 DSH `0.3.0-rc.1` 真机完成装载、启用、8 页签渲染与四条只读路由 200 的验证（2026-12-14，Windows）；真实钉钉订阅/收发/任务执行未验证，`0.2.1-rc.5` 本轮未重跑。**
+
+### Added
+
+- **`managementRoute(handler)`**（`src/app/http.ts`）：管理前缀路由的唯一构造入口，返回 `{ kind: 'prefix', path: '/whale-chan', auth: 'anonymous', handler }`；`registerHttp` 改用它。`path` 仍是 0.2.1 的挂载点（绝对 pathname、无尾斜杠），子路径匹配仍在 handler 内部。
+- **`tests/host-route.spec.ts`**（2 例）：用记录型 fake `webServer` 捕获挂载的 route 并直接调用 handler，钉住 `kind`/`path`/`auth === 'anonymous'`/handler 是函数，以及“缺 `x-whale-chan-request` 头 → 403 `forbidden`”。不开 socket、不构造 `Runtime`。
+- **`dsh.compatibility.dshReleases["0.3.0-rc.1"] = "compatible"`**：与既有的 `0.2.1-rc.5` 并列。注意 DSH 0.3.0 的 `DshManifest` 已不读这个 map，**真正的门禁只有 `engines.dsh`**；它保留为本项目自有的人类可读声明，并由 `scripts/check-pack.mjs` 逐条断言。
+
+### Changed
+
+- **`engines.dsh`**：`^0.2.1-rc.5` → `^0.2.1-rc.5 || ^0.3.0-rc.1`。用双区间而不是 `>=`，只声明实际验证过的两个 rc。
+- **依赖**：devDeps 的 `@deepseek-ai/dsh-*` 全部对齐 `0.3.0-rc.1`，`@deepseek-ai/cordis` `4.0.5` → **`4.2.0`**，`@deepseek-ai/schemastery` `3.18.5` → **`3.20.0`**，`react`/`react-dom` `18.3.1` → **`19.3.1`**，`@types/react` → `19.3.3`、`@types/react-dom` → `19.3.0`；peerDependencies 里每条 `@deepseek-ai/dsh-*` 改为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，`cordis ^4.0.5`、`schemastery ^3.18.5`。运行时依赖（`cross-spawn`、`proper-lockfile`、`zod`）未变。
+- **`src/client/locale.ts`**：`declare module` 目标从 `@deepseek-ai/dsh-client-ui-slots` 改为 `@deepseek-ai/dsh-client-ui-slots/client`（0.3.0 把槽位类型增强合并到子路径）。槽位名、`MainPanelId`、`SidebarPanelIconOwnerProps`、`sessions`/`uiWorkspace`、locale 命名空间与 `tsdown` 的 external 清单（`react` / `react-dom` / `react/jsx-runtime`）都没变；React 19 由宿主的 `dsh-client-ui-react` 提供，不打包进 `lib/client.js`。
+- **`scripts/check-pack.mjs`**：版本断言 → `0.10.0`；`engines.dsh` 断言改为双区间；`dsh.compatibility` 从“只校验 `0.2.1-rc.5`”改为**逐条**校验两个宿主版本。
+- **`tests/contract.spec.ts`**：manifest 断言同步为双区间与两条 `compatibility`，并新增“范围必须同时含 `0.2.1-rc.5` 与 `0.3.0-rc.1`”的断言（用例数不变，仍 14 条）。
+- **版本**：`0.9.0` → `0.10.0`（`package.json`、`PLUGIN_VERSION`、`check-pack` 三处一致）。
+
+### Fixed
+
+- **DSH `0.3.0-rc.1` 上装载被拒**：`incompatible-version` 不再出现；`plugin_manager set_bundle(enabled=true)` 返回 `application: applied`，侧栏与面板恢复。
+- **0.3.0 上的管理路由策略缺失**：`/whale-chan` 现在显式声明 `auth: 'anonymous'`，不再依赖宿主的 `auth` 默认值。0.2.1 的 `register` 会忽略这个键，因此对旧宿主是惰性数据。
+- **0.3.0 类型下的客户端门禁**：槽位增强说明符迁移后 `pnpm typecheck` 0 错误；不修则该类型增强不生效、无法在 0.3.0 类型下通过门禁（运行时 bundle 不受影响）。
+
+### Security
+
+- **不是新增匿名暴露面**：`anonymous` 只表示**跳过宿主的凭据认证**。0.3.0 仍在 policy 之前执行 `webserver/authorize` 的 Host/Origin 信任栅栏，插件自己的 `x-whale-chan-request: 1` 守卫仍在 handler 内、在任何路由匹配与读取请求体之前执行；服务不发 CORS 头、不处理 preflight。可达集合与 v0.9.0 相同。
+- **不是降低安全性**：显式声明让行为可断言（`tests/host-route.spec.ts`），而不是打开口子；漏声明反而会让路由进入宿主凭据认证链、行为不再等同于 0.2.1（是否被放行取决于 `dsh-client-connection` 的认证实现，本轮未做对照实验）。
+- **数据面未变**：没有新路由（24 条）、没有新设置字段（64 / 11）、没有 schema 变更（2）；`dsh.compatibility` 从“宿主判据”变成“自有声明 + 门禁断言”，不影响任何运行时控制。
+
+### Migration
+
+- **无 schema / 表 / 路由 / 设置变化**：`SCHEMA_VERSION` 仍为 2，没有新表、新列、新索引、新路由或新设置字段。设置、任务、审批、审计、投递记录与工作区都能被 0.9.0 打开，**不需要重新保存设置**，也没有数据重放。
+- **升级顺序（重要）**：v0.9.0 在 `0.3.0-rc.1` 上会被拒绝装载，所以**先升插件到 0.10.0、再升 DSH** 可以无停用窗口；反过来升级会有一段“bundle 被 `incompatible-version` 停用”的窗口。
+- **生效方式**：`pnpm install --frozen-lockfile && pnpm build` 之后让宿主重新求值 bundle。`0.3.0-rc.1` 实测 `set_bundle(enabled=true)` → `applied`，无需重启；直接替换 profile 里 `lib/` 产物时仍应停用→启用一次。
+- **回退（重要）**：回到 v0.9.0 **在 `0.3.0-rc.1` 上会被重新拒绝装载**，必须同时把 DSH 降回 `0.2.1-rc.5`。若宿主仍是 `0.2.1-rc.5`，直接换回 0.9.0 即可，数据无影响。
+- **`0.2.2`–`0.2.9` 与其它 `0.3.x`**：前者的版本号机械上落在 `^0.2.1-rc.5` 区间内，但**从未验证**；后者只验证了 `0.3.0-rc.1`。不要据此声明兼容。
+
+### Known limitations
+
+- **只验证了一个新宿主版本**（`0.3.0-rc.1`，2026-12-14，Windows）；`0.4.x` 及以后、其它 `0.2.x`/`0.3.x`、macOS/Linux 都未验证。
+- **真实钉钉链路未在 0.3.0 上验证**：订阅、收发、分类、回复、任务批准/执行与文件投递都没有在真实账号上跑过；本轮只观察了插件管理器、面板渲染与四条只读 GET。
+- **`0.2.1-rc.5` 未在本轮重跑**：双区间里的旧宿主结论沿用 v0.9.0 及更早的历史证据，不是本轮新证据。
+- **`dsh.compatibility` 不再是宿主判据**：它只是仓库声明 + `check-pack` 断言；真正决定能否装载的是 `engines.dsh`。
+- **`anonymous` 依赖宿主 policy 语义**：若未来宿主改变该值的行为或去掉 Host/Origin 栅栏，必须重新评审这条声明；测试只能证明“我们提交了什么”。
+- **依赖升级的回归面**：React 18 → 19、cordis 4.0.5 → 4.2.0、schemastery 3.18.5 → 3.20.0 的差异由全量门禁与组件测试覆盖，但没有逐项比对上游 changelog。
+- **门禁运行期的环境竞争**：最终干净全量复跑（11:02:06）**exit 0**：74 files / 1180 passed / 3 skipped；并行负载下仍出现过 3 条 `channel-*` 用例 5000 ms 超时（单独复跑 29 passed）与一次 vitest runner 级异常（68/74 执行后重跑通过），最终复跑本身也带一条 `channel-ttl` 的 worker 回收告警（用例已通过）。见 [WS20 报告](docs/test-reports/WS20.md) §6/§10。
+
 ## [0.9.0] - 2026-12-03
 
 **新增“任务成果外发”**（WS19）。任务说明明确要求把成果交给某个人或某个群时，worker 在最终汇报末尾追加一份 `whale-delivery` fenced JSON 清单（收件人 + 任务工作区内的相对路径文件）；任务成功后，`deliver` effect 校验每个文件（真实路径必须在任务工作区内、普通文件、数量与单字节上限内），解析收件人（显式 id 优先，名字只在**唯一精确匹配**时使用），再经 `dws chat +messages-send --msg-type file` 一个文件一条消息地发送。任务批准即视为对清单的授权；**没有清单的任务零动作**，任务详情也不会多出投递区块。投递失败、未确认、文件缺失/越界都可见，但**不改变任务状态**；`unknown` 永不重发。新增设置 block `delivery`（4 个字段：`enabled` 默认 `true`、`maxRecipients` 默认 5、`maxFiles` 默认 5、`maxFileBytes` 默认 20 MiB），设置 60/10 → **64 / 11**；管理 API 仍 **24 条**（不新增路由，`GET tasks/:id` 增加只读 `delivery` 字段），schema 仍 **2**、无迁移；locale 中英各 649 → **705** 个顶层 key（按「`meta` 除外」口径 648 → 704，新增 56 个）；`npm pack` 仍 **16 个 artifacts**，icon 711 bytes。全量 **73 files（72 passed + 1 skipped）/ 1178 passed / 3 skipped**（v0.8.0 为 70 files / 1048 passed，本版 +3 files / +130 passed）。**本版没有真机验收：文件发送只经 fake `dws` 夹具与单元/集成测试，真实 `dws` 文件发送与真实账号收件均未验证。**

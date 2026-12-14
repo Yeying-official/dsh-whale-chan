@@ -15,7 +15,7 @@ const check = (condition, message) => {
 
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
 check(manifest.name === 'dsh-whale-chan-assistant', 'package name must be dsh-whale-chan-assistant')
-check(manifest.version === '0.9.0', 'package version must be 0.9.0')
+check(manifest.version === '0.10.0', 'package version must be 0.10.0')
 check(manifest.private === true, 'package must stay private')
 check(manifest.type === 'module', 'package type must be module')
 check(manifest.main === 'lib/index.js', 'main must be lib/index.js')
@@ -25,15 +25,17 @@ check(manifest.exports?.['.']?.default === './lib/index.js', 'exports["."].defau
 check(manifest.exports?.['./client'] === './lib/client.js', 'exports["./client"] must be ./lib/client.js')
 check(manifest.exports?.['./package.json'] === './package.json', 'package.json export is missing')
 check(manifest.exports?.['./locale/*.json'] === './locale/*.json', 'locale export is missing')
-check(manifest.engines?.dsh === '^0.2.1-rc.5', 'engines.dsh must be ^0.2.1-rc.5')
+check(manifest.engines?.dsh === '^0.2.1-rc.5 || ^0.3.0-rc.1', 'engines.dsh must accept 0.2.1-rc.5 and 0.3.0-rc.1')
 check(manifest.engines?.node === '^22.19.0 || >=24.0.0', 'engines.node must match the supported Node range')
 check(manifest.dsh?.manifestVersion === 1, 'dsh.manifestVersion must be 1')
 check(manifest.dsh?.bundle?.patch === './cordis.patch.yml', 'dsh.bundle.patch is missing')
 check(manifest.dsh?.client?.platform === 'web', 'dsh.client.platform must be web')
-check(
-  manifest.dsh?.compatibility?.dshReleases?.['0.2.1-rc.5'] === 'compatible',
-  'dsh.compatibility must mark 0.2.1-rc.5 compatible',
-)
+for (const release of ['0.2.1-rc.5', '0.3.0-rc.1']) {
+  check(
+    manifest.dsh?.compatibility?.dshReleases?.[release] === 'compatible',
+    `dsh.compatibility must mark ${release} compatible`,
+  )
+}
 check(Array.isArray(manifest.dsh?.client?.inject), 'dsh.client.inject must be an array')
 for (const packageName of [
   '@deepseek-ai/dsh-client-locale',

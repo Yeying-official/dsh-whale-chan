@@ -714,8 +714,12 @@ export function httpDeps(runtime: Runtime): HttpDeps {
  * `createHttpHandler` rejects any request without `x-whale-chan-request: 1`
  * before routing or reading a body, and the server sends no CORS headers and
  * handles no preflight. Declaring `anonymous` here states that existing model
- * explicitly; it does not add a new anonymous surface, and the same-origin
- * header guard remains the only admission check.
+ * explicitly; it does not add a new anonymous surface. On 0.3.0 the host still
+ * runs its `webserver/authorize` trust fence (Host/Origin) before this policy,
+ * and `anonymous` only skips credential authentication; the plugin's own
+ * `x-whale-chan-request` guard remains the admission check inside the handler.
+ * 0.2.1 ignored the unknown `auth` key, so its runtime behavior was identical
+ * to this declaration.
  */
 export function managementRoute(handler: WebRoute['handler']): WebRoute {
   // `path` stays the 0.2.1 mount point: it must be an absolute pathname with no

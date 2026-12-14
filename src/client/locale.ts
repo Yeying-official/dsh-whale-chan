@@ -15,7 +15,7 @@ const { meta: _enMeta, ...enFlat } = enJson
 export type WhaleChanKey = keyof typeof zhFlat
 export type T = (key: WhaleChanKey, params?: Record<string, unknown>) => string
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     dshWhaleChan: WhaleChanKey
   }

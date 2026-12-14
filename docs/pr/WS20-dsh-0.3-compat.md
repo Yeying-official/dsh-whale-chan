@@ -76,7 +76,7 @@ DSH Desktop 升级到 `0.3.0-rc.1` 后，已安装的 `dsh-whale-chan-assistant`
 
 ## 5. 测试证据
 
-见 [WS20 报告](../test-reports/WS20.md)。摘要：
+见 [WS20 报告](../test-reports/WS20.md)（每条门禁由谁执行、是否在文档阶段复跑，见其 §3）。摘要：
 
 - `pnpm typecheck`：0 错误；
 - `pnpm test`：**74 files（73 passed + 1 skipped）/ 1180 passed / 3 skipped**（基线 v0.9.0 为 73 files / 1178 passed / 3 skipped，本版 +1 file / +2 passed，即 `tests/host-route.spec.ts` 的 2 例）；

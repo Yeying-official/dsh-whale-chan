@@ -1,6 +1,6 @@
 # 006 部署
 
-> 当前状态：WS0 冻结 `cordis.patch.yml` 的宿主机行；WS2 补充本机 `dws` 个人授权的检查、登录、验证与停止说明；WS4 增加两套 agent preset、插件工作区与会话创建排障；WS18 补充 v0.8.0 的升级/回退注意事项；WS19 把升级说明更新到 v0.9.0（无迁移、需重载、回退注意）；WS20 把 §10.5 更新到 v0.10.0（DSH `0.3.0-rc.1` 要求、重载生效、路由 `auth` 语义、回退注意）；**WS21 新增 §10.6 升级到 0.10.1（已通过 PR #2 合并到 `main`，未打 tag、未发布 npm；文本正文改经 stdin、Windows `.cmd` 不再传正文 argv、无迁移）**。§10.5 保留为 v0.10.0 历史说明。完整的 bundle 安装、升级、卸载与 profile 隔离见 [012 发布](012-release.md) 与根 README；本文不指导修改 `~/.dsh`。
+> 当前状态：WS0 冻结 `cordis.patch.yml` 的宿主机行；WS2 补充本机 `dws` 个人授权的检查、登录、验证与停止说明；WS4 增加两套 agent preset、插件工作区与会话创建排障；WS18 补充 v0.8.0 的升级/回退注意事项；WS19 把升级说明更新到 v0.9.0（无迁移、需重载、回退注意）；WS20 把 §10.5 更新到 v0.10.0（DSH `0.3.0-rc.1` 要求、重载生效、路由 `auth` 语义、回退注意）；**WS21 新增 §10.6 升级到 0.10.1（已通过 PR #2 合并到 `main` 并打 annotated tag `v0.10.1`，未发布 npm、未创建 GitHub Release；文本正文改经 stdin、Windows `.cmd` 不再传正文 argv、无迁移）**。§10.5 保留为 v0.10.0 历史说明。完整的 bundle 安装、升级、卸载与 profile 隔离见 [012 发布](012-release.md) 与根 README；本文不指导修改 `~/.dsh`。
 
 ## 1. 前置条件
 
@@ -357,11 +357,11 @@ Windows 上 `auth` 为 `error` 但终端里 `dws --version` 正常时，先看�
 
 > 历史（v0.9.0）：升级到 0.9.0 时无迁移、需重载，新增 `delivery` block 与只读投递视图。它的文件发送只有 fake `dws` 夹具与单元/集成测试证据，真实文件发送与收件未验证；相关建议（先开 `advanced.dryRun` 观察一次投递记录，注意 dryRun 的 `skipped` 是终态、同一任务不会补发）仍然适用，见 [WS19 测试报告](test-reports/WS19.md)。
 
-### 10.6 升级到 0.10.1（已合并到 main、未打 tag）
+### 10.6 升级到 0.10.1（已合并到 main 并打 annotated tag v0.10.1，未发布 npm）
 
 0.10.1（WS21）修复 **Windows npm `dws.cmd` 把多行回复正文静默截到首行、却仍返回成功回执** 的缺陷：文本正文（普通回复与任务完成回帖共用发送层）不再作为 `--markdown <正文>` 的 argv 值，而是经子进程 stdin 以 UTF-8 原文传给 `dws`，argv 固定为 `… --yes <target> --body-stdin --markdown - [--profile <name>]`。没有单行特例、自动回退或配置开关；文件发送与无正文路径未改。
 
-- **版本状态**：`0.10.1` 已通过 PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）以 merge commit `8ab09072396ac01e18016d820f800ee10c380179`（`chore(merge): ws21 stdin body delivery`，parents `609f7df` + `84b4071`）合并到 `main` 并同步 `origin/main`，**尚未打 `v0.10.1` tag、未发布 npm**；来源分支 `fix/ws21-dws-body-stdin` 与 worktree 目录 `dsh-dd38669f-2b5e` 仍保留未删除（实现 `b8cd762` + `0d48439`）。合入后主检出的重建/独立验证已由 `main-rebuilder` 实跑（见 [WS21 报告](test-reports/WS21.md) §4.5；官方 `pnpm format:check` 在主检出因被忽略的嵌套 worktree 副本 exit 1，属环境性非绿项）；用户已于 2026-12-15 人工重启 DSH；重启后 09:20Z 只读 HTTP 核验运行实例报告 `0.10.1`、健康检查全绿（channel `idle: no enabled targets`；`startedAt` `2026-12-15T09:17:57.002Z` 晚于重建产物 mtime），磁盘/元数据/运行实例三者已对齐 `0.10.1`（详见 [WS21 报告](test-reports/WS21.md) §4.6）；真实钉钉送达/渲染与真实文件发送仍未验证，未真实发送/订阅；合并坐标回填提交见 git log。
+- **版本状态**：`0.10.1` 已通过 PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）以 merge commit `8ab09072396ac01e18016d820f800ee10c380179`（`chore(merge): ws21 stdin body delivery`，parents `609f7df` + `84b4071`）合并到 `main` 并同步 `origin/main`，**annotated tag `v0.10.1` 已创建并推送 `origin`（标签对象 `e8a3094959ffd81e487ac4265f51c877165d5ec2`，指向 `a895bf6`，message `v0.10.1: deliver DingTalk text bodies via stdin`，tagger time 2026-12-15 18:16:58 +0800）；未发布 npm、未创建 GitHub Release**；来源分支 `fix/ws21-dws-body-stdin` 与 worktree 目录 `dsh-dd38669f-2b5e` 仍保留未删除（实现 `b8cd762` + `0d48439`）。合入后主检出的重建/独立验证已由 `main-rebuilder` 实跑（见 [WS21 报告](test-reports/WS21.md) §4.5；官方 `pnpm format:check` 在主检出因被忽略的嵌套 worktree 副本 exit 1，属环境性非绿项）；用户已于 2026-12-15 人工重启 DSH；重启后 09:20Z 只读 HTTP 核验运行实例报告 `0.10.1`、健康检查全绿（channel `idle: no enabled targets`；`startedAt` `2026-12-15T09:17:57.002Z` 晚于重建产物 mtime），磁盘/元数据/运行实例三者已对齐 `0.10.1`（详见 [WS21 报告](test-reports/WS21.md) §4.6）；真实钉钉送达/渲染与真实文件发送仍未验证，未真实发送/订阅；合并坐标回填提交见 git log。
 - **宿主要求与生效方式**：与 0.10.0 相同（DSH `0.2.1-rc.5` / `0.3.0-rc.1`，`engines.dsh` 未改）。`pnpm install --frozen-lockfile && pnpm build` 后让宿主重载 bundle；本次未改设置、前端或依赖。
 - **无需迁移**：schema 仍 2，无新表/列；设置仍 64 字段 / 11 block，管理 API 仍 24 条，面板仍 8 页签，`cordis.patch.yml` 未改；`docs/011` 由 `pnpm docs:settings` 重生成且零 diff。不需要重新保存设置或重启迁移。
 - **`dws` 版本与证据**：自动化测试与 Windows `.cmd` 包装对照只驱动 fake `dws`（旧 argv 多行只到首行；新 stdin 大正文逐字节相等）。真实 CLI 仅做**非发送** `--dry-run`：v1.0.71 `.exe` 与 v1.0.72 `.cmd` 均接受该形状（`executed:false`、`preview_kind:"plan"`，计划正文与 stdin 逐字节相等）；**真实送达/渲染、真实超限、旧版 v1.0.66 的 stdin 支持、真实 profile+stdin、macOS/Linux 未验证**。正式放量前仍需按 [012 发布](012-release.md) 的 T2 在授权的测试目标补验。

@@ -1,6 +1,6 @@
 # 009 DWS 协议（个人授权通道）
 
-> 当前状态：WS2 实现完成；WS15 补齐服务端拒绝的可观测性、单聊发现与 `open:` 出站规则；WS19 增加任务成果的文件发送（`+messages-send --msg-type file`）；**WS21（v0.10.1，已合并到 `main`、未打 tag）让文本正文改走 stdin（`--body-stdin --markdown -`），不再放进 argv**，文件发送与无正文路径不变。本文描述 `src/channel` 如何调用本机 `dws`（v1.0.66 help/实测历史契约 + v1.0.71 help 与 v1.0.71/v1.0.72 非发送 dry-run + 实现），并逐项标注证据等级。
+> 当前状态：WS2 实现完成；WS15 补齐服务端拒绝的可观测性、单聊发现与 `open:` 出站规则；WS19 增加任务成果的文件发送（`+messages-send --msg-type file`）；**WS21（v0.10.1，已合并到 `main` 并打 annotated tag `v0.10.1`，未发布 npm、未创建 GitHub Release）让文本正文改走 stdin（`--body-stdin --markdown -`），不再放进 argv**，文件发送与无正文路径不变。本文描述 `src/channel` 如何调用本机 `dws`（v1.0.66 help/实测历史契约 + v1.0.71 help 与 v1.0.71/v1.0.72 非发送 dry-run + 实现），并逐项标注证据等级。
 >
 > 证据标记：
 >

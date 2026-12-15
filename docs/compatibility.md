@@ -1,6 +1,6 @@
 # 兼容矩阵
 
-> 适用范围：`dsh-whale-chan-assistant` `0.10.1`（**已合并到 `main`、未打 tag、未发布 npm**；WS0–WS21 实现完成）。Windows 真机 T0–T4 由 v0.1.0 完成，v0.2.0 工作区做 T3/T4 复验，v0.3.0 人设默认/预设做重载核对，v0.4.0 做发布后定向真机验活（归档 → 下一条消息），v0.7.0 做本地知识库的定向验活（真实 OntoRAG、HTTP 检索路径），v0.10.0 做 DSH `0.3.0-rc.1` 的装载/启用/面板验活；**v0.5.0 的订阅/收发链路与 v0.6.0 的回复预算/重试均尚未真机验收，v0.7.0 的知识库页签未在运行中的 DSH 桌面端复核；v0.8.0 的自聊单与目标级审批模式未真机验收；v0.9.0 的任务成果外发只有单元/集成测试与 fake `dws` 证据，真实文件发送与收件均未验证；v0.10.0 的真实钉钉收发与任务执行同样未验证；v0.10.1 完成自动化测试、Windows `.cmd` 包装对照与真实 `dws` v1.0.71/v1.0.72 的非发送 dry-run，并在用户于 2026-12-15 人工重启 DSH 后经只读 HTTP 核验运行实例报告 `0.10.1`、健康检查全绿（09:20Z；channel `idle: no enabled targets`），磁盘/元数据/运行实例三者已对齐 `0.10.1`；真实钉钉多行送达/服务端渲染、真实文件发送、旧版 v1.0.66 的 stdin 支持、真实 profile 组合与 macOS/Linux 仍未验证**。
+> 适用范围：`dsh-whale-chan-assistant` `0.10.1`（**已合并到 `main` 并创建、推送 annotated tag `v0.10.1`（指向 `a895bf6`）；未发布 npm、未创建 GitHub Release**；WS0–WS21 实现完成）。Windows 真机 T0–T4 由 v0.1.0 完成，v0.2.0 工作区做 T3/T4 复验，v0.3.0 人设默认/预设做重载核对，v0.4.0 做发布后定向真机验活（归档 → 下一条消息），v0.7.0 做本地知识库的定向验活（真实 OntoRAG、HTTP 检索路径），v0.10.0 做 DSH `0.3.0-rc.1` 的装载/启用/面板验活；**v0.5.0 的订阅/收发链路与 v0.6.0 的回复预算/重试均尚未真机验收，v0.7.0 的知识库页签未在运行中的 DSH 桌面端复核；v0.8.0 的自聊单与目标级审批模式未真机验收；v0.9.0 的任务成果外发只有单元/集成测试与 fake `dws` 证据，真实文件发送与收件均未验证；v0.10.0 的真实钉钉收发与任务执行同样未验证；v0.10.1 完成自动化测试、Windows `.cmd` 包装对照与真实 `dws` v1.0.71/v1.0.72 的非发送 dry-run，并在用户于 2026-12-15 人工重启 DSH 后经只读 HTTP 核验运行实例报告 `0.10.1`、健康检查全绿（09:20Z；channel `idle: no enabled targets`），磁盘/元数据/运行实例三者已对齐 `0.10.1`；真实钉钉多行送达/服务端渲染、真实文件发送、旧版 v1.0.66 的 stdin 支持、真实 profile 组合与 macOS/Linux 仍未验证**。
 > 最后核对：2026-12-15（Asia/Shanghai）。
 >
 > **权威顺序**：`package.json` 的 `engines.dsh` / `dsh.compatibility` 与 WS8 的 T0–T4 记录 > 本文 > 其它说明。本文中的“已验证”只表示在本机 Windows 环境实际跑过，不表示在所有同版本环境都成立。
@@ -63,7 +63,7 @@
 
 插件 `0.10.0`（WS20）**第一次改动 DSH 兼容声明**：`engines.dsh` 变为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，`dsh.compatibility` 同时标记两个版本。它是纯宿主契约适配（装载声明、管理路由 `auth` 声明、客户端槽位增强说明符），**没有**改设置、API、schema、面板页签或任何回复/任务行为；证据、安全口径与回退见 §5.10 与 [WS20 报告](test-reports/WS20.md)。
 
-插件 `0.10.1`（WS21，已合并到 `main`、未打 tag）**不改 DSH 兼容声明、依赖、管理路由、客户端或设置**。它只把文本回复的正文从 argv 移到 stdin，以修复 Windows npm `dws.cmd` 截断多行正文却回执成功的缺陷；自动化与真实非发送 dry-run 证据见 §3 与 §5.11。
+插件 `0.10.1`（WS21，已合并到 `main` 并打 annotated tag `v0.10.1`，未发布 npm）**不改 DSH 兼容声明、依赖、管理路由、客户端或设置**。它只把文本回复的正文从 argv 移到 stdin，以修复 Windows npm `dws.cmd` 截断多行正文却回执成功的缺陷；自动化与真实非发送 dry-run 证据见 §3 与 §5.11。
 
 各版本依赖的宿主能力写在各自小节：0.4.0 依赖 DSH 已有的归档闸门与 workspace registry 行为（`archivedSessionIds`、`archiveSession`、`list`、`attachSession`），这些在 `0.2.1-rc.5` 上存在；0.5.0 只用到已有的 HTTP 路由与 `session/event` 之外的通道能力，不新增宿主依赖；0.6.0 只改 `src/brain/reply.ts` 的纯文本后处理与 `src/app/effects-chat.ts` 的一次重试，不新增宿主 API；0.7.0 只用 Node 内置 `fetch` 与既有 HTTP 路由，**不依赖 DSH 的 MCP 能力**，也不新增宿主 API；0.8.0 不新增宿主 API，`decide` 只是既有 effects 队列的新 kind，自聊单复用既有 `dws event consume` 事件形状；0.9.0 不新增宿主 API，`deliver` 是既有 effects 队列的新 kind，文件发送复用既有 `dws chat +messages-send` 子进程端口。其它 rc 版本需要重新核对后再声明。
 
@@ -190,11 +190,11 @@ WS8 已在 Windows + `1.0.66` 上确认：群事件键与 snake_case 扁平字�
 - **回退**：回到 v0.9.0 在 `0.3.0-rc.1` 上会**重新被拒绝装载**（它的 `engines.dsh` 只接受 `^0.2.1-rc.5`），因此 0.3.0 宿主上只能用 0.10.0 或更新版本；数据层无影响（schema 仍 2，设置/任务/投递记录都能被 0.9.0 打开）。回到 `0.2.1-rc.5` 宿主不受本版影响。
 - **未验证**：`0.2.2`–`0.2.9`、其它 `0.3.x`、`0.4.x` 及以后；`0.2.1-rc.5` 本轮没有重跑；macOS/Linux。设计与取舍见 [WS20 PR](pr/WS20-dsh-0.3-compat.md)。
 
-### 5.11 文本正文经 stdin 发送（v0.10.1 / WS21，已合并到 main、未打 tag）
+### 5.11 文本正文经 stdin 发送（v0.10.1 / WS21，已合并到 main 并打 annotated tag v0.10.1，未发布 npm）
 
 - **行为变更**：普通回复与任务完成回帖的文本正文不再作为 `--markdown <正文>` 的 argv 元素，而是经 `--body-stdin --markdown -` 由子进程 stdin 接收。正文以 UTF-8 原文写入并结束（EOF），不 trim、不增删换行。无单行特例、自动回退或配置开关；文件发送与无正文路径未改。旧 `buildSendArgs` 与 argv 正文退役。
 - **根因与修复**：Windows npm `dws.cmd` 批处理展开把含换行的 argv 截到首行，`dws` 仍 exit 0 并返回 `delivered` 回执；旧路径因此静默丢正文。新路径的 argv 不含正文，runner 缺 `runWithInput` 时 spawn 前 `failed`、不调用 `run`；EPIPE/子进程不读 stdin/超时/无回执仍按退出码与回执分类，`unknown` 不重发；生产日志/错误不落正文，测试 fake 临时 ledger 在用例后清理。
-- **合并与发布**：已通过 PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）以 merge commit `8ab09072396ac01e18016d820f800ee10c380179`（`chore(merge): ws21 stdin body delivery`，parents `609f7df` + `84b4071`）合并到 `main` 并同步 `origin/main`；来源分支 `fix/ws21-dws-body-stdin` 与 worktree 目录 `dsh-dd38669f-2b5e` 仍保留未删除。**尚未打 `v0.10.1` tag、未发布 npm**；合入后主检出已由 `main-rebuilder` 独立重建并验证（见 [WS21 报告](test-reports/WS21.md) §4.5；官方 `pnpm format:check` 在主检出因被忽略的嵌套 worktree 副本 exit 1，属环境性非绿项）；发布后验证待完成，合并坐标回填提交见 git log。
+- **合并、tag 与发布**：已通过 PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）以 merge commit `8ab09072396ac01e18016d820f800ee10c380179`（`chore(merge): ws21 stdin body delivery`，parents `609f7df` + `84b4071`）合并到 `main` 并同步 `origin/main`；来源分支 `fix/ws21-dws-body-stdin` 与 worktree 目录 `dsh-dd38669f-2b5e` 仍保留未删除。**annotated tag `v0.10.1` 已创建并推送 `origin`（标签对象 `e8a3094959ffd81e487ac4265f51c877165d5ec2`，指向 `a895bf6`，message `v0.10.1: deliver DingTalk text bodies via stdin`，tagger time 2026-12-15 18:16:58 +0800）；未发布 npm、未创建 GitHub Release**；后续文档/坐标回填提交在 tag 之后，见 git log/PR，tag 保持固定。合入后主检出已由 `main-rebuilder` 独立重建并验证（见 [WS21 报告](test-reports/WS21.md) §4.5；官方 `pnpm format:check` 在主检出因被忽略的嵌套 worktree 副本 exit 1，属环境性非绿项）；发布后独立验证未做（用户报告已人工验证；助手未独立查看具体消息，自动化/运行时激活证据不等同独立消息验收），合并坐标回填提交见 git log。
 - **运行时复核（2026-12-15）**：用户已人工重启 DSH；重启后 09:20Z 只读 HTTP 核验（新 GUI URL `http://127.0.0.1:62313`）运行实例 `GET /whale-chan/api/state` 报告 `version:"0.10.1"`、`startedAt:"2026-12-15T09:17:57.002Z"`（=17:17:57 Asia/Shanghai，晚于重建产物 mtime `08:59:30.191Z`；此前旧实例为 `05:59:43.984Z`/`0.10.0`）；`GET /health` 为 `ok:true,status:"ok"`，各项检查 ok（channel `idle: no enabled targets`、dws 授权有效、effects 0 pending/0 dead 等；`binaryPath:"dws"` 是运行时自报解析结果，不推断具体 `dws.exe` 版本）。磁盘/元数据/运行实例三者已对齐 `0.10.1`。真实钉钉送达/渲染仍未验证，未真实发送/订阅。详见 [WS21 报告](test-reports/WS21.md) §4.6。
 - **无契约变化**：设置仍 **64 字段 / 11 block**、管理 API 仍 **24 条**、schema 仍 **2** 且无迁移、面板仍 **8 页签**；`src/client/**`、`locale/**`、`settings` schema/fields、`engines.dsh` 与 `dsh.compatibility` 零变化；`docs/011` 生成 64 字段且无差异；`npm pack` 16 artifacts / icon 711 bytes。版本仅 `package.json`、`PLUGIN_VERSION`、`check-pack` 三处 0.10.0 → 0.10.1。
 - **自动化证据**：`pnpm check` exit 0——**75 files（74 passed + 1 skipped）/ 1219 passed / 3 skipped**（v0.10.0 为 74 / 1180 / 3；+`tests/channel-send-stdin.spec.ts` 20 条与既有通道 spec 19 条）；Windows 真实 `.cmd` 批处理包装 + fake `dws` 对照：旧 argv 多行正文只到首行「第一行中文」且 exit 0 delivered，新 stdin 路径 >128 KiB 多行中文/CRLF/LF/emoji/前导 `-` 逐字节相等。
@@ -207,7 +207,7 @@ WS8 已在 Windows + `1.0.66` 上确认：群事件键与 snake_case 扁平字�
 任何“支持某版本”的声明都必须留下证据：
 
 1. **静态门禁**：`pnpm check`、`pnpm format:check`、`node scripts/check-pack.mjs` 全绿；
-2. **安装**：在干净 profile 或干净机器上安装本地 bundle，重启后侧栏出现「DSH助理」，`GET /whale-chan/api/state` 200 且版本 `0.10.1`（v0.10.1 已合并到 `main`、未打 tag；v0.10.0 的真实装载证据见 §2.1，`/state` 当时未单独取样）；「目标」页工作区块显示启用目标的目录（或「按会话创建」），`ready` 行还应有「归档会话」按钮、`per-conversation` 行没有；目标表右侧应有只读「订阅」列（`GET channel` 不可用时退化为提示条）和「审批模式」列（默认「人工审批」）；设置页应有「任务成果投递」block（`0.3.0-rc.1` 上设置页共 8 个子块），任务详情在有投递记录时显示投递区块、没有记录时不显示；面板应有 8 个页签，其中「知识库」在未配置时是空态；自聊单目标（`dm` 行 id 填本人 `userId`）能给本人发消息并收到回复；
+2. **安装**：在干净 profile 或干净机器上安装本地 bundle，重启后侧栏出现「DSH助理」，`GET /whale-chan/api/state` 200 且版本 `0.10.1`（v0.10.1 已合并到 `main` 并打 annotated tag `v0.10.1`（指向 `a895bf6`）；v0.10.0 的真实装载证据见 §2.1，`/state` 当时未单独取样）；「目标」页工作区块显示启用目标的目录（或「按会话创建」），`ready` 行还应有「归档会话」按钮、`per-conversation` 行没有；目标表右侧应有只读「订阅」列（`GET channel` 不可用时退化为提示条）和「审批模式」列（默认「人工审批」）；设置页应有「任务成果投递」block（`0.3.0-rc.1` 上设置页共 8 个子块），任务详情在有投递记录时显示投递区块、没有记录时不显示；面板应有 8 个页签，其中「知识库」在未配置时是空态；自聊单目标（`dm` 行 id 填本人 `userId`）能给本人发消息并收到回复；
 3. **T0 只读**：`dws --version`、`dws auth status --format json` 的布尔字段；不订阅、不发送；
 4. **T1 观察**：测试群订阅 + `dryRun`，确认事件解码、去重、断线重连、`unknown` 不重发；v0.5.0 起还要确认单聊订阅（`contact user search` 发现 → 保存 → `GET channel` 显示 `ready`）；
 5. **T2 单条**：面板确认后向测试群发一条，确认 AI 角标、幂等键、回执；单聊回复要额外确认它走的是 `--open-dingtalk-id`（`lastError` 不应出现“用户无法解析”）；

@@ -4,7 +4,7 @@
 - 基线：`609f7df`（v0.10.0 之后的文档收尾）
 - 实现：`b8cd762`（S1：`fix(channel): support stdin for one-shot commands`，3 文件）→ `0d48439`（S2：`fix(channel): send text bodies through stdin`，8 文件）
 - 版本与合并：`0.10.0` → `0.10.1`；已通过 PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）以 merge commit `8ab09072396ac01e18016d820f800ee10c380179`（`chore(merge): ws21 stdin body delivery`，parents `609f7df` + `84b4071`）合并到 `main` 并同步 `origin/main`；**尚未打 `v0.10.1` tag、未发布 npm**。来源分支 `fix/ws21-dws-body-stdin`（worktree 目录 `dsh-dd38669f-2b5e`）仍保留未删除；合并坐标回填提交见 git log
-- 状态：实现、文档与自动化门禁完成，并通过 PR #2 合并；**合并不等同真机送达验收**。真实 CLI 只做了**非发送** dry-run；真实钉钉送达/渲染、真实文件发送、真实订阅与设置修改未做
+- 状态：实现、文档与自动化门禁完成，并通过 PR #2 合并；合入后主检出已由 `main-rebuilder` 独立重建/验证（见 [WS21 报告](../test-reports/WS21.md) §4.5；官方 `pnpm format:check` 在主检出因被忽略的嵌套 worktree 副本 exit 1，属环境性非绿项）。**合并不等同真机送达验收**。真实 CLI 只做了**非发送** dry-run；真实钉钉送达/渲染、真实文件发送、真实订阅与设置修改未做；**运行中的 DSH 尚未人工重启，重启前插件仍是旧 `0.10.0`，加载 `0.10.1` 待用户重启后由 lead 核验**
 - 关联：[009 DWS 协议](../009-dws-protocol.md)、[007 架构](../007-architecture.md)、[013 安全基线](../013-security.md)、[WS21 测试报告](../test-reports/WS21.md)、[WS2 设计](WS2-dws.md)（历史）
 
 ## 1. 问题与根因
@@ -114,6 +114,13 @@ S2 之后 `src/`、`tests/`、`scripts/` 中已无旧的 `buildSendArgs` 导出�
 - **残余风险**：v1.0.71/v1.0.72 的真实送达与渲染未验证；256 KiB 只是 help 声明，真实上限与超限错误形状未知；v1.0.66 未知；真实 profile 参数与 stdin 的组合只在 fake 中覆盖；macOS/Linux 未运行。若真实 `dws` 在更大正文或特定服务端拒绝 stdin，回执分类可能落在 `unknown`（不会重发）；需在获授权的测试群按 [012 发布](../012-release.md) 的 T2 单条发送补验。
 - **回退到 0.10.0**：无 schema/设置/API 变化，代码直接可回退；但回退会重新暴露 Windows shim 截断多行正文且回执成功的缺陷。若必须回退，避免在 Windows shim 上发送多行正文，或改用 `.exe` 绝对路径并先核对。
 - **无需清理的数据**：版本 bump 不写库；本次未修改任何用户 profile/stateDir/设置；测试仅用临时目录与 fake，真实 CLI 操作均为 `--dry-run` 且 `executed:false`。
+
+## 9. 合并后状态与运行边界（2026-12-15）
+
+- **合并与同步**：PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）以 merge commit `8ab09072396ac01e18016d820f800ee10c380179`（`chore(merge): ws21 stdin body delivery`，parents `609f7df` + `84b4071`）合并到 `main`；docs 回填提交 `5f9f717` 已推送 `origin/main`。来源分支 `fix/ws21-dws-body-stdin` 与 worktree 目录 `dsh-dd38669f-2b5e` 仍保留未删除。
+- **合入后主检出重建/独立验证（main `5f9f717`，由 main-rebuilder 独立执行）**：`pnpm install --frozen-lockfile` exit 0；`pnpm check` exit 0 一次通过（75 files = 74 passed + 1 skipped / 1222 tests = 1219 passed + 3 skipped，Duration 25.34s；tsdown 成功，lib 尺寸 492.50 kB / 330.13 kB，无失败/超时/复跑）；`pnpm pack:check` exit 0（16 artifacts / icon 711 bytes / version `0.10.1`）；`pnpm docs:settings` 64 fields 且 `docs/011` 零 diff；重建产物 `lib/index.js`（492503 bytes，SHA-256 `c778d4e4bae20d8f47b9fb8e49aa6bba5a97f74a9b49fb3f9e80776cc50bc0eb`）静态核验含 0.10.1、`--body-stdin`、`runWithInput`、`buildSendRequest` 等新形态，不含旧 `buildSendArgs`/旧 argv 正文。详见 [WS21 测试报告](../test-reports/WS21.md) §4.5。
+- **环境性非绿项**：官方 `pnpm format:check` 在主检出 **exit 1**——Prettier 扫描到被 `.gitignore` 忽略的 `.agents/worktrees/*/docs/011-settings-contract.md` 10 个嵌套 worktree 副本有格式问题，不是主检出跟踪文件被改；未运行 `--write`、未改 `.prettierignore`。限定主检出跟踪文本文件检查通过（`All matched files use Prettier code style!`），不写成全门禁绿。
+- **运行时与发布边界**：**尚未人工重启 DSH**；重启前运行中的插件仍是旧 `0.10.0`，是否加载 `0.10.1` 待用户重启后由 lead 用 `plugin_manager` 等核验，本记录不写成已加载。真实钉钉送达/服务端渲染仍未验证；尚未打 `v0.10.1` tag、未发布 npm；发布后验证待完成。
 
 ## 相关文档
 

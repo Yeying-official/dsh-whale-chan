@@ -1,12 +1,13 @@
 # 009 DWS 协议（个人授权通道）
 
-> 当前状态：WS2 实现完成；WS15 补齐服务端拒绝的可观测性、单聊发现与 `open:` 出站规则；WS19 增加任务成果的文件发送（`+messages-send --msg-type file`）。本文描述 `src/channel` 如何调用本机 `dws`（v1.0.66 help 实测契约 + 实现），并逐项标注证据等级。
+> 当前状态：WS2 实现完成；WS15 补齐服务端拒绝的可观测性、单聊发现与 `open:` 出站规则；WS19 增加任务成果的文件发送（`+messages-send --msg-type file`）；**WS21（v0.10.1，分支版本，未合并）让文本正文改走 stdin（`--body-stdin --markdown -`），不再放进 argv**，文件发送与无正文路径不变。本文描述 `src/channel` 如何调用本机 `dws`（v1.0.66 help/实测历史契约 + v1.0.71 help 与 v1.0.71/v1.0.72 非发送 dry-run + 实现），并逐项标注证据等级。
 >
 > 证据标记：
 >
 > - **[F]** 已由 `tests/fixtures/fake-dws.mjs` 夹具覆盖，可在本仓库复跑；
 > - **[H]** 来自 `dws` v1.0.66 help / 既有实测记录，本工作流**未重新对真机执行**；
 > - **[T1]/[T2]/[T3]/[T4]** 需要真机按 T0–T4 逐级验证（T1 目标/观察，T2 单条发送，T3 @我，T4 任务）；
+> - **[D]** 真实 CLI **非发送** dry-run：经生产构造/接缝执行，命令带 `--dry-run`、输出 `executed:false`，只能证明参数形状被接受与计划回显保真，不是送达证据；
 > - **[P]** provisional：实现按防御性解析编写，字段名或语义尚待真机确认。
 
 ## 1. 通道边界
@@ -96,6 +97,8 @@ DSH 宿主进程不保证继承交互 shell 的 `PATH`。Windows 上 npm 全局�
 4. 全部未命中 → 返回原命令，让 spawn 错误保持可见，而不是伪造路径。
 
 所有实际 spawn 的入口共享这一条规则：`createRunner` → `runOnce`（`probeAuth`、`send`、`discover`、`validate`）与 `DwsProcess.start`（supervisor）都会在启动前解析，调用方不需要各自重复处理。`settings.dws.binaryPath` 可以是绝对路径；一旦配置成路径，解析直接原样返回，等于显式覆盖。通道日志会打印一次解析后的 `dws command`，health 的每个目标带 `command` 字段（仅路径，不含账号/token）。
+
+**Windows `.cmd` 的参数边界（WS21）**：npm 的 `dws.cmd` 是批处理包装，含换行的 argv 元素经它展开后会被截到首行，而 `dws` 仍会正常执行并返回成功回执。命令解析与 `cross-spawn` 的数组启动并不能阻止 `cmd.exe` 重新展开参数，所以**文本正文绝不能进入 argv**：v0.10.1 起文本发送无论解析结果是 `.exe` 还是 `.cmd`，正文都只经 stdin（见 §5 与 §5.4）。订阅、发现、校验等无正文命令仍走原有 argv 路径。
 
 ## 4. NDJSON 归一化
 
@@ -188,36 +191,42 @@ DSH 宿主进程不保证继承交互 shell 的 `PATH`。Windows 上 npm 全局�
 
 ## 5. 发送 **[H]** + **[F]**
 
+当前形状（v0.10.1 / WS21 起；正文只走 stdin）：
+
 ```text
 dws chat +messages-send --as user --ai-tag --idempotency-key <key> --wait-delivery -f json
     --yes
     [--chat-id <openConversationId>]
     [--user <userId> | --open-dingtalk-id <openDingTalkId>]
-    --markdown <正文>
+    --body-stdin --markdown - [--profile <name>]
 ```
 
-- `--markdown` 与 `--text` 互斥；正文始终作为一个 argv 元素传入，不做 shell 拼接。
+- **正文只在 stdin**：`--body-stdin` 与 `--markdown -` 成对出现，`-` 是“正文来自 stdin”的哨兵；正文以 UTF-8 原文（不 trim、不增删换行）写入子进程 stdin 并关闭（EOF）。argv 中不出现正文，不做 shell 拼接。
+- `--markdown -` 与 `--text` 互斥；真实 v1.0.71 help 说明 stdin 正文最多 **256 KiB** **[H]**（仅 help 声明，真实上限/超限错误未验证）。
 - `--ai-tag` 由代码固定追加，模型输出无法移除。
 - 群与 `at-me` 回复都用 `--chat-id <conversationId>`；单聊用 `--user <userId>`。
 - **`open:` 前缀的单聊目标必须走 `--open-dingtalk-id <openDingTalkId>`**：裸 open id 与 `userId` 无法从形状上区分，按 `--user` 发出去会被 `dws` 拒绝（“用户不存在/无法解析”一类错误），因此 `threadTarget` 为单聊输出 `open:<openDingTalkId>`（事件里只有 `sender_open_dingtalk_id`），由发送层按前缀选参数；`threadKeyOf` 再去掉前缀，让计数与防环仍落在同一个 `dm:<peer>` 会话上。裸 `userId` 仍用 `--user`。
 - 没有 `idempotencyKey`、正文为空、目标会话 id 为空时**不 spawn**，直接判 `failed`。
-- **非交互确认 `--yes`**：dws 在非交互环境要求显式确认，缺失时 exit 3 并返回 `{"error":{"category":"validation","reason":"confirmation_required",...}}`。发送总是发生在主人已配置/已批准的流程里，不能等待 stdin，因此 `buildSendArgs` 固定追加 `--yes`；`event stop` 同样使用 `--yes`。**T2 实测**：不带 `--yes` 的发送被 dws 拒绝（exit 3，`confirmation_required`），修复后通过。
+- **非交互确认 `--yes`**：dws 在非交互环境要求显式确认，缺失时 exit 3 并返回 `{"error":{"category":"validation","reason":"confirmation_required",...}}`。发送总是发生在主人已配置/已批准的流程里，不能等待交互确认，因此固定的发送请求构造器追加 `--yes`；`event stop` 同样使用 `--yes`。**历史 T2 实测**：不带 `--yes` 的发送被 dws 拒绝（exit 3，`confirmation_required`），修复后通过。WS21 之前该职责由 `buildSendArgs` 承担（历史，已被 `buildSendRequest` 取代）；`--yes` 与非交互语义未变。
+- **实现归属**：`buildSendRequest(outbound, settings)` 返回不可拆分的 `{ args: readonly string[], stdin: string }`；`sendDetailed` 经 `CommandRunner.runWithInput(args, { stdin, timeoutMs: 30_000 })` 发送。旧 `buildSendArgs` 与 argv 正文构造已退役，**没有单行特例、自动回退或配置开关**；runner 缺 `runWithInput`（或实现非法）时在 spawn 前 `failed`，绝不调用 `run` 或把正文塞回 argv。
+- **证据等级**：新 argv 形状与 stdin 投递由 `tests/channel-send-stdin.spec.ts`、`tests/channel-process.spec.ts` 与 Windows 真实 `.cmd` 包装的 fake 对照覆盖 **[F]**；真实 v1.0.71 `.exe` 与 v1.0.72 `.cmd` 经生产接缝、默认配置、合成目标/幂等键执行带 `--dry-run` 的非发送计划，exit 0、`executed:false`、计划回显正文与 stdin 逐字节相等 **[D]**。真实送达、渲染与真实容量未验证。WS21 之前的形状 `--markdown <正文>` 是历史记录（v1.0.66 的 T2 只用过单行正文），现已退役。
 
 ### 5.1 回执语义 **[F]**
 
-| 情况                                                                                               | 结果                               | 上层动作                                                               |
-| -------------------------------------------------------------------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------- |
-| 退出 0 + `deliveryStatus` 为 `delivered`/`sent`/`ok`（或缺失但 `success:true`/`errcode:0`/有回执） | `sent`                             | 记录 `openMessageId`（优先）/messageId/processQueryKey，Outbox 置 sent |
-| 退出 0 + `deliveryStatus` 为非白名单值（如 `unknown`/`pending`/`failed`）                          | `unknown`                          | **禁止重发**，detail 记录 `deliveryStatus`                             |
-| 退出 0 但没有任何确认回执                                                                          | `unknown`                          | **禁止重发**，等待人工/对账                                            |
-| 退出 0 + 明确失败（`success:false`、非零 errcode）                                                 | `failed` 或 `gone`                 | 写审计；`gone` 标记目标失效                                            |
-| 退出非 0 + 明确“目标不存在/不是成员/群不存在”                                                      | `gone`                             | 标记目标失效，停止向该目标发送                                         |
-| 退出非 0 + 重复幂等键（`CONFLICT_ERROR` / `Request is repeated with uuid`）                        | `unknown`                          | **禁止重发**，detail 记录 duplicate idempotency key                    |
-| 退出非 0 + 明确拒绝（invalid/denied/forbidden/无权限…）                                            | `failed`                           | 记录错误，不自动重试                                                   |
-| 退出非 0 但无法分类                                                                                | `unknown`                          | **禁止重发**                                                           |
-| 超时、无输出、spawn 失败前的信号中断                                                               | `unknown`（spawn 失败为 `failed`） | 超时禁止重发                                                           |
-| 进程无法启动（ENOENT 等）                                                                          | `failed`                           | 明确未发出，允许按幂等键重试                                           |
-| `advanced.dryRun` 打开                                                                             | `skipped`                          | 不 spawn、不改变 Outbound 状态                                         |
+| 情况                                                                                               | 结果                                                          | 上层动作                                                                                                                      |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 退出 0 + `deliveryStatus` 为 `delivered`/`sent`/`ok`（或缺失但 `success:true`/`errcode:0`/有回执） | `sent`                                                        | 记录 `openMessageId`（优先）/messageId/processQueryKey，Outbox 置 sent                                                        |
+| 退出 0 + `deliveryStatus` 为非白名单值（如 `unknown`/`pending`/`failed`）                          | `unknown`                                                     | **禁止重发**，detail 记录 `deliveryStatus`                                                                                    |
+| 退出 0 但没有任何确认回执                                                                          | `unknown`                                                     | **禁止重发**，等待人工/对账                                                                                                   |
+| 退出 0 + 明确失败（`success:false`、非零 errcode）                                                 | `failed` 或 `gone`                                            | 写审计；`gone` 标记目标失效                                                                                                   |
+| 退出非 0 + 明确“目标不存在/不是成员/群不存在”                                                      | `gone`                                                        | 标记目标失效，停止向该目标发送                                                                                                |
+| 退出非 0 + 重复幂等键（`CONFLICT_ERROR` / `Request is repeated with uuid`）                        | `unknown`                                                     | **禁止重发**，detail 记录 duplicate idempotency key                                                                           |
+| 退出非 0 + 明确拒绝（invalid/denied/forbidden/无权限…）                                            | `failed`                                                      | 记录错误，不自动重试                                                                                                          |
+| 退出非 0 但无法分类                                                                                | `unknown`                                                     | **禁止重发**                                                                                                                  |
+| 超时、无输出、spawn 失败前的信号中断                                                               | `unknown`（spawn 失败为 `failed`）                            | 超时禁止重发                                                                                                                  |
+| 子进程不读 stdin、提前退出（EPIPE）、大正文写入被输入侧错误中断                                    | 仍由退出码与输出决定；无回执即 `unknown`，明确拒绝为 `failed` | 输入错误不制造 `sent`；`unknown` 不重发；生产日志/错误不落正文（测试 fake 临时 ledger 在用例后清理）；30 s 超时保持 `unknown` |
+| 进程无法启动（ENOENT 等）                                                                          | `failed`                                                      | 明确未发出，允许按幂等键重试                                                                                                  |
+| `advanced.dryRun` 打开                                                                             | `skipped`                                                     | 不 spawn、不改变 Outbound 状态                                                                                                |
 
 **unknown 语义**：通道无法证明消息是否送达，调用方不得重发同一 `idempotencyKey`；只能落 `send_unknown` 并等待对账/人工处理。这是 Outbox 设计的硬约束。
 
@@ -254,6 +263,18 @@ dws chat +messages-send --as user --ai-tag --idempotency-key <key> -f json --yes
 3. 文件回执是否与文本一样带 `openMessageId`/`deliveryStatus`/`idempotencyKey`，还是会返回另一组字段；
 4. 同一条消息里文件名包含空格、中文或超长时的服务端行为（本地只限制 260 字符与路径安全）；
 5. 群与单聊对文件消息的权限差异（是否需要管理员授权）。
+
+WS21 只改文本发送：文件发送的参数形状、超时、`--file` 与 `cwd` 约定均未改，也没有重新做真机验证。
+
+### 5.4 正文 stdin 接缝、EPIPE 与终态（WS21）
+
+`runOnce` / `createRunner().runWithInput` 的语义（`tests/channel-process.spec.ts` 与 `tests/channel-send-stdin.spec.ts` 覆盖 **[F]**）：
+
+- **无 stdin 时不变**：`stdin` 省略时 `stdio[0]` 仍为 `ignore`，不触碰子进程 stdin；`run()` 与所有无正文命令的行为保持原样。
+- **原文传输**：提供 `stdin` 时以 pipe 打开并 `end(stdin, 'utf8')`，由 Node 可写流处理缓冲与背压；不追加/删除换行、不 trim、不改编码。空字符串也会打开并立即关闭 stdin。
+- **超时与清理**：沿用既有超时（发送默认 30 s）、强制等待宽限、输出字节上限与 `spawn` 错误语义；超时或结算时销毁输入管道，未读完的缓冲写入不会在子进程退出后继续挂着管道。
+- **EPIPE / 子进程不读 stdin**：输入流全程挂 `error` 监听吸收错误，子进程提前退出或忽略 stdin 不产生未捕获异常，也不把输入侧错误写成 `error` 字段或伪造 `failed`；**结果仍由退出码与输出/回执决定**：exit 0 无回执 → `unknown`，明确拒绝 → `failed`，不可分类的非零退出 → `unknown`。`unknown` 是终态：不重发、不替换幂等键。
+- **测试证据等级**：`channel-send-stdin.spec.ts` 用 fake `dws` 与实际 Windows `.cmd` 批处理包装测试 >128 KiB 且 <256 KiB 的多行中文/CRLF/LF/emoji/CJK 扩展 B/前导 `-`/首尾换行正文逐字节一致；通用 `channel-process.spec.ts` 用约 650 KiB 正文验证流背压，只代表 Node 流语义，不冒充实 `dws` 的容量承诺。测试 fake 的临时 ledger 会为断言临时保存正文，并在用例后清理；生产日志/错误不记录正文。
 
 ## 6. 停止、信号与订阅生命周期
 
@@ -324,6 +345,9 @@ dws contact user search --query <姓名> --format json
 13. 服务端拒绝里的 `retry_after_seconds`：实现只接受正数字（秒）并按 `max(指数退避, 该值)` 且封顶 `dws.restartBackoffMaxSeconds`；其它单位的真实表现未验证。
 14. **文件发送（WS19）**：`--msg-type file` 的真实字段集合、大小上限、回执字段（是否仍带 `openMessageId`/`deliveryStatus`）、群/单聊权限差异与慢速上传行为都未验证；命令形状来自 help，参数构造与回执分类由 fake `dws` 覆盖。
 15. **`--file` 的路径解析（WS19）**：当前实现依赖“`dws` 严格按子进程 `cwd` 解析 `--file` 的相对路径”，因此只传 basename、把绝对路径留在命令行之外；这一点**尚未真机验证**（若 `dws` 改用其它基准目录，文件会找不到或发错，必须先改实现/文档）。见 §5.3 与 [WS19 报告](test-reports/WS19.md)。
+16. **正文 stdin 的真实送达与渲染（WS21）**：真实 v1.0.71 `.exe` 与 v1.0.72 `.cmd` 只做到非发送 dry-run（`executed:false`）的 plan 回显保真；真实账号接收、服务端 Markdown 渲染、真实长正文上限与超限错误形状、限流/拒绝表现**未验证**。真实 dry-run 使用默认配置、不带 `--profile`；含 `--profile` 的 stdin 组合只在 fake 中覆盖。
+17. **旧版 `dws` 对 `--body-stdin` 的支持（WS21）**：历史 v1.0.66 只证明 help 与单行 T2，**是否支持 `--body-stdin` 未知**；v1.0.71/v1.0.72 的 help 与 dry-run 不能外推到其它版本。`dws` help 声明 stdin 正文 ≤256 KiB 仅是 help 证据，测试正文范围不构成服务端承诺。
+18. **非 Windows 平台（WS21）**：macOS/Linux 未运行；新的发送形状在 POSIX 上未验证。Windows 上 `.exe` 直启与 `.cmd` 包装均走同一 stdin 形状，但真实发送只在 dry-run 层面验证。
 
 ## 相关文档
 

@@ -2,6 +2,42 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [0.10.1] - 2026-12-15
+
+**修复 Windows 上多行回复被静默截断（WS21）**。普通回复与任务完成回帖原先都把 Markdown 正文作为 `--markdown <正文>` 的一个 argv 参数交给 `dws`；在 Windows 上经 npm 的 `dws.cmd` 批处理包装时，含换行的参数被截到首行，而子进程仍 exit 0 并返回 `delivered` 回执，上层因此误以为完整送达。本版让文本正文改走子进程 stdin：一次性命令接缝 `runWithInput` 把 UTF-8 原文原样写入并关闭 stdin，发送请求 `buildSendRequest` 返回不可拆分的 `{ args, stdin }`，argv 固定为 `… --yes <target> --body-stdin --markdown - [--profile <name>]`，不再承载正文。旧 `buildSendArgs` 与 argv 正文发送立即退役，**没有**单行特例、自动回退或配置开关；文件发送与无正文路径未改。**没有任何 schema、管理 API、设置、locale 或面板变化**：`state.db` schema 仍 **2**、管理 API 仍 **24 条**、设置仍 **64 字段 / 11 block**、面板仍 **8 个页签**、`engines.dsh` 与 `dsh.compatibility` 不变；`npm pack` 仍 **16 个 artifacts**（icon 711 bytes）。全量 **75 files（74 passed + 1 skipped）/ 1219 passed / 3 skipped**（较 v0.10.0 增加 `tests/channel-send-stdin.spec.ts` 的 20 条与既有通道 spec 的 19 条）。**本版为分支版本准备 `0.10.1`：尚未合并、未打 tag、未发布 npm。** 自动化测试、Windows `.cmd` 包装对照与真实 `dws` v1.0.71 `.exe` / v1.0.72 `.cmd` 的非发送 dry-run 已通过；**真实钉钉送达、服务端渲染、真实文件发送、旧版 `dws` 1.0.66 的 stdin 支持与 macOS/Linux 均未验证**。详见 [WS21 设计](docs/pr/WS21-dws-body-stdin.md) 与 [WS21 测试报告](docs/test-reports/WS21.md)。
+
+### Fixed
+
+- **Windows npm shim 截断多行正文且回执成功**：正文不再进入 argv，而是经 stdin 以 UTF-8 原文传输（不 trim、不增删换行）；真实 Windows 批处理包装的自动化对照中，旧式 argv 多行正文只到达首行「第一行中文」且 exit 0 `delivered`，新 stdin 路径发送 >128 KiB 多行中文/CRLF/LF/emoji/前导 `-` 的正文逐字节相等、argv 精确且不含正文。
+- **`src/channel/process.ts`**：`runOnce` / `RunOnceOptions` 新增可选 `stdin`；未提供时 `stdio[0]` 仍为 `ignore`，不触碰子进程 stdin。提供时以 pipe 写入并 `end`，沿用既有超时、输出上限、背压与清理语义；超时或结算时销毁输入管道；输入侧错误（如 EPIPE）被吸收，不制造 `sent` 或 `failed`，结果仍由退出码与回执决定。
+- **`src/channel/sender.ts`**：`sendDetailed` 优先经 `runWithInput` 发送；runner 缺该方法时在 spawn 前返回 `failed`、不调用 `run`，错误不含正文。回执解析、`unknown` 不重发与 30 s 超时语义保持。
+
+### Changed
+
+- **发送请求构造**：`buildSendArgs` 退役，新 `buildSendRequest(outbound, settings): { args, stdin }`；`src/channel/index.ts` 导出 `buildSendRequest`/`SendRequest`。文件发送（`--msg-type file`、basename + `cwd`）与无正文命令未改。
+- **`src/channel/types.ts`**：`CommandRunner` 新增可选 `runWithInput?(args, { stdin, timeoutMs?, cwd? })`；抽出 `CommandRunOptions` / `CommandRunWithInputOptions`。`createRunner` 始终实现 `runWithInput`，旧式仅实现 `run` 的测试替身保持合法但无法发送正文。
+- **测试**：新增 `tests/channel-send-stdin.spec.ts`（20 条）；扩充 `tests/channel-process.spec.ts`、`tests/channel-send.spec.ts`、`tests/channel-confirm.spec.ts`、`tests/channel-facade.spec.ts` 与 `tests/fixtures/fake-dws.mjs`。
+- **版本**：`0.10.0` → `0.10.1`（`package.json`、`PLUGIN_VERSION`、`check-pack` 三处一致）。根 `package.json` 仅 `version` 字段变化，依赖、`engines` 与 `dsh.compatibility` 均未改。
+
+### Security
+
+- **命令行暴露面收窄**：文本正文（可能含私密对话内容）不再出现在进程 argv 或 Windows `.cmd` 的批处理展开中，改经 stdin 管道传递；错误信息不包含正文；生产日志/错误不记录正文（测试 fake 的临时 ledger 仅为断言临时保存正文，并在用例后清理）。
+- **失败关闭而非静默回退**：缺少 stdin 能力的 runner 不会把正文退回 argv，也不会尝试发送；`unknown` 仍为终态、不重发、不替换幂等键。固定 `--ai-tag`、幂等键与 `--yes` 语义不变。
+
+### Compatibility / Migration
+
+- **无迁移**：`SCHEMA_VERSION` 仍为 2，无新表/列/索引或设置字段，不需要重新保存设置或重放消息；管理 API 仍 24 条，面板/README 的设置说明无需变化，前端由字段注册表驱动、无 UI 或 locale 差异。`docs/011-settings-contract.md` 仅由 `pnpm docs:settings` 重新生成，零 diff。
+- **升级**：无安装方式变化；`pnpm install --frozen-lockfile && pnpm build` 后让宿主重新求值/重载 bundle。`engines.dsh` 仍为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，兼容的宿主版本与 v0.10.0 相同。
+- **`dws` 版本证据**：真实 v1.0.71 `.exe` 与 v1.0.72 npm shim 的 help 提供 `--body-stdin` + `--markdown -`（help 称 stdin 正文最多 256 KiB），并经生产 stdin 接缝完成非发送 `--dry-run`（`executed:false`，计划中的正文与 stdin 逐字节相等）；**旧版 v1.0.66 是否支持 `--body-stdin` 未知**，其它版本未验证。真实 dry-run 使用默认配置、不带 `--profile`，profile+stdin 仅 fake 覆盖。
+- **回退**：代码与数据可回到 v0.10.0；但回退会重新暴露 Windows shim 截断多行正文且回执成功的缺陷，回退期间应避免经 `.cmd` 发送多行正文。
+
+### Known limitations
+
+- **未真实送达/渲染**：没有获得授权的真实会话发送；真实钉钉是否完整接收并正确渲染长正文、服务端上限与拒绝行为未验证。测试用 >128 KiB 且 <256 KiB 正文；通用 process 测试约 650 KiB 只验证流语义，不冒充实 `dws` 容量承诺。
+- **未验证旧版与其它平台**：`dws` v1.0.66 的 stdin 支持未知；v1.0.71/v1.0.72 仅真实 help + dry-run；macOS/Linux 未运行。真实 profile 组合只在 fake 中覆盖。
+- **文件发送未改也未重新验证**：WS19 的真实文件发送仍未验证；本版无订阅、任务执行或 UI 行为变更。
+- **发布状态**：版本 `0.10.1` 仅存在于分支/PR，尚未合并到 `main`、未打 tag、未发布 npm。门禁为该分支实跑结果，合并后需由协调者重跑干净门禁并记录最终坐标。
+
 ## [0.10.0] - 2026-12-14
 
 **兼容 DSH `0.3.0-rc.1`（WS20）**。0.9.0 在 0.3.0 上装不上的原因是 `engines.dsh` 只有 `^0.2.1-rc.5`：宿主的 `plugin-compatibility` 判 `incompatible-version` 并停用整个 bundle。本版把声明改为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，并在 `dsh.compatibility.dshReleases` 里同时标记两个版本。除此之外只有两处**宿主契约**适配：`0.3.0` 的 `webServer.register` 把 `auth` 默认值改为 `'required'`，`/whale-chan` 路由现在由导出的 `managementRoute()` 显式声明 `auth: 'anonymous'`（三层准入与 v0.9.0 完全一致：宿主 Host/Origin 信任栅栏 → policy 只跳过凭据认证 → 插件 `x-whale-chan-request: 1` 守卫）；客户端槽位类型增强的说明符改到 `@deepseek-ai/dsh-client-ui-slots/client`（只在类型检查层生效）。**没有任何行为、设置、API 或 schema 变化**：管理 API 仍 **24 条**，设置仍 **64 字段 / 11 block**，`state.db` schema 仍 **2**、无迁移，面板仍 **8 个页签**，`cordis.patch.yml` 未改；`npm pack` 仍 **16 个 artifacts**（icon 711 bytes）。全量 **74 files（73 passed + 1 skipped）/ 1180 passed / 3 skipped**（较 v0.9.0 的 73 files / 1178 passed 增加 `tests/host-route.spec.ts` 的 2 例）。**已在 DSH `0.3.0-rc.1` 真机完成装载、启用、8 页签渲染与四条只读路由 200 的验证（2026-12-14，Windows）；真实钉钉订阅/收发/任务执行未验证，`0.2.1-rc.5` 本轮未重跑。**

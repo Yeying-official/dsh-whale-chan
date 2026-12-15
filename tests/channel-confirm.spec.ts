@@ -5,18 +5,25 @@
  * These regressions live together so the fix commit (which also updates the
  * existing sender expectations) stays green on its own.
  */
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { Outbound } from '../src/core/model.ts'
 import { SettingsSchema, type Settings } from '../src/shared/settings.ts'
 import { createRunner, runOnce } from '../src/channel/process.ts'
-import { buildSendArgs, classifySendOutcome, sendDetailed } from '../src/channel/sender.ts'
+import { buildSendRequest, classifySendOutcome, sendDetailed } from '../src/channel/sender.ts'
 import type { CommandRunner } from '../src/channel/types.ts'
 
 const fakeDws = fileURLToPath(new URL('./fixtures/fake-dws.mjs', import.meta.url))
+const tempDirs: string[] = []
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+})
 
 function settings(): Settings {
   return SettingsSchema.parse({})
@@ -38,15 +45,23 @@ function outbound(): Outbound {
 }
 
 function tempDir(): string {
-  return mkdtempSync(join(tmpdir(), 'ws2-confirm-'))
+  const dir = mkdtempSync(join(tmpdir(), 'ws2-confirm-'))
+  tempDirs.push(dir)
+  return dir
 }
 
-function ledgerEntries(file: string): Array<{ argv: string[] }> {
+interface LedgerEntry {
+  readonly argv: string[]
+  readonly at: number
+  readonly stdin?: string
+}
+
+function ledgerEntries(file: string): LedgerEntry[] {
   if (!existsSync(file)) return []
   return readFileSync(file, 'utf8')
     .split(/\r?\n/)
     .filter((line) => line.trim() !== '')
-    .map((line) => JSON.parse(line) as { argv: string[] })
+    .map((line) => JSON.parse(line) as LedgerEntry)
 }
 
 function fakeRunner(extraEnv: Record<string, string>): { runner: CommandRunner; ledger: string } {
@@ -62,15 +77,18 @@ function fakeRunner(extraEnv: Record<string, string>): { runner: CommandRunner; 
 describe('non-interactive send confirmation', () => {
   it('maps a send without --yes to failed, not unknown, and writes no ledger row', async () => {
     const ledger = join(tempDir(), 'ledger.jsonl')
-    const args = buildSendArgs(outbound(), settings()).filter((argument) => argument !== '--yes')
+    const request = buildSendRequest(outbound(), settings())
+    const args = request.args.filter((argument) => argument !== '--yes')
     const result = await runOnce({
       command: process.execPath,
       baseArgs: [fakeDws],
       args,
+      stdin: request.stdin,
       env: { ...process.env, FAKE_DWS_LEDGER: ledger },
       timeoutMs: 5_000,
     })
     expect(result.code).toBe(3)
+    expect(result.timedOut).toBe(false)
     expect(result.stderr).toContain('confirmation_required')
     expect(classifySendOutcome(result).result).toBe('failed')
     expect(ledgerEntries(ledger)).toEqual([])
@@ -90,6 +108,9 @@ describe('non-interactive send confirmation', () => {
     const second = await sendDetailed(outbound(), settings(), { runner })
     expect(second.result).toBe('unknown')
     expect(second.error).toContain('duplicate idempotency key')
-    expect(ledgerEntries(ledger)).toHaveLength(1)
+    const entries = ledgerEntries(ledger)
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.stdin).toBe('hello')
+    expect(entries[0]?.argv).not.toContain('hello')
   })
 })

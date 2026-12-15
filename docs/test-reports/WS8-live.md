@@ -7,6 +7,8 @@
 - 范围：T0 认证与目标发现、T1 目标校验、T2 单条发送、T3 群内 @ 自动回复、T4 任务批准与执行
 - 关联：[012 发布](../012-release.md)、[009 DWS 协议](../009-dws-protocol.md)、[007 架构](../007-architecture.md)
 
+> **历史注记（WS21 起）**：本文记录 2026-11-03 的 WS8 真机验收，其中 T2 的 `--markdown <正文>` argv 单行发送形状与 `buildSendArgs` 修复仅为**当时历史事实**。v0.10.1（WS21，分支版本，未合并）起文本正文改经 stdin（`--body-stdin --markdown -`），旧 argv 正文与 `buildSendArgs` 已退役；当时的真机测试结论不改写，也不能外推到当前形状——当前发送证据与未验证项见 [WS21 测试报告](WS21.md) 与 [009 DWS 协议](../009-dws-protocol.md) §5。
+
 ## 0. 结论
 
 | 项                 | 结果           | 证据                                                                                                      |
@@ -36,7 +38,7 @@
 ### T2 单条发送
 
 - 首次失败：非交互环境缺 `--yes`，`dws` 返回 `confirmation_required`（exit 3）。
-- 修复后：`--as user --chat-id <群> --markdown ... --ai-tag --idempotency-key <k> --wait-delivery --yes -f json` 成功。
+- 修复后：`--as user --chat-id <群> --markdown ... --ai-tag --idempotency-key <k> --wait-delivery --yes -f json` 成功。（**历史形状**；WS21 起正文改经 stdin，argv 不再承载正文。）
 - 真实回执：`{ conversationId, deliveryStatus: "delivered", idempotencyKey, openMessageId }`；同键第二次返回 `CONFLICT_ERROR`（`Request is repeated with uuid`），按 `unknown` 处理、不重发。
 
 ### T3 群内 @ 自动回复
@@ -62,13 +64,13 @@
 
 ## 3. 真机暴露并修复的问题
 
-| #   | 现象                           | 根因                                                                                               | 修复                                                                                                 |
-| --- | ------------------------------ | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 1   | `targets/validate` exit 3      | `--ttl` 传裸数字，`dws` 要求 Go duration                                                           | `ttlDuration(hours) => "<hours>h"`，fake 与文档同步                                                  |
-| 2   | 发送永远失败                   | 非交互缺 `--yes`                                                                                   | `buildSendArgs` 追加 `--yes`；回执解析 `openMessageId`/`deliveryStatus`；重复键映射 `unknown` 不重发 |
-| 3   | 群消息整条被跳过               | 归一化只认 camelCase/atUsers                                                                       | 适配真实 snake_case；`conversationType` 按目标类型推断；`title` 回退目标名；`@ownerNick` 判定        |
-| 4   | 模型 7–12 秒完成但插件等到超时 | ① `TurnTracker` 用上一轮 `current` 认领新消息；② `awaitTurnEnd` 用裸 requestId 比较带前缀的消息 id | `pending` 状态等下一个 `turn/start` 认领；新增 `deliveryId()` 统一前缀，等待用带前缀 id              |
-| 5   | T4 结果回复泄漏内部信息        | worker 汇报含 `Route: fast-path` 与会话 id，模板原样发到群里                                       | worker prompt 明确“面向发起人”的禁写清单；结果模板再脱敏内部行，会话 id 只进审计/面板                |
+| #   | 现象                           | 根因                                                                                               | 修复                                                                                                                                            |
+| --- | ------------------------------ | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `targets/validate` exit 3      | `--ttl` 传裸数字，`dws` 要求 Go duration                                                           | `ttlDuration(hours) => "<hours>h"`，fake 与文档同步                                                                                             |
+| 2   | 发送永远失败                   | 非交互缺 `--yes`                                                                                   | `buildSendArgs` 追加 `--yes`（历史；WS21 起由 `buildSendRequest` 取代）；回执解析 `openMessageId`/`deliveryStatus`；重复键映射 `unknown` 不重发 |
+| 3   | 群消息整条被跳过               | 归一化只认 camelCase/atUsers                                                                       | 适配真实 snake_case；`conversationType` 按目标类型推断；`title` 回退目标名；`@ownerNick` 判定                                                   |
+| 4   | 模型 7–12 秒完成但插件等到超时 | ① `TurnTracker` 用上一轮 `current` 认领新消息；② `awaitTurnEnd` 用裸 requestId 比较带前缀的消息 id | `pending` 状态等下一个 `turn/start` 认领；新增 `deliveryId()` 统一前缀，等待用带前缀 id                                                         |
+| 5   | T4 结果回复泄漏内部信息        | worker 汇报含 `Route: fast-path` 与会话 id，模板原样发到群里                                       | worker prompt 明确“面向发起人”的禁写清单；结果模板再脱敏内部行，会话 id 只进审计/面板                                                           |
 
 其中第 4 项的两个缺陷都由真实顺序/真实 id 触发，旧测试的桩恰好把两者都“假掉”了；修复时先补会红的复现测试（3 条 + 4 条），再改实现。
 

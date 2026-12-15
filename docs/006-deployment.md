@@ -1,11 +1,11 @@
 # 006 部署
 
-> 当前状态：WS0 冻结 `cordis.patch.yml` 的宿主机行；WS2 补充本机 `dws` 个人授权的检查、登录、验证与停止说明；WS4 增加两套 agent preset、插件工作区与会话创建排障；WS18 补充 v0.8.0 的升级/回退注意事项（§10.5）；WS19 把 §10.5 更新到 v0.9.0（无迁移、需重载、回退注意）；WS20 把 §10.5 更新到 v0.10.0（DSH `0.3.0-rc.1` 要求、重载生效、路由 `auth` 语义、回退注意）。完整的 bundle 安装、升级、卸载与 profile 隔离见 [012 发布](012-release.md) 与根 README；本文不指导修改 `~/.dsh`。
+> 当前状态：WS0 冻结 `cordis.patch.yml` 的宿主机行；WS2 补充本机 `dws` 个人授权的检查、登录、验证与停止说明；WS4 增加两套 agent preset、插件工作区与会话创建排障；WS18 补充 v0.8.0 的升级/回退注意事项；WS19 把升级说明更新到 v0.9.0（无迁移、需重载、回退注意）；WS20 把 §10.5 更新到 v0.10.0（DSH `0.3.0-rc.1` 要求、重载生效、路由 `auth` 语义、回退注意）；**WS21 新增 §10.6 升级到 0.10.1（分支版本，未合并；文本正文改经 stdin、Windows `.cmd` 不再传正文 argv、无迁移）**。§10.5 保留为 v0.10.0 历史说明。完整的 bundle 安装、升级、卸载与 profile 隔离见 [012 发布](012-release.md) 与根 README；本文不指导修改 `~/.dsh`。
 
 ## 1. 前置条件
 
 - DSH Desktop `0.2.1-rc.5` 或 `0.3.0-rc.1`（`engines.dsh` 声明这两个版本；`0.2.2`–`0.2.9`、其它 `0.3.x` 与 `0.4.x` 及以后未验证，见 [兼容矩阵](compatibility.md) §2）。
-- 本机安装 `dws`（个人授权 CLI）。通道按 **v1.0.66 的 help 契约**实现；其它版本先按第 2 节核对事件键与参数。
+- 本机安装 `dws`（个人授权 CLI）。通道的历史契约来自 **v1.0.66 的 help/实测**；v0.10.1 的真实非发送 dry-run 在 `dws` **v1.0.71**（`.exe`）与 **v1.0.72**（npm shim）上完成，help 称 stdin 正文 ≤256 KiB，但真实送达、真实上限与旧版 v1.0.66 是否支持 `--body-stdin` **未验证**。其它版本先按 [009 协议](009-dws-protocol.md) §9 与 [兼容矩阵](compatibility.md) §3 核对事件键与参数。
 - 个人授权已完成（`dws auth login`），且授权账号就是希望DSH助理代为读取/发言的本人账号。
 - 插件运行在 DSH 宿主进程中。Windows 下通道会自动解析 npm 全局 shim（见 §2.2），也可以把设置 `dws.binaryPath` 写成可执行文件的绝对路径来显式覆盖。
 
@@ -66,6 +66,8 @@ Windows 上 `npm i -g @dingtalk/dws` 留下的可执行入口是 `%APPDATA%\npm\
 ```
 
 先用 `where.exe dws` 确认 shim 的真实位置；若使用非 npm 安装（例如自解压目录），同样把 `binaryPath` 指向那个 `.cmd`/`.exe`。解析失败不会猜测其他候选，也不会读取账号信息。
+
+**`.cmd` 与正文 argv（WS21 起）**：`dws.cmd` 是批处理包装，含换行的 argv 参数会被它截到首行，且 `dws` 仍以 0 退出并返回成功回执。因此 v0.10.1 起文本回复的正文只经 stdin 下发（argv 固定 `--body-stdin --markdown -`，不含正文）；`binaryPath` 配成 `.cmd` 或 `.exe` 均走同一 stdin 形状。订阅/发现/校验等无正文命令仍走参数数组。实际证据与未验证边界见 [WS21 测试报告](test-reports/WS21.md)。
 
 ## 3. 目标发现与 `--dry-run` 验证
 
@@ -354,6 +356,16 @@ Windows 上 `auth` 为 `error` 但终端里 `dws --version` 正常时，先看�
 - **本版证据**：`pnpm typecheck` 0 错误；`pnpm test` **74 files（73 passed + 1 skipped）/ 1180 passed / 3 skipped**；`pnpm build` 成功；`pnpm pack:check` 16 artifacts / icon 711 bytes；`docs/011` 生成无差异。真机侧在 `0.3.0-rc.1` 上完成装载、启用、8 页签渲染与四条只读路由 200 的观察，**但真实钉钉订阅/收发/任务执行未验证，`0.2.1-rc.5` 本轮也没有重跑**。见 [WS20 测试报告](test-reports/WS20.md)。
 
 > 历史（v0.9.0）：升级到 0.9.0 时无迁移、需重载，新增 `delivery` block 与只读投递视图。它的文件发送只有 fake `dws` 夹具与单元/集成测试证据，真实文件发送与收件未验证；相关建议（先开 `advanced.dryRun` 观察一次投递记录，注意 dryRun 的 `skipped` 是终态、同一任务不会补发）仍然适用，见 [WS19 测试报告](test-reports/WS19.md)。
+
+### 10.6 升级到 0.10.1（分支版本，尚未合并）
+
+0.10.1（WS21）修复 **Windows npm `dws.cmd` 把多行回复正文静默截到首行、却仍返回成功回执** 的缺陷：文本正文（普通回复与任务完成回帖共用发送层）不再作为 `--markdown <正文>` 的 argv 值，而是经子进程 stdin 以 UTF-8 原文传给 `dws`，argv 固定为 `… --yes <target> --body-stdin --markdown - [--profile <name>]`。没有单行特例、自动回退或配置开关；文件发送与无正文路径未改。
+
+- **版本状态**：`0.10.1` 仅为分支 `fix/ws21-dws-body-stdin`（worktree 目录 `dsh-dd38669f-2b5e`；实现 `b8cd762` + `0d48439`）上的版本准备，**尚未合并到 `main`、未打 tag、未发布 npm**；安装 0.10.1 只适用于审核分支/PR 的本地验证。
+- **宿主要求与生效方式**：与 0.10.0 相同（DSH `0.2.1-rc.5` / `0.3.0-rc.1`，`engines.dsh` 未改）。`pnpm install --frozen-lockfile && pnpm build` 后让宿主重载 bundle；本次未改设置、前端或依赖。
+- **无需迁移**：schema 仍 2，无新表/列；设置仍 64 字段 / 11 block，管理 API 仍 24 条，面板仍 8 页签，`cordis.patch.yml` 未改；`docs/011` 由 `pnpm docs:settings` 重生成且零 diff。不需要重新保存设置或重启迁移。
+- **`dws` 版本与证据**：自动化测试与 Windows `.cmd` 包装对照只驱动 fake `dws`（旧 argv 多行只到首行；新 stdin 大正文逐字节相等）。真实 CLI 仅做**非发送** `--dry-run`：v1.0.71 `.exe` 与 v1.0.72 `.cmd` 均接受该形状（`executed:false`、`preview_kind:"plan"`，计划正文与 stdin 逐字节相等）；**真实送达/渲染、真实超限、旧版 v1.0.66 的 stdin 支持、真实 profile+stdin、macOS/Linux 未验证**。正式放量前仍需按 [012 发布](012-release.md) 的 T2 在授权的测试目标补验。
+- **回退到 0.10.0**：无数据障碍（schema 仍 2）；但会重新带回 Windows shim 截断多行正文且回执成功的缺陷，回退期间不要经 `.cmd` 发送多行正文。详见 [WS21 设计](pr/WS21-dws-body-stdin.md) 与 [WS21 测试报告](test-reports/WS21.md)。
 
 ## 11. 本地知识库 MCP（v0.7.0）
 

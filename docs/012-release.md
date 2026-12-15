@@ -1,5 +1,9 @@
 # 012 发布
 
+> **当前状态（2026-12-15）：v0.10.1（WS21）是分支版本，处于 PR 审核阶段——尚未合并到 `main`、未打 tag、未发布 npm。** 分支 `fix/ws21-dws-body-stdin`（worktree 目录 `dsh-dd38669f-2b5e`，基线 `609f7df`，实现 `b8cd762` + `0d48439`）只修复 Windows npm `dws.cmd` 截断多行文本正文且回执成功的问题：正文改经 stdin（`--body-stdin --markdown -`），不再进入 argv；无 schema/API/设置/locale/面板变化。该分支门禁：`pnpm check` exit 0（**75 files（74 passed + 1 skipped）/ 1219 passed / 3 skipped**，Duration 54.86s；类型检查 0 错误，`lib/index.js` 492.50 kB、`lib/client.js` 330.13 kB），`pnpm format:check` 通过，`pnpm pack:check` 16 artifacts / icon 711 bytes / 版本断言 `0.10.1`，`pnpm docs:settings` 写 64 字段且 `docs/011` 零 diff，`git diff --check` 通过。**真实钉钉送达/服务端渲染、真实文件发送、旧版 `dws` 1.0.66 的 stdin 支持、真实 profile+stdin 与 macOS/Linux 未验证**；真实 CLI 只做了 v1.0.71 `.exe` / v1.0.72 `.cmd` 的非发送 dry-run（`executed:false`）。详见 §0 与 [WS21 测试报告](test-reports/WS21.md)。
+>
+> **以下为 v0.10.0 的历史发布记录（2026-12-14，已合并到 `main` `039988a` 并打本地 tag `v0.10.0`；§2–§4、§6–§9 中写“本版/已执行/已完成”的内容均指 v0.10.0 当时状态，不是 v0.10.1 的发布声明）**：
+>
 > 当前状态：**v0.10.0 已 `--no-ff` 合并到 `main` 并打 annotated tag**——合并提交 `039988a`（`chore(merge): ws20 dsh 0.3 compatibility`，parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头），20 files / +2125 −1480），annotated tag `v0.10.0` 打在 `039988a` 上（message `v0.10.0: DSH 0.3.0-rc.1 compatibility`，本地、未 push）。分支 `feat/ws20-dsh-0.3-compat`（worktree `dsh-d1e7174a-2032`，基线 `0ff96ba`）的实现/文档提交为 `4585f15`（`chore(release): support DSH 0.3.0-rc.1 and bump to 0.10.0`）、`3f49059`（`fix(host): declare anonymous auth for the management route`）、`3e67cb4`（`fix(client): target the ui-slots client augmentation`）、`62495ab`（`docs(host): clarify the management route auth layers`）、`71d2ed0`、`d4dd934`、`95cc6ad`（文档）、`b29a1c4`（证据归属修正）、`949fa3d`（最终复跑回填）。管理 API 仍 **24 条**、设置仍 **64 字段 / 11 block**、`state.db` schema 仍 **2** 且无迁移，`npm pack` 仍 **16 个 artifacts**（icon 711 bytes）；`engines.dsh` 首次改为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，`dsh.compatibility` 同时标记两个宿主版本。全量 **74 files（73 passed + 1 skipped）/ 1180 passed / 3 skipped**（v0.9.0 基线为 73 files / 1178 passed / 3 skipped，本版 +1 file / +2 passed）。
 >
 > 合并坐标：`039988a`（`039988adf6fbc76fa997f9ba21c9318a1152aeb0`，`--no-ff` 合并 `feat/ws20-dsh-0.3-compat` 到 `main`，parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头），20 files / +2125 −1480）；tag `v0.10.0`（annotated，打在 `039988a`，message `v0.10.0: DSH 0.3.0-rc.1 compatibility`，本地、未 push）；本次坐标回填提交后 `main` 比 `origin/main`（`0ff96ba`）多 **11** 个提交（9 个 WS20 分支提交 + 1 个 merge + 1 个坐标 docs 提交）。分支内坐标：基线 `0ff96ba`，实现/文档提交 `4585f15`、`3f49059`、`3e67cb4`、`62495ab`、`71d2ed0`、`d4dd934`、`95cc6ad`、`b29a1c4`、`949fa3d`。
@@ -12,7 +16,24 @@
 >
 > 历史（v0.9.0，2026-12-03）：已 `--no-ff` 合并到 `main` `2383ad5`（`chore(merge): ws19 task result delivery`，parents `147cf50` + `b67ff18`，62 files / +5756 −393），annotated tag `v0.9.0` 打在 `2383ad5`（本地、未 push）；管理 API 24 条，schema 2，设置 64 / 11，测试 1178 / 73（+3 skipped），16 artifacts；任务成果外发只有单元/集成测试与 fake `dws` 证据，真实文件发送与面板投递区块未验证。历史（v0.8.0，2026-12-03）：合并 `main` `fbc0bf4`，tag `v0.8.0` 打在 `fbc0bf4`（本地、未 push），设置 60 / 10、测试 1048 / 70。历史（v0.7.0，2026-11-30）：合并 `main` `d3fc481`，tag `v0.7.0` 打在 `d3fc481`，知识库 HTTP 路径做过定向验活（真实 OntoRAG，3 条通过）。v0.6.0（2026-11-05）实现提交 `18ac297` / `c0d4b39`，未合并、未打 tag。v0.5.0（2026-11-04）合并 `main` `858f6fd`，tag `v0.5.0` 指向 `3a8c788`（本地、未 push）。更早：v0.4.0 合并 `main` `d0ed2e6`，tag `v0.4.0` 指向 `c82027a`。
 
-## 1. 发布决策
+## 0. v0.10.1（WS21）分支版本阶段（未合并、未打 tag）
+
+日期 `2026-12-15`；`private: true`，不发布到 npm。
+
+| 项                                   | 分支版本状态                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 版本                                 | `0.10.1`（`package.json`、`src/shared/limits.ts` 的 `PLUGIN_VERSION`、`scripts/check-pack.mjs` 三处一致；`engines`/依赖/`dsh.compatibility` 均未改）                                                                                                                                                                                                                                                                                                                                   |
+| 分支与切片                           | `fix/ws21-dws-body-stdin`（worktree 目录 `dsh-dd38669f-2b5e`，基线 `609f7df`）：`b8cd762` S1 `fix(channel): support stdin for one-shot commands`（3 文件）→ `0d48439` S2 `fix(channel): send text bodies through stdin`（8 文件）；生产仅改 `src/channel/{index,process,sender,types}.ts`                                                                                                                                                                                              |
+| 合约                                 | 管理 API 仍 **24 条**；设置仍 **64 字段 / 11 block**；schema 仍 **2**、无迁移；面板仍 **8 页签**；`cordis.patch.yml` 未改；`docs/011` 仅生成、零 diff                                                                                                                                                                                                                                                                                                                                  |
+| 自动化门禁（本分支实跑，2026-12-15） | `pnpm check` exit 0：typecheck 0 错误，vitest **74 passed + 1 skipped（75 files）/ 1219 passed + 3 skipped**，Duration **54.86s**；build `lib/index.js` **492.50 kB**（gzip 139.04 kB）、`lib/index.d.ts` 0.90 kB、`lib/client.js` **330.13 kB**（gzip 68.75 kB）。`pnpm format:check` 通过；`pnpm pack:check` → `pack check passed: 16 artifacts, icon 711 bytes`（断言 `0.10.1`）；`pnpm docs:settings` → 64 fields，`git diff --exit-code docs/011` exit 0；`git diff --check` 通过 |
+| 聚焦测试                             | 独立实跑 7 files / **108 passed**（`contract` 14、`settings` 30、`settings-service` 17、`client-settings` 11、`client-i18n` 8、`brain-contract` 8、`channel-send-stdin` 20），6.27s；`channel-send-stdin` 20/20（含 Windows `.cmd` 两条实际运行）                                                                                                                                                                                                                                      |
+| 真实 CLI 证据等级                    | **非发送 dry-run**：v1.0.71 `.exe` 与 v1.0.72 npm shim 经生产 stdin 接缝、`--dry-run`、合成目标/key、默认配置；4 次运行全部 exit 0、`executed:false`、`preview_kind:"plan"`，98-byte 合成正文 SHA-256 `2005496666d14ca9bb2bdaee817b5e96cac451bda843f5253b6f7632ea043f31` 与计划回显逐字节相等。**未真实发送/订阅/改设置/授权**                                                                                                                                                         |
+| 真机验收                             | **未做真实送达/渲染验收**；仅真实 CLI dry-run 与自动化（含 Windows `.cmd` 包装 + fake `dws` 对照）。真实钉钉送达、服务端渲染、真实文件发送、真实 256 KiB 超限、旧版 `dws` 1.0.66 的 stdin 支持、真实 `--profile`+stdin、macOS/Linux 均未验证                                                                                                                                                                                                                                           |
+| 合并与发布                           | **未合并、未打 tag、未发布 npm、未创建 tag、未更新 `main`**；PR 待审核合并。合并后需由协调者在干净工作区重跑全部门禁、回填最终坐标并另行打 tag（文档/版本由独立提交纳入，不代表合并/发布）                                                                                                                                                                                                                                                                                             |
+| 文档                                 | `CHANGELOG.md` 顶部新增 `## [0.10.1] - 2026-12-15`（保留旧版本）；README、006/007/009/010/012/013/兼容矩阵/PROGRESS/008 更新当前口径；新增 [WS21 设计](pr/WS21-dws-body-stdin.md) 与 [WS21 测试报告](test-reports/WS21.md)；WS2 设计与 WS8 真机报告中的旧 `buildSendArgs`/argv 描述只加“历史，已被 WS21 取代”注记，不改当时结论；`docs/011` 不手改；`docs/005` 无关未改                                                                                                                |
+| 回退                                 | 代码/数据可回到 0.10.0（schema 仍 2、无迁移）；但会重新暴露 Windows shim 多行正文截断且回执成功的缺陷。回退期间避免经 `.cmd` 发多行正文                                                                                                                                                                                                                                                                                                                                                |
+
+## 1. 发布决策（v0.10.0 历史）
 
 | 项         | 规则                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -163,6 +184,8 @@ locale/en.json
 
 真机只允许在测试群进行，按级别放行；每级失败都停在该级，不跳级。
 
+> **v0.10.1（WS21）说明（2026-12-15）**：本分支**没有做真实送达验收**。已有证据是自动化（含 Windows `.cmd` 包装对照）与真实 CLI **非发送** `--dry-run`（`executed:false`）；真实送达/渲染、真实超限、真实 `--profile` 组合、旧版 `dws` 1.0.66 的 stdin 支持与 macOS/Linux 均未验证。正式放量前应在获授权的测试目标按 T2 发送一条多行正文，核对钉钉端完整显示、无截断、回执与实际一致。以下 v0.10.0 表格为历史记录。
+
 **v0.10.0 不重跑 T0–T4**（回复、分类、任务与投递逻辑均未改）。本版新增的真机证据只有“宿主兼容”一条，**已通过**；真实钉钉链路仍未验证。
 
 | 级别              | 目标                                         | 本版处理                                                                                                                                                                                                                                                       | 证据/通过标准                                                                                      |
@@ -191,7 +214,9 @@ v0.10.0 下次真机窗口建议（不要把结果提前写成既成事实）：
 - 验收后把测试群目标设为 `enabled=false`（保留该行与工作区），让通道回到 `idle: no enabled targets`。
 - v0.9.0 及更早的真机待办不变（文件发送、自聊单、审批模式、知识库面板、订阅/单聊、回复预算/重试），本版没有补验。
 
-## 7. 打 tag（已执行）
+## 7. 打 tag（已执行，v0.10.0 历史）
+
+> **v0.10.1 尚未打 tag、尚未合并**；本节及以下命令/坐标是 v0.10.0 的历史发布记录，不适用于当前分支版本。
 
 `v0.10.0` 的合并与 tag **已由协调者执行**：`--no-ff` 合并到 `main` `039988a`（parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头）），annotated tag `v0.10.0` 打在该提交上（本地、未 push）。实际命令形状：
 
@@ -231,7 +256,11 @@ git show --stat v0.10.0
 7. **恢复**：把备份放回一个没有 `.lock` 的目录；确认没有进程占用后再启动。
 8. **通知**：在发布记录与 CHANGELOG 中写明回滚原因、影响版本与数据处置（尤其是“回退到 0.9.0 必须同时降 DSH 到 `0.2.1-rc.5`”这一点，避免误以为换回旧插件就能继续在 0.3.0 上用）。
 
+v0.10.1（WS21，分支版本）若需回退：可回到 v0.10.0，无 schema/设置/API 差异；但会重新暴露 Windows npm `dws.cmd` 截断多行正文且回执成功的缺陷，回退期间应避免经 `.cmd` 发送多行正文。详见 [WS21 设计](pr/WS21-dws-body-stdin.md) §8。
+
 ## 9. 发布后验证
+
+> **v0.10.1 尚未合并/打 tag，发布后验证不适用**；其合并后复核清单待协调者在 PR 合并后执行（重跑干净门禁并回填坐标）。以下为 v0.10.0 历史记录。
 
 **v0.10.0 的合并与 tag 已完成，发布后复核已部分完成**：合并前的真机装载/启用/面板/只读路由验活通过；合并后主检出重建并复验——`pnpm install --frozen-lockfile && pnpm build && node scripts/check-pack.mjs` 成功（16 artifacts / icon 711 bytes）、`set_bundle(enabled=true)` → `applied`、`list_bundles` 显示 `0.10.0` 且无错误、面板仍渲染、`GET /whale-chan/api/health` 仍 200。下列其余项仍需按清单核对：
 
@@ -258,6 +287,8 @@ git show --stat v0.10.0
 - [兼容矩阵](compatibility.md)
 - [WS20 验收报告](test-reports/WS20.md)
 - [WS20 PR](pr/WS20-dsh-0.3-compat.md)
+- [WS21 验收报告](test-reports/WS21.md)
+- [WS21 PR](pr/WS21-dws-body-stdin.md)
 - [WS19 验收报告](test-reports/WS19.md)
 - [WS19 PR](pr/WS19-delivery.md)
 - [WS18 验收报告](test-reports/WS18.md)

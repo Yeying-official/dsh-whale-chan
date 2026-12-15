@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { InboundMessage } from '../src/core/model.ts'
 import type { Outbound } from '../src/core/model.ts'
 import { SettingsSchema, type Settings } from '../src/shared/settings.ts'
@@ -10,9 +10,18 @@ import { DingTalkChannel } from '../src/channel/index.ts'
 import type { ChannelLogger, DwsTarget } from '../src/channel/types.ts'
 
 const fakeDws = fileURLToPath(new URL('./fixtures/fake-dws.mjs', import.meta.url))
+const tempDirs: string[] = []
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  }
+})
 
 function tempDir(): string {
-  return mkdtempSync(join(tmpdir(), 'ws2-facade-'))
+  const dir = mkdtempSync(join(tmpdir(), 'ws2-facade-'))
+  tempDirs.push(dir)
+  return dir
 }
 
 function settings(overrides: Record<string, unknown> = {}): Settings {

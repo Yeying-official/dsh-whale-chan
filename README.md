@@ -2,7 +2,7 @@
 
 > **DSH Assistant · DingTalk Assistant** — a DeepSeek Harness desktop plugin that replies as you, in your own DingTalk account, within a persona you define.
 > It watches @-mentions, selected groups and DMs, answers with web research when needed, and turns actionable requests into tasks that you approve in the DSH panel (or that a target's explicitly chosen approval mode decides).
-> Status: v0.10.0 (2026-12-14), WS0–WS20 complete including Windows real-device acceptance (v0.3.0 and earlier), a post-release targeted live check of v0.4.0 session archiving, a targeted live check of the v0.7.0 local knowledge MCP channel against a real local OntoRAG server, and a v0.10.0 load/enable/panel check on DSH 0.3.0-rc.1. v0.8.0 added a self-DM channel exception and per-target approval modes; v0.9.0 adds task-result delivery — a worker asked to hand a result to someone names the recipients and workspace files in a `whale-delivery` fenced JSON manifest, and the plugin validates and sends those files through `dws` after the task succeeds. v0.10.0 is a host-contract release: `engines.dsh` now accepts `^0.2.1-rc.5 || ^0.3.0-rc.1`, the management route declares `auth: 'anonymous'` explicitly, and the client slot augmentation points at `@deepseek-ai/dsh-client-ui-slots/client` — with no settings, API, panel or schema changes. v0.9.0 delivery remains covered by unit/integration tests and a fake `dws` fixture only: no real account was used to send a file, and the delivery UI has not been reloaded inside a running DSH desktop. v0.10.0's real-device evidence stops at loading, enabling, rendering the eight tabs and reading four read-only routes: real DingTalk subscription, sending and task execution were not exercised, and `0.2.1-rc.5` was not re-run this round. v0.5.0 target-subscription fixes and v0.6.0 reply-budget/single-retry changes remain covered by unit tests and a fake `dws` fixture only, and the v0.7.0 knowledge tab was not re-checked inside a running DSH desktop. The v0.5.0 release tag is local and not pushed.
+> Status: **v0.10.1 branch version (2026-12-15), not yet merged, tagged or published**; WS0–WS21 implemented. WS21 fixes Windows npm `dws.cmd` silently truncating multiline reply bodies to the first line while still returning a successful receipt: text bodies (normal replies and task-result follow-ups share one sender) now travel over stdin via `--body-stdin --markdown -`, never in argv, with no single-line special case, fallback or config switch. No settings, API, schema, locale or panel changes (still 64 fields / 11 blocks, 24 API routes, schema 2, 8 tabs). Evidence for this version: automated tests, a real Windows `.cmd` batch-wrapper comparison against fake `dws`, and non-sending real-CLI dry-runs on `dws` v1.0.71 `.exe` and v1.0.72 `.cmd` (`executed:false`); **real DingTalk delivery, server-side rendering, real file sending, `dws` v1.0.66 stdin support, real profile+stdin and macOS/Linux were not verified**. See [WS21 design](docs/pr/WS21-dws-body-stdin.md) and [WS21 test report](docs/test-reports/WS21.md). Historical status: v0.10.0 (2026-12-14) was a host-contract release (`engines.dsh` accepts `^0.2.1-rc.5 || ^0.3.0-rc.1`, management route declares `auth: 'anonymous'`, client slot augmentation targets `@deepseek-ai/dsh-client-ui-slots/client`) with a load/enable/panel check on DSH 0.3.0-rc.1; v0.9.0 added task-result delivery via a `whale-delivery` manifest (unit/integration tests and a fake `dws` fixture only; no real file send, delivery UI not reloaded in a running DSH desktop), v0.8.0 added a self-DM exception and per-target approval modes. Windows real-device T0–T4 for v0.3.0 and earlier, the post-release v0.4.0 archiving check and the v0.7.0 OntoRAG knowledge MCP check remain historical evidence; v0.5.0 subscription fixes and v0.6.0 reply-budget/single-retry changes remain unit/fake-`dws` only; v0.10.0's real-device evidence stops at loading, enabling, rendering the eight tabs and four read-only routes, and real DingTalk subscription/sending/task execution were not exercised. The v0.5.0 release tag is local and not pushed.
 
 DSH助理是运行在 DSH 桌面端里的**个人钉钉助理**：用主人本人的钉钉账号（`dws` 个人授权，不是机器人），按主人写的人设回复 @我、指定群与指定单聊；需要动手的事先变成任务，只有主人在面板里批准后，才会在 DSH 会话中执行，结果再回到原会话。任务成果需要交给别人时，worker 在最终汇报末尾写一份清单，插件在任务成功后把任务工作区里的文件发给指定的人或群。
 
@@ -94,21 +94,21 @@ flowchart TB
 - 浏览器只经 HTTP 合约读状态、发命令；面板不导入宿主实现，也不直接发钉钉消息。
 - `/whale-chan` 前缀路由由 `src/app/http.ts` 的 `managementRoute()` 构造并显式声明 `auth: 'anonymous'`（DSH 0.3.0 的 `webServer.register` 默认值是 `required`）；三层准入——宿主 Host/Origin 信任栅栏 → policy 只跳过凭据认证 → 插件 `x-whale-chan-request: 1` 守卫——与 v0.9.0 相同，不是新增匿名入口。
 - `effects` 是唯一的异步驱动者：分类、检索、生成、发送、任务启动与结果回帖都是持久 effect；任务成功后如果 worker 留了清单，`deliver` 是又一个持久 effect，崩溃后只恢复 `pending` 的 outbox 与未完成的投递。
-- `channel` 是唯一启动 `dws` 子进程的层；`executor` 不写领域存储、不直接发消息；任务结果统一走 outbox，成果文件走 `channel.sendFile`（`+messages-send --msg-type file`）。
+- `channel` 是唯一启动 `dws` 子进程的层；`executor` 不写领域存储、不直接发消息；任务结果统一走 outbox，成果文件走 `channel.sendFile`（`+messages-send --msg-type file`）。v0.10.1 起文本正文（普通回复与任务结果回帖共用）不再放进 argv：`buildSendRequest` 返回 `{ args, stdin }`，`sendDetailed` 经 `CommandRunner.runWithInput` 把原文写入 stdin，argv 固定含 `--body-stdin --markdown -`；runner 缺该方法时失败关闭、不退回 `run`。
 - `knowledge` 只是 `brain` 检索出口的一个实现：它把网页与本地 MCP 的结果合并，未配置时对主流程零影响；它不写库、不建会话、不发消息。
 - 目标行的 `approvalMode` 只决定“任务捕获后怎么裁决”：`decide` 是又一个持久 effect，自动批准仍先写 Approval 再走与面板批准相同的 `launch`，没有第二条执行入口；自动模式默认关闭。面板仍是 8 个页签、管理 API 仍 24 条、设置 **64 字段 / 11 block**。
 - 任务成果投递不新增表与路由：每个 (任务, 收件人, 文件) 的尝试记录与整次投递摘要存在 `state.db` 的 KV 表（`delivery.item:*` / `delivery.task:*`），`GET tasks/:id` 多了只读的 `delivery` 字段；任务状态机不变，投递失败只单独记为 failed。详细依赖方向、表结构与 effect 语义见 [007 架构](docs/007-architecture.md) §6.11。
 
 ## 系统要求
 
-| 组件        | 要求                                                                                                            |
-| ----------- | --------------------------------------------------------------------------------------------------------------- |
-| DSH Desktop | `0.2.1-rc.5` 或 `0.3.0-rc.1`（`engines.dsh` 同时声明；其它版本未验证，见 [兼容矩阵](docs/compatibility.md) §2） |
-| Node.js     | 24（桌面端 `0.3.0-rc.1` 自带 24.22.3；`engines` 允许 `^22.19.0 \|\| >=24.0.0`，但 22.x 未实测）                 |
-| `dws`       | `1.0.66`，已完成 `dws auth login` 的**个人授权**；机器人账号不适用                                              |
-| 操作系统    | Windows 10/11（已实测）；macOS / Linux 未验证，见 [兼容矩阵](docs/compatibility.md)                             |
-| 模型        | DSH 宿主默认模型，或在「设置 → 模型」中为回复器/执行器分别指定 provider、model 与 effort                        |
-| 磁盘        | 状态目录默认 `~/.dsh-whale-chan`；SQLite 数据库、会话工作区（`workspaces/`）与按需的任务目录都在本机            |
+| 组件        | 要求                                                                                                                                                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DSH Desktop | `0.2.1-rc.5` 或 `0.3.0-rc.1`（`engines.dsh` 同时声明；其它版本未验证，见 [兼容矩阵](docs/compatibility.md) §2）                                                                                                         |
+| Node.js     | 24（桌面端 `0.3.0-rc.1` 自带 24.22.3；`engines` 允许 `^22.19.0 \|\| >=24.0.0`，但 22.x 未实测）                                                                                                                         |
+| `dws`       | `1.0.66` 为历史真机基线；v0.10.1 的非发送 dry-run 在 `1.0.71`（`.exe`）与 `1.0.72`（npm shim）上完成。已完成 `dws auth login` 的**个人授权**；机器人账号不适用；其它版本未验证，见 [兼容矩阵](docs/compatibility.md) §3 |
+| 操作系统    | Windows 10/11（已实测）；macOS / Linux 未验证，见 [兼容矩阵](docs/compatibility.md)                                                                                                                                     |
+| 模型        | DSH 宿主默认模型，或在「设置 → 模型」中为回复器/执行器分别指定 provider、model 与 effort                                                                                                                                |
+| 磁盘        | 状态目录默认 `~/.dsh-whale-chan`；SQLite 数据库、会话工作区（`workspaces/`）与按需的任务目录都在本机                                                                                                                    |
 
 ## 安装
 
@@ -130,7 +130,7 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
 2. 打开「插件」→「添加插件」；选择「安装第三方插件」（不同版本可能直接打开输入框）。
 3. 在「包名或地址」中填入**本仓库的绝对路径**，例如 `E:\DSHWork\dsh-Whale-chan-Assistant`。安装器支持 npm 包、Git 仓库和本地目录；本地目录会以 `link:` 依赖写入 profile。
 4. 点击安装，等待完成。界面提示「请重启 DSH」时重启桌面端。
-5. 重启后侧栏出现「DSH助理」，打开面板应看到「已连接」与版本 `0.10.0`。
+5. 重启后侧栏出现「DSH助理」，打开面板应看到「已连接」与版本 `0.10.1`（本分支版本；v0.10.0 历史见 [CHANGELOG](CHANGELOG.md)）。
 
 > 桌面端的 `desktop` profile 由桌面端保留，命令行 `dsh plugin --profile desktop ...` 不用于管理它；请使用上面的 GUI 入口。自建 profile 可以用 `dsh plugin --profile <name> add <本地路径>`，该命令由 DSH CLI 转发给 profile 内的 pnpm。
 
@@ -140,8 +140,8 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
 
 ### 4. 验证
 
-- 侧栏「DSH助理」面板能打开，概览显示版本 `0.10.0` 与状态目录。
-- `GET /whale-chan/api/state` 返回 200；管理请求必须带 `x-whale-chan-request: 1`。管理 API 仍为 **24 条**（v0.10.0 不新增路由；v0.7.0 的三条知识库路由仍在）。管理路由在 DSH 0.3.0 上显式声明 `auth: 'anonymous'`，宿主的 Host/Origin 信任栅栏与插件的 `x-whale-chan-request: 1` 同源守卫都与 v0.9.0 相同。
+- 侧栏「DSH助理」面板能打开，概览显示版本 `0.10.1` 与状态目录。
+- `GET /whale-chan/api/state` 返回 200；管理请求必须带 `x-whale-chan-request: 1`。管理 API 仍为 **24 条**（v0.10.1 与 v0.10.0 均不新增路由；v0.7.0 的三条知识库路由仍在）。管理路由在 DSH 0.3.0 上显式声明 `auth: 'anonymous'`，宿主的 Host/Origin 信任栅栏与插件的 `x-whale-chan-request: 1` 同源守卫都与 v0.9.0 相同。
 - 设置页出现**「任务成果投递」**block（`delivery`）：总开关默认开，接收人/文件上限各 1–10（默认 5），单文件上限 1 MiB–100 MiB（默认 20 MiB）；保存后 `GET /whale-chan/api/settings` 的 `delivery` 块与界面一致。
 - 任务详情在结果卡片下方出现**投递区块**（有投递记录时）：状态徽标（已完成/已跳过/失败）、计数、收件人、工作区相对路径文件与逐项结果；没有清单的任务详情**没有这个区块**，行为与 v0.8.0 一致（零动作）。
 - `GET /whale-chan/api/targets` 的每一行带 `approvalMode`（默认 `manual`）；「目标」页出现「审批模式」列，切到自动批准/自动拒绝时下方有对应警示。
@@ -164,7 +164,7 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
    dws auth login        # 仅在未登录或 token 失效时执行
    ```
 
-   期望版本 `1.0.66`。不要把 `auth status` 原始输出贴进 issue：其中可能包含账号标识。插件只保留版本、授权布尔与过期时间。
+   历史真机基线为 `1.0.66`；v0.10.1 的真实非发送 dry-run 在 `1.0.71`（`.exe`）与 `1.0.72`（npm shim）上完成（未真实发送；旧版 `1.0.66` 是否支持 `--body-stdin` 未知）。不要把 `auth status` 原始输出贴进 issue：其中可能包含账号标识。插件只保留版本、授权布尔与过期时间。
 
 2. **发现并保存目标**
 
@@ -326,54 +326,57 @@ pnpm build          # 生成 lib/index.js 与 lib/client.js
 
 ## 文档
 
-| 文档                                                    | 内容                                                     |
-| ------------------------------------------------------- | -------------------------------------------------------- |
-| [000 理念](docs/000-philosophy.md)                      | 低打扰、人的批准、可解释与可停止的产品原则               |
-| [001 领域模型](docs/001-domain.md)                      | 消息、决策、任务、批准、派工、Outbound 与状态机          |
-| [002 授权与回复策略](docs/002-authorization.md)         | 三种回复模式、判定顺序、静默/限速/防环、审批模式与自聊单 |
-| [003 执行](docs/003-execution.md)                       | 批准门、自动裁决、派工、工作区、超时、取消与重试         |
-| [004 提示词](docs/004-prompts.md)                       | 人设渲染、六份模板、分类 JSON、回复后处理                |
-| [005 面板](docs/005-panel.md)                           | 八个页签、交互、错误态、i18n 与无障碍                    |
-| [006 部署](docs/006-deployment.md)                      | `dws` 检查、目标发现、Windows shim、日志与健康           |
-| [007 架构](docs/007-architecture.md)                    | 分层、数据流、effect、outbox 与组合根                    |
-| [008 开发手册](docs/008-cookbook.md)                    | 命令、分层、扩展字段/API/页签与测试策略                  |
-| [009 DWS 协议](docs/009-dws-protocol.md)                | 事件键、NDJSON、发送回执、provisional 字段               |
-| [010 设计摘要](docs/010-design.md)                      | WS0 冻结的产品与架构决策                                 |
-| [011 设置合约](docs/011-settings-contract.md)           | 64 个字段 / 11 block、默认值、范围与错误码               |
-| [012 发布](docs/012-release.md)                         | 发布门禁、干净 profile 安装、T0–T4、tag 与回滚           |
-| [013 安全基线](docs/013-security.md)                    | 威胁模型、控制、明确不防御、数据保留与事件响应           |
-| [014 人设默认值与预设](docs/014-persona-defaults.md)    | 空人设默认、蓝白鲸鱼女仆预设、来源与升级行为             |
-| [015 本地知识库 MCP](docs/015-knowledge-mcp.md)         | 知识库用途、字段、传输范围、OntoRAG、降级与排障          |
-| [WS8 真机报告](docs/test-reports/WS8-live.md)           | T0–T4 结果、真机修复、残留与未覆盖                       |
-| [WS9/WS10 真机报告](docs/test-reports/WS9-10.md)        | 按会话工作区与目标页工作区的真机复验                     |
-| [WS14 验收报告](docs/test-reports/WS14.md)              | 归档会话、轮换与工作区恢复的验收与探针证据               |
-| [WS14 真机验活报告](docs/test-reports/WS14-live.md)     | 发布后定向真机验活：归档 → 下一条消息                    |
-| [WS14 设计说明](docs/pr/WS14-archive-sessions.md)       | 需求、generation 设计、契约、破坏性边界与合并坐标        |
-| [WS15 验收报告](docs/test-reports/WS15.md)              | 目标订阅修复的单测证据、复现命令与真机未覆盖项           |
-| [WS15 设计说明](docs/pr/WS15-target-subscriptions.md)   | 缺陷清单、修复设计、契约变更与审核返工记录               |
-| [WS16 验收报告](docs/test-reports/WS16.md)              | 回复预算与单次重试的门禁实测、用例清单与覆盖缺口         |
-| [WS16 设计说明](docs/pr/WS16-reply-budget.md)           | 引用挤空正文的证据链、三条决策、实现与回退               |
-| [WS17 验收报告](docs/test-reports/WS17.md)              | 知识库门禁实测、真实 OntoRAG 验活与覆盖缺口              |
-| [WS17 设计说明](docs/pr/WS17-knowledge-mcp.md)          | 知识库需求、决策、文件级实现、证据与回退                 |
-| [WS18 验收报告](docs/test-reports/WS18.md)              | 自聊单与审批模式的门禁实测、逐 spec 数字与缺口           |
-| [WS18 设计说明](docs/pr/WS18-self-dm-approval-modes.md) | 通道例外、审批模式决策、文件级实现与回退                 |
-| [WS19 验收报告](docs/test-reports/WS19.md)              | 任务成果外发的门禁实测、逐 spec 数字、覆盖矩阵与缺口     |
-| [WS19 设计说明](docs/pr/WS19-delivery.md)               | 清单格式、投递 effect、文件级发送、安全与回退            |
-| [WS20 验收报告](docs/test-reports/WS20.md)              | DSH 0.3.0-rc.1 兼容的门禁实测、运行异常与真机装载证据    |
-| [WS20 设计说明](docs/pr/WS20-dsh-0.3-compat.md)         | 根因证据、双版本声明、路由 `auth` 取舍、安全影响与回退   |
-| [兼容矩阵](docs/compatibility.md)                       | DSH / `dws` / OS / Node / 模型路由的验证状态             |
-| [PROGRESS](docs/PROGRESS.md)                            | 工作流进度与恢复快照                                     |
+| 文档                                                    | 内容                                                                    |
+| ------------------------------------------------------- | ----------------------------------------------------------------------- |
+| [000 理念](docs/000-philosophy.md)                      | 低打扰、人的批准、可解释与可停止的产品原则                              |
+| [001 领域模型](docs/001-domain.md)                      | 消息、决策、任务、批准、派工、Outbound 与状态机                         |
+| [002 授权与回复策略](docs/002-authorization.md)         | 三种回复模式、判定顺序、静默/限速/防环、审批模式与自聊单                |
+| [003 执行](docs/003-execution.md)                       | 批准门、自动裁决、派工、工作区、超时、取消与重试                        |
+| [004 提示词](docs/004-prompts.md)                       | 人设渲染、六份模板、分类 JSON、回复后处理                               |
+| [005 面板](docs/005-panel.md)                           | 八个页签、交互、错误态、i18n 与无障碍                                   |
+| [006 部署](docs/006-deployment.md)                      | `dws` 检查、目标发现、Windows shim、日志与健康                          |
+| [007 架构](docs/007-architecture.md)                    | 分层、数据流、effect、outbox 与组合根                                   |
+| [008 开发手册](docs/008-cookbook.md)                    | 命令、分层、扩展字段/API/页签与测试策略                                 |
+| [009 DWS 协议](docs/009-dws-protocol.md)                | 事件键、NDJSON、发送回执、provisional 字段                              |
+| [010 设计摘要](docs/010-design.md)                      | WS0 冻结的产品与架构决策                                                |
+| [011 设置合约](docs/011-settings-contract.md)           | 64 个字段 / 11 block、默认值、范围与错误码                              |
+| [012 发布](docs/012-release.md)                         | 发布门禁、干净 profile 安装、T0–T4、tag 与回滚                          |
+| [013 安全基线](docs/013-security.md)                    | 威胁模型、控制、明确不防御、数据保留与事件响应                          |
+| [014 人设默认值与预设](docs/014-persona-defaults.md)    | 空人设默认、蓝白鲸鱼女仆预设、来源与升级行为                            |
+| [015 本地知识库 MCP](docs/015-knowledge-mcp.md)         | 知识库用途、字段、传输范围、OntoRAG、降级与排障                         |
+| [WS8 真机报告](docs/test-reports/WS8-live.md)           | T0–T4 结果、真机修复、残留与未覆盖                                      |
+| [WS9/WS10 真机报告](docs/test-reports/WS9-10.md)        | 按会话工作区与目标页工作区的真机复验                                    |
+| [WS14 验收报告](docs/test-reports/WS14.md)              | 归档会话、轮换与工作区恢复的验收与探针证据                              |
+| [WS14 真机验活报告](docs/test-reports/WS14-live.md)     | 发布后定向真机验活：归档 → 下一条消息                                   |
+| [WS14 设计说明](docs/pr/WS14-archive-sessions.md)       | 需求、generation 设计、契约、破坏性边界与合并坐标                       |
+| [WS15 验收报告](docs/test-reports/WS15.md)              | 目标订阅修复的单测证据、复现命令与真机未覆盖项                          |
+| [WS15 设计说明](docs/pr/WS15-target-subscriptions.md)   | 缺陷清单、修复设计、契约变更与审核返工记录                              |
+| [WS16 验收报告](docs/test-reports/WS16.md)              | 回复预算与单次重试的门禁实测、用例清单与覆盖缺口                        |
+| [WS16 设计说明](docs/pr/WS16-reply-budget.md)           | 引用挤空正文的证据链、三条决策、实现与回退                              |
+| [WS17 验收报告](docs/test-reports/WS17.md)              | 知识库门禁实测、真实 OntoRAG 验活与覆盖缺口                             |
+| [WS17 设计说明](docs/pr/WS17-knowledge-mcp.md)          | 知识库需求、决策、文件级实现、证据与回退                                |
+| [WS18 验收报告](docs/test-reports/WS18.md)              | 自聊单与审批模式的门禁实测、逐 spec 数字与缺口                          |
+| [WS18 设计说明](docs/pr/WS18-self-dm-approval-modes.md) | 通道例外、审批模式决策、文件级实现与回退                                |
+| [WS19 验收报告](docs/test-reports/WS19.md)              | 任务成果外发的门禁实测、逐 spec 数字、覆盖矩阵与缺口                    |
+| [WS19 设计说明](docs/pr/WS19-delivery.md)               | 清单格式、投递 effect、文件级发送、安全与回退                           |
+| [WS20 验收报告](docs/test-reports/WS20.md)              | DSH 0.3.0-rc.1 兼容的门禁实测、运行异常与真机装载证据                   |
+| [WS20 设计说明](docs/pr/WS20-dsh-0.3-compat.md)         | 根因证据、双版本声明、路由 `auth` 取舍、安全影响与回退                  |
+| [WS21 验收报告](docs/test-reports/WS21.md)              | 正文 stdin 的门禁实测、Windows `.cmd` 对照、真实 CLI dry-run 与未覆盖项 |
+| [WS21 设计说明](docs/pr/WS21-dws-body-stdin.md)         | argv 截断根因、`--body-stdin` 取舍、模块边界、证据与回退                |
+| [兼容矩阵](docs/compatibility.md)                       | DSH / `dws` / OS / Node / 模型路由的验证状态                            |
+| [PROGRESS](docs/PROGRESS.md)                            | 工作流进度与恢复快照                                                    |
 
 ## 状态
 
-- WS0 骨架与冻结合约、WS1 领域与持久化、WS2 `dws` 通道、WS3 人设与策略、WS4 执行器、WS5a 设置/API、WS5b 组合根、WS6 面板、WS7 文档与安全基线、WS8 真机验收、WS9 按会话工作区、WS10 目标页工作区与显示名、WS11 发布收口、WS12 空默认人设与可选预设、WS13 v0.3.0 收口、WS14 会话归档与工作区自愈、WS15 目标订阅修复与订阅健康、WS16 回复预算与单次自动重试、WS17 本地知识库 MCP、WS18 自聊单与目标级审批模式、WS19 任务成果外发、WS20 DSH `0.3.0-rc.1` 兼容：**全部完成**（WS18 已合并到 `main` `fbc0bf4`；WS19 已合并到 `main` `2383ad5`；WS20 已在分支 `feat/ws20-dsh-0.3-compat` 上完成，并以 `--no-ff` 合并到 `main` `039988a`，annotated tag `v0.10.0` 打在 `039988a`（本地、未 push））。
+- WS0 骨架与冻结合约、WS1 领域与持久化、WS2 `dws` 通道、WS3 人设与策略、WS4 执行器、WS5a 设置/API、WS5b 组合根、WS6 面板、WS7 文档与安全基线、WS8 真机验收、WS9 按会话工作区、WS10 目标页工作区与显示名、WS11 发布收口、WS12 空默认人设与可选预设、WS13 v0.3.0 收口、WS14 会话归档与工作区自愈、WS15 目标订阅修复与订阅健康、WS16 回复预算与单次自动重试、WS17 本地知识库 MCP、WS18 自聊单与目标级审批模式、WS19 任务成果外发、WS20 DSH `0.3.0-rc.1` 兼容、WS21 钉钉回复正文经 stdin 发送：**实现完成**（WS18 已合并到 `main` `fbc0bf4`；WS19 已合并到 `main` `2383ad5`；WS20 已在分支 `feat/ws20-dsh-0.3-compat` 上完成，并以 `--no-ff` 合并到 `main` `039988a`，annotated tag `v0.10.0` 打在 `039988a`（本地、未 push）；**WS21 在分支 `fix/ws21-dws-body-stdin` 上完成，基线 `609f7df`，实现 `b8cd762` + `0d48439`，版本准备 `0.10.1`，尚未合并、未打 tag、未发布 npm，PR 待审核合并**）。
+- **v0.10.1 为分支版本准备（未合并、未打 tag）**：分支 `fix/ws21-dws-body-stdin`（worktree 目录 `dsh-dd38669f-2b5e`，基线 `609f7df`），S1 `b8cd762`（`fix(channel): support stdin for one-shot commands`，3 文件）→ S2 `0d48439`（`fix(channel): send text bodies through stdin`，8 文件），生产仅改 `src/channel/{index,process,sender,types}.ts`。全量门禁 `pnpm check` **75 files（74 passed + 1 skipped）/ 1219 passed / 3 skipped**（v0.10.0 基线为 74 files / 1180 passed / 3 skipped；跳过的是默认不跑的真机知识库用例），`format:check` 通过，`pack:check` 16 artifacts / icon 711 bytes（版本断言 `0.10.1`），`docs/011` 生成 64 字段且零 diff。自动化证据覆盖 Windows `.cmd` 包装对照（旧 argv 多行只到首行；新 stdin 大正文逐字节相等）与 EPIPE/超时/`unknown` 不重发/缺 `runWithInput` 失败关闭。独立 verifier 以生产 `stdin` 接缝对真实 `dws` **v1.0.71**（`.exe`）与 **v1.0.72**（npm shim）执行了 4 次带 `--dry-run` 的非发送运行：`executed:false`、`preview_kind:"plan"`，98-byte 合成正文与计划回显逐字节相等。**真实钉钉送达/渲染、真实文件发送、真实 profile+stdin、旧版 `dws` 1.0.66 的 stdin 支持与 macOS/Linux 均未验证**；无 schema/API/设置/locale/面板变化。见 [WS21 设计](docs/pr/WS21-dws-body-stdin.md) 与 [WS21 测试报告](docs/test-reports/WS21.md)。
 - **v0.10.0 已发布（本地）**：分支 `feat/ws20-dsh-0.3-compat`（worktree `dsh-d1e7174a-2032`，基线 `0ff96ba`，实现 `4585f15` / `3f49059` / `3e67cb4` / `62495ab`）已 `--no-ff` 合并到 `main` `039988a`（`chore(merge): ws20 dsh 0.3 compatibility`，parents `0ff96ba`（旧 `main` 头）+ `949fa3d`（分支头），20 files / +2125 −1480），annotated tag `v0.10.0` 打在 `039988a`（本地、未 push）；合并后主检出重建并复验通过（16 artifacts / icon 711 bytes、`set_bundle` → `applied`、`/whale-chan/api/health` 200）。`engines.dsh` 首次改为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，`dsh.compatibility` 同时标记两个宿主版本；管理 API 仍 24 条、设置仍 64 / 11、schema 仍 2、面板仍 8 页签，**没有任何行为变化**。真机（2026-12-14，DSH `0.3.0-rc.1`，Windows）：`list_bundles` → `0.10.0` 无 `incompatible-version`、`set_bundle(enabled=true)` → `applied`、8 页签渲染、`overview`/`tasks`/`audit`/`health` 全 200；**真实钉钉收发/任务执行未验证，`0.2.1-rc.5` 本轮未重跑**。见 [WS20 验收报告](docs/test-reports/WS20.md)。
 - **v0.9.0 已发布（本地）**：已以 `--no-ff` 合并到 `main` `2383ad5`（`chore(merge): ws19 task result delivery`，parents `147cf50` + `b67ff18`，62 files / +5756 −393），annotated tag `v0.9.0` 打在 `2383ad5` 上（本地、未 push）；`main` 领先 `origin/main` 8 个提交（6 个 WS19 实现/文档 + 1 个收尾 docs + 1 个 merge）。实现/文档提交：`7a684db`/`b42d13e`、`d1e6529`/`30d4030`、`847434a`、`88ed1d2`、`b67ff18`。
-- 当前版本 `0.10.0`（2026-12-14），管理 API **24 条**、设置 **64 字段 / 11 block**、面板 **8 个页签**；v0.2.0 工作区、v0.3.0 人设默认/预设、v0.4.0 归档会话、v0.5.0 订阅修复、v0.6.0 回复预算/重试、v0.7.0 本地知识库、v0.8.0 自聊单/审批模式、v0.9.0 任务成果外发与 v0.10.0 宿主兼容均在 Windows 上开发并由自动化测试覆盖（**74 files（73 passed + 1 skipped）/ 1180 passed / 3 skipped**，跳过的是默认不跑的真机知识库用例；运行期的并行负载超时与复跑见 WS20 报告 §6）。**v0.5.0 的订阅/收发链路、v0.6.0 的回复预算/重试、v0.8.0 的自聊单/自动审批与 v0.9.0 的文件投递都没有真机验收**（只有单测与假 `dws` 夹具）；`v0.5.0` 已本地打 tag（annotated，指向 `3a8c788`）、**未 push**，`v0.8.0` 已以 `--no-ff` 合并到 `main` `fbc0bf4`，annotated tag `v0.8.0` 打在 `fbc0bf4` 上（本地、**未 push**）。
+- 当前分支版本 `0.10.1`（2026-12-15，未合并、未打 tag），管理 API **24 条**、设置 **64 字段 / 11 block**、面板 **8 个页签**；v0.2.0 工作区、v0.3.0 人设默认/预设、v0.4.0 归档会话、v0.5.0 订阅修复、v0.6.0 回复预算/重试、v0.7.0 本地知识库、v0.8.0 自聊单/审批模式、v0.9.0 任务成果外发、v0.10.0 宿主兼容与 v0.10.1 stdin 正文传输均在 Windows 上开发并由自动化测试覆盖（**75 files（74 passed + 1 skipped）/ 1219 passed / 3 skipped**，跳过的是默认不跑的真机知识库用例；v0.10.0 门禁的运行期并行超时与复跑作为历史见 WS20 报告 §6）。**v0.5.0 的订阅/收发链路、v0.6.0 的回复预算/重试、v0.8.0 的自聊单/自动审批与 v0.9.0 的文件投递都没有真机验收**（只有单测与假 `dws` 夹具）；`v0.5.0` 已本地打 tag（annotated，指向 `3a8c788`）、**未 push**，`v0.8.0` 已以 `--no-ff` 合并到 `main` `fbc0bf4`，annotated tag `v0.8.0` 打在 `fbc0bf4` 上（本地、**未 push**）。
 - **v0.9.0 的任务成果外发只有自动化证据**：清单解析、投递 effect、文件校验、收件人解析、面板投递区块与 i18n 由 `delivery-manifest` / `effects-delivery` / `channel-file-send` / `executor-task` / `client-tasks` 等 spec 覆盖，`dws` 侧走 `tests/fixtures/fake-dws.mjs`。**没有用真实账号发送过文件，也没有在运行中的 DSH 桌面端里复核投递区块**；`dws` 的 `--msg-type file` 命令形状来自 help 与既有发送契约，回执分类沿用文本发送的规则，见 [WS19 验收报告](docs/test-reports/WS19.md)。
 - **v0.8.0 的活体重载与面板保存路径已人工验证**（2026-12-03 由用户手动重启 DSH 并重载插件）：`GET state` 返回 `0.8.0`，健康检查全 ok，自聊单订阅 `ready`，`GET targets` 四行都带 `approvalMode`（自聊单行 `auto-approve` 被 0.8.0 的 strict 行 schema 接受）。**真实账号的消息往返（自聊单收发与回声）与自动任务派工仍未验证**，面板下拉与警示文案也没有现场点击观察；见 [WS18 验收报告](docs/test-reports/WS18.md)。
 - **v0.7.0 的知识库做过一次定向真机验活**（2026-11-30，真实本地 OntoRAG MCP，HTTP 路径）：`WHALE_KNOWLEDGE_LIVE=1` 下 3 条通过，`tools=14`、`toolFound=true`、探测 54 ms、检索 416 ms、面板 338 ms；错误 key → 每台 `{ ok:false, error:'unauthorized' }`，任何输出都不含 key。**未在运行中的 DSH 桌面端里复核「知识库」页签**（重启会杀掉会话），面板由组件测试、路由由 HTTP 测试覆盖；只验证了 OntoRAG + HTTP JSON-RPC（无 stdio/OAuth/resources；严格有状态服务器与不关闭的 SSE 流是已知限制，见 015）。见 [WS17 验收报告](docs/test-reports/WS17.md)。
-- 真机范围：Windows 10/11、DSH Desktop `0.2.1-rc.5`（历史）/ `0.3.0-rc.1`（v0.10.0 装载、启用、面板与四条只读路由）、`dws` `1.0.66`；单聊 o2o、`@我`/`open:` 惰性工作区、macOS/Linux 未真机覆盖，见 [WS8 真机报告](docs/test-reports/WS8-live.md)、[WS9/WS10 报告](docs/test-reports/WS9-10.md)、[WS12 人设报告](docs/test-reports/WS12-persona.md) 与 [兼容矩阵](docs/compatibility.md)。**v0.4.0 已做发布后定向真机验活**（2026-11-04，Windows，归档 → 下一条消息）：归档 3 / 原本已归档 2、0 拒绝/0 失败，generation 1→2，下一条群消息新建 g2 并正常回复；`stopActivity`、worker 归档、DSH 手动移除工作区、单聊与多目标未真机覆盖，完整 T3/T4 未重跑，见 [WS14 真机验活报告](docs/test-reports/WS14-live.md)。**v0.5.0 的 `at-me` 订阅在真实 `dws` 上曾以 `--ephemeral` 探测到 ready，但 `at-me`+`group` 同群去重、单聊订阅与单聊出站回复仍未真机确认**，见 [WS15 验收报告](docs/test-reports/WS15.md)。**v0.6.0 的引用预算与自动重试同样只有单测证据**，未在真实账号上触发“长引用 + 失败重试”，见 [WS16 验收报告](docs/test-reports/WS16.md)。**v0.8.0 的自聊单与自动审批仍未做真实账号验收**（插件已于 2026-12-03 手动重载并通过运行时只读检查），见 [WS18 验收报告](docs/test-reports/WS18.md)。**v0.10.0 已在 DSH `0.3.0-rc.1` 上完成装载/启用/面板/只读路由验活，但真实钉钉订阅、收发与任务执行未验证、`0.2.1-rc.5` 本轮未重跑**，见 [WS20 验收报告](docs/test-reports/WS20.md)。
+- 真机范围：Windows 10/11、DSH Desktop `0.2.1-rc.5`（历史）/ `0.3.0-rc.1`（v0.10.0 装载、启用、面板与四条只读路由）、`dws` `1.0.66`（历史）；单聊 o2o、`@我`/`open:` 惰性工作区、macOS/Linux 未真机覆盖，见 [WS8 真机报告](docs/test-reports/WS8-live.md)、[WS9/WS10 报告](docs/test-reports/WS9-10.md)、[WS12 人设报告](docs/test-reports/WS12-persona.md) 与 [兼容矩阵](docs/compatibility.md)。**v0.4.0 已做发布后定向真机验活**（2026-11-04，Windows，归档 → 下一条消息）：归档 3 / 原本已归档 2、0 拒绝/0 失败，generation 1→2，下一条群消息新建 g2 并正常回复；`stopActivity`、worker 归档、DSH 手动移除工作区、单聊与多目标未真机覆盖，完整 T3/T4 未重跑，见 [WS14 真机验活报告](docs/test-reports/WS14-live.md)。**v0.5.0 的 `at-me` 订阅在真实 `dws` 上曾以 `--ephemeral` 探测到 ready，但 `at-me`+`group` 同群去重、单聊订阅与单聊出站回复仍未真机确认**，见 [WS15 验收报告](docs/test-reports/WS15.md)。**v0.6.0 的引用预算与自动重试同样只有单测证据**，未在真实账号上触发“长引用 + 失败重试”，见 [WS16 验收报告](docs/test-reports/WS16.md)。**v0.8.0 的自聊单与自动审批仍未做真实账号验收**（插件已于 2026-12-03 手动重载并通过运行时只读检查），见 [WS18 验收报告](docs/test-reports/WS18.md)。**v0.10.0 已在 DSH `0.3.0-rc.1` 上完成装载/启用/面板/只读路由验活，但真实钉钉订阅、收发与任务执行未验证、`0.2.1-rc.5` 本轮未重跑**，见 [WS20 验收报告](docs/test-reports/WS20.md)。**v0.10.1 只完成自动化测试、Windows `.cmd` 包装对照与真实 `dws` v1.0.71/v1.0.72 的非发送 dry-run；未真实发送，旧版 v1.0.66、真实 profile 组合与 macOS/Linux 未验证**，见 [WS21 验收报告](docs/test-reports/WS21.md)。
 - 历史验收后测试群目标为 `enabled=false`（保留该行与工作区）；2026-11-04 的 v0.4.0 真机补验后测试目标已清空（`targets=[]`），通道为 `idle: no enabled targets`。重新启用前请先核对目标、`dryRun` 与回复模式。
 
 ## 许可证

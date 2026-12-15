@@ -6,6 +6,8 @@
 - 范围：`src/channel/**`、`tests/channel*.spec.ts`、`tests/fixtures/fake-dws.mjs`、`docs/009`、`docs/006`、PR 文档
 - **未执行**：真实 `dws event` 订阅、真实 `+messages-send`、profile 安装、`~/.dsh` 修改、合并/push
 
+> **历史注记（WS21 起）**：本文是 WS2（2026-11-03）的测试报告；其中 send 的 argv 精确断言与多行/正文 argv 发送描述属于当时历史，已在 v0.10.1（WS21，分支版本）被 stdin 发送取代。当时结论不改写；当前文本发送形状、矩阵与证据等级见 [WS21 测试报告](WS21.md) 与 [009 DWS 协议](../009-dws-protocol.md) §5。
+
 ## 1. 门禁命令与真实输出
 
 | 命令                             | 结果                                                                                |

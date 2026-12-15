@@ -1,6 +1,6 @@
 # 013 安全基线
 
-> 状态：**v1.0 安全基线（2026-11-03）**，WS8 Windows 真机 T0–T4 已完成；v0.2.0 在 §4 与 §8 补记按会话共享工作区的边界；v0.3.0–v0.7.0 的增量边界分别记在 §9–§12（人设默认/预设、会话归档、订阅错误、本地知识库 MCP）；v0.9.0 的任务成果投递边界记在 §13；v0.10.0 的管理路由鉴权分层记在 §14。实现或威胁模型变化时，先改本文与对应测试，再改代码。
+> 状态：**v1.0 安全基线（2026-11-03）**，WS8 Windows 真机 T0–T4 已完成；v0.2.0 在 §4 与 §8 补记按会话共享工作区的边界；v0.3.0–v0.7.0 的增量边界分别记在 §9–§12（人设默认/预设、会话归档、订阅错误、本地知识库 MCP）；v0.9.0 的任务成果投递边界记在 §13；v0.10.0 的管理路由鉴权分层记在 §14；**v0.10.1（WS21，分支版本，未合并）的文本正文字符串传输边界记在 §15：正文退出 argv、改经 stdin；真实送达未验证**。实现或威胁模型变化时，先改本文与对应测试，再改代码。
 >
 > 范围：`dsh-whale-chan-assistant` 插件本身的授权、发送、任务、数据与事件响应。DSH 宿主、`dws` 供应链、钉钉服务端与操作系统安全不在本文保证范围内，只在“明确不防御”一节列出。
 
@@ -39,23 +39,24 @@
 
 ## 2. 控制
 
-| 控制         | 实现                                                                                                                                                                                                                                                         | 证据/位置                                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| 单实例       | 启动先获取 `<stateDir>/.lock`；第二个实例直接失败，不排队重试；stale 10 秒                                                                                                                                                                                   | `src/app/runtime.ts`、`tests/runtime-lock.spec.ts`                                                     |
-| 状态目录权限 | 以 `mode: 0o700` 创建（POSIX；Windows 由用户目录 ACL 约束）；数据库、WAL、锁都在该目录                                                                                                                                                                       | `src/app/runtime.ts`、`docs/006-deployment.md` §9                                                      |
-| 日志脱敏     | 默认不含消息正文、token、账号 id、clientSecret、完整 payload；调试摘要只输出字段名与白名单截断值                                                                                                                                                             | `docs/009-dws-protocol.md` §4.4、`tests/channel-log.spec.ts`                                           |
-| 幂等与未知态 | 每条 Outbound 唯一 `idempotencyKey`；退出 0 无回执/超时/无法分类记 `unknown`，终态不自动重发                                                                                                                                                                 | `docs/009` §5、`tests/core-outbound.spec.ts`、`tests/pipeline-chat.spec.ts`                            |
-| 人工批准     | 领域只给 `awaiting-approval` 且 Approval `pending` 的任务建派工；执行器建会话前再查 task/approval/assignment。v0.8.0 的目标级自动模式（默认关闭）仍先写 `pending` Approval，再以 `by:'approval-mode'` 调用同一命令，并在捕获时固化模式                       | `docs/003` §2/§2.1、`tests/pipeline-task.spec.ts`、`tests/executor-task.spec.ts`                       |
-| 工作区与权限 | 工作区必须是绝对路径；回退 `taskId` 拒绝 `/`、`\`、`..`；worker 权限只接受两个预设，其它值按 `workspace-write`                                                                                                                                               | `docs/003` §5、`docs/006` §5.2、`tests/executor-task.spec.ts`                                          |
-| AI 角标      | 发送命令固定追加 `--ai-tag`，代码追加，模型输出无法移除或伪造                                                                                                                                                                                                | `docs/009` §5、`tests/channel-send.spec.ts`                                                            |
-| 结果文本脱敏 | 任务结果只保留标题与摘要，不输出内部路由、工具名、会话 ID、工作区路径；worker prompt 与结果模板双重约束                                                                                                                                                      | `src/executor/task.ts`、`src/app/effects-task.ts`、`tests/pipeline-task.spec.ts`                       |
-| 提示注入边界 | 消息/引用/检索结果是数据；分类器只接受严格 JSON；回复删除身份声明、凭证脱敏、URL 白名单、系统提示回声弃稿                                                                                                                                                    | `docs/004` §5/§8、`prompts/safety.md`、`tests/brain-*.spec.ts`                                         |
-| 发送者名单   | `blockedSenders` 优先；`allowedSenders` 非空时只允许名单内 userId；只做去空白后的全等匹配，不按昵称                                                                                                                                                          | `docs/002` §6、`tests/brain-policy.spec.ts`                                                            |
-| 同源 API     | 所有管理请求要求 `x-whale-chan-request: 1`；服务不发送 CORS 允许头，跨源页面无法伪造。v0.10.0 起路由在 DSH 侧显式声明 `auth: 'anonymous'`（0.3.0 的默认值是 `required`），把“宿主信任栅栏 → policy → 插件请求头守卫”这条既有链路写成契约（见 §14）           | `src/shared/api.ts`、`src/app/http.ts`、`tests/api-routes.spec.ts`、`tests/host-route.spec.ts`         |
-| 失败关闭     | 模板缺失/空白、授权缺失、状态目录不可写、数据库版本更高时，不启动订阅或任务                                                                                                                                                                                  | `docs/006` §10、`tests/runtime-pipeline.spec.ts`                                                       |
-| 演练         | `advanced.dryRun` 下发送返回 `skipped`，不 spawn、不改 Outbound 状态                                                                                                                                                                                         | `docs/006` §6、`tests/channel-send.spec.ts`                                                            |
-| 成果投递     | 只发任务工作区内、经 `realpath` 验证的普通文件；清单解析先拒绝绝对路径/盘符/`..`/控制字符；数量与单文件大小受 `delivery.maxRecipients` / `maxFiles` / `maxFileBytes` 约束；收件人名字只在唯一精确匹配时使用；item 摘要保证不重发；审计不含绝对路径（v0.9.0） | `docs/003` §8.3、`docs/007` §6.11、`tests/delivery-manifest.spec.ts`、`tests/effects-delivery.spec.ts` |
-| 媒体         | v1 没有附件字段；纯媒体事件按 `unsupported` 跳过，state.db 不保存媒体原文件                                                                                                                                                                                  | `docs/009` §4.3                                                                                        |
+| 控制          | 实现                                                                                                                                                                                                                                                         | 证据/位置                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| 单实例        | 启动先获取 `<stateDir>/.lock`；第二个实例直接失败，不排队重试；stale 10 秒                                                                                                                                                                                   | `src/app/runtime.ts`、`tests/runtime-lock.spec.ts`                                                     |
+| 状态目录权限  | 以 `mode: 0o700` 创建（POSIX；Windows 由用户目录 ACL 约束）；数据库、WAL、锁都在该目录                                                                                                                                                                       | `src/app/runtime.ts`、`docs/006-deployment.md` §9                                                      |
+| 日志脱敏      | 默认不含消息正文、token、账号 id、clientSecret、完整 payload；调试摘要只输出字段名与白名单截断值                                                                                                                                                             | `docs/009-dws-protocol.md` §4.4、`tests/channel-log.spec.ts`                                           |
+| 幂等与未知态  | 每条 Outbound 唯一 `idempotencyKey`；退出 0 无回执/超时/无法分类记 `unknown`，终态不自动重发                                                                                                                                                                 | `docs/009` §5、`tests/core-outbound.spec.ts`、`tests/pipeline-chat.spec.ts`                            |
+| 人工批准      | 领域只给 `awaiting-approval` 且 Approval `pending` 的任务建派工；执行器建会话前再查 task/approval/assignment。v0.8.0 的目标级自动模式（默认关闭）仍先写 `pending` Approval，再以 `by:'approval-mode'` 调用同一命令，并在捕获时固化模式                       | `docs/003` §2/§2.1、`tests/pipeline-task.spec.ts`、`tests/executor-task.spec.ts`                       |
+| 工作区与权限  | 工作区必须是绝对路径；回退 `taskId` 拒绝 `/`、`\`、`..`；worker 权限只接受两个预设，其它值按 `workspace-write`                                                                                                                                               | `docs/003` §5、`docs/006` §5.2、`tests/executor-task.spec.ts`                                          |
+| AI 角标       | 发送命令固定追加 `--ai-tag`，代码追加，模型输出无法移除或伪造                                                                                                                                                                                                | `docs/009` §5、`tests/channel-send.spec.ts`                                                            |
+| 正文不进 argv | v0.10.1 起文本正文（普通回复与任务结果回帖共用）只经 stdin 传子进程，argv 固定 `--body-stdin --markdown -` 且不含正文；不做 shell 拼接、不 trim、不增删换行；缺 stdin 能力的 runner 在 spawn 前 `failed`，不退回 argv；错误不含正文（WS21，见 §15）          | `docs/009` §5/§5.4、`tests/channel-send-stdin.spec.ts`、`tests/channel-process.spec.ts`                |
+| 结果文本脱敏  | 任务结果只保留标题与摘要，不输出内部路由、工具名、会话 ID、工作区路径；worker prompt 与结果模板双重约束                                                                                                                                                      | `src/executor/task.ts`、`src/app/effects-task.ts`、`tests/pipeline-task.spec.ts`                       |
+| 提示注入边界  | 消息/引用/检索结果是数据；分类器只接受严格 JSON；回复删除身份声明、凭证脱敏、URL 白名单、系统提示回声弃稿                                                                                                                                                    | `docs/004` §5/§8、`prompts/safety.md`、`tests/brain-*.spec.ts`                                         |
+| 发送者名单    | `blockedSenders` 优先；`allowedSenders` 非空时只允许名单内 userId；只做去空白后的全等匹配，不按昵称                                                                                                                                                          | `docs/002` §6、`tests/brain-policy.spec.ts`                                                            |
+| 同源 API      | 所有管理请求要求 `x-whale-chan-request: 1`；服务不发送 CORS 允许头，跨源页面无法伪造。v0.10.0 起路由在 DSH 侧显式声明 `auth: 'anonymous'`（0.3.0 的默认值是 `required`），把“宿主信任栅栏 → policy → 插件请求头守卫”这条既有链路写成契约（见 §14）           | `src/shared/api.ts`、`src/app/http.ts`、`tests/api-routes.spec.ts`、`tests/host-route.spec.ts`         |
+| 失败关闭      | 模板缺失/空白、授权缺失、状态目录不可写、数据库版本更高时，不启动订阅或任务                                                                                                                                                                                  | `docs/006` §10、`tests/runtime-pipeline.spec.ts`                                                       |
+| 演练          | `advanced.dryRun` 下发送返回 `skipped`，不 spawn、不改 Outbound 状态                                                                                                                                                                                         | `docs/006` §6、`tests/channel-send.spec.ts`                                                            |
+| 成果投递      | 只发任务工作区内、经 `realpath` 验证的普通文件；清单解析先拒绝绝对路径/盘符/`..`/控制字符；数量与单文件大小受 `delivery.maxRecipients` / `maxFiles` / `maxFileBytes` 约束；收件人名字只在唯一精确匹配时使用；item 摘要保证不重发；审计不含绝对路径（v0.9.0） | `docs/003` §8.3、`docs/007` §6.11、`tests/delivery-manifest.spec.ts`、`tests/effects-delivery.spec.ts` |
+| 媒体          | v1 没有附件字段；纯媒体事件按 `unsupported` 跳过，state.db 不保存媒体原文件                                                                                                                                                                                  | `docs/009` §4.3                                                                                        |
 
 ## 3. 明确不防御
 
@@ -259,6 +260,28 @@ v0.10.0 为接受 DSH `0.3.0-rc.1` 而显式声明管理路由的鉴权策略。
 - **依赖宿主的 `anonymous` 语义**：若未来宿主改变该值的行为或去掉栅栏，必须重新评审本声明；`tests/host-route.spec.ts` 只钉住“我们提交了什么”，不能代替对宿主实现的核对。
 - **无数据面变化**：没有新路由（仍 **24 条**）、没有新设置字段（仍 **64 / 11**）、没有 schema 变更（仍 2）。设计与取舍见 [WS20 PR](pr/WS20-dsh-0.3-compat.md)。
 
+## 15. 文本正文的传输边界：退出 argv、改经 stdin（v0.10.1 / WS21）
+
+v0.10.1 修复 Windows npm `dws.cmd` 把含换行的 `--markdown` argv 截到首行却回执成功的缺陷。安全相关的变化不是权限放宽，而是**收窄正文的暴露面并去掉一条静默降级路径**：
+
+| 边界                 | 规则                                                                                                                                                                                                                                             | 含义                                                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 正文不进 argv        | 文本发送的 argv 固定为 `chat +messages-send --as user --ai-tag --idempotency-key <key> --wait-delivery -f json --yes <target> --body-stdin --markdown - [--profile <name>]`；正文只在 `stdin`。普通回复与任务结果回帖共用同一发送层与同一形状    | 可能含私密内容的正文不再出现在进程命令行或批处理展开中；不靠转义或平台特例                                                                      |
+| 原文不加工           | `runWithInput` 以 UTF-8 原文写入 stdin 并 `end`（EOF）；不 trim、不增删换行、不做编码转换；`buildSendRequest` 把不可拆分的 `{ args, stdin }` 一次返回                                                                                            | 正文逐字节等价于 Outbound 文本，也避免调用方把一次发送的 argv 与另一次正文拼接                                                                  |
+| 失败关闭             | runner 缺 `runWithInput` 时 `sendDetailed` 在 spawn 前返回 `failed`，**不调用 `run`**、错误不含正文；没有单行特例、自动回退或配置开关。旧 `buildSendArgs` 与 argv 正文退役                                                                       | 不会因能力缺失或平台判断而把正文退回会截断的路径；旧的仅 `run` 替身可用但不能发正文                                                             |
+| 输入侧错误不伪造结果 | 子进程不读 stdin、提前退出（EPIPE）等由全程 `error` 监听吸收，不产生未捕获异常、不写入正文；结果仍由退出码/回执决定（无回执 `→ unknown`、明确拒绝 `→ failed`）；`unknown` 不重发、不替换幂等键；30 s 超时保持 `unknown`；超时/结算时销毁输入管道 | 输入错误既不会被误报为 `sent`，也不会触发可能重复的 fallback；账本只记一次尝试；生产审计/日志与错误不落正文，测试 fake 临时 ledger 在用例后清理 |
+| 无 stdin 命令不变    | 未提供 `stdin` 时 `stdio[0]` 仍为 `ignore`，不触碰子进程 stdin；文件发送（`--msg-type file`、basename + `cwd`、180 s）与订阅/发现/校验路径未改                                                                                                   | 修复面限制在文本发送；文件上传与订阅生命周期不承担本次回归风险                                                                                  |
+| 无新暴露面           | 未改管理 API（24 条）、设置（64/11）、schema（2）、locale、面板与 `engines.dsh`；`docs/011` 重生成零 diff；无新增依赖或配置                                                                                                                      | 不存在“新开关/新路由/新权限”；`src/client/**` 零变化                                                                                            |
+
+**残余风险与未验证**：
+
+- 真实 `dws` **v1.0.71**（`.exe`）与 **v1.0.72**（npm shim）只做了**非发送** dry-run（`--dry-run`、`executed:false`），证明参数形状被接受且计划回显正文保真；**真实送达、服务端 Markdown 渲染、真实 256 KiB 上限/超限错误形状、限流/拒绝行为未验证**。`dws` v1.0.66 是否支持 `--body-stdin` 未知；真实 `--profile` 与 stdin 的组合只在 fake 中覆盖；macOS/Linux 未运行。
+- 自动化测试与 Windows `.cmd` 包装对照只驱动 fake `dws`；`channel-process` 约 650 KiB 流测试只验证 Node 流/背压，不冒充实 `dws` 容量承诺；发送测试用 >128 KiB 且 <256 KiB 正文。
+- stdin 管道与读取方在同一台机器上，仍依赖操作系统账户与进程边界（见 §3）；本版没有新增加密、沙箱或防御同用户恶意进程的措施。正文仍会按既有日志策略受保护，普通日志默认不记录正文。
+- 文件发送未改也未重新验证（WS19 的真实文件发送仍未验证）。
+
+设计与证据见 [WS21 PR](pr/WS21-dws-body-stdin.md) 与 [WS21 测试报告](test-reports/WS21.md)。
+
 ## 相关文档
 
 - [002 授权与回复策略](002-authorization.md)
@@ -269,4 +292,6 @@ v0.10.0 为接受 DSH `0.3.0-rc.1` 而显式声明管理路由的鉴权策略。
 - [012 发布](012-release.md)
 - [015 本地知识库 MCP](015-knowledge-mcp.md)
 - [WS20 PR](pr/WS20-dsh-0.3-compat.md)
+- [WS21 PR](pr/WS21-dws-body-stdin.md)
+- [WS21 测试报告](test-reports/WS21.md)
 - [兼容矩阵](compatibility.md)

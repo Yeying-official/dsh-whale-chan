@@ -217,8 +217,8 @@ export {
   toIsoTime,
 } from './normalize.ts'
 export { createRunner, DwsProcess, parseReadyLine, runOnce } from './process.ts'
-export { send, sendDetailed, buildSendArgs } from './sender.ts'
-export type { SendDetail } from './sender.ts'
+export { send, sendDetailed, buildSendRequest } from './sender.ts'
+export type { SendDetail, SendRequest } from './sender.ts'
 export { FILE_SEND_TIMEOUT_MS, buildFileSendArgs, sendFile, sendFileDetailed } from './file-send.ts'
 export { ChannelSupervisor } from './supervisor.ts'
 export type { EventSink } from './supervisor.ts'

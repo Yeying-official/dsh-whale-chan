@@ -8,7 +8,7 @@
 - pnpm 11.4.0（`packageManager` 固定；`pnpm install --frozen-lockfile` 必须可复现）。
 - Windows 10/11 为当前验证平台；macOS/Linux 未验证，见 [兼容矩阵](compatibility.md)。
 - DSH 包固定在 `0.3.0-rc.1`（devDeps），peer 声明为 `^0.2.1-rc.5 || ^0.3.0-rc.1`；`engines.dsh` 用同一双区间。**不要在未评估 `engines.dsh` 的情况下自行升级**——0.3.0 的 `DshManifest` 已不读 `dsh.compatibility`，真正的门禁只剩 `engines.dsh`。
-- 当前全量门禁：**74 个测试文件（73 passed + 1 skipped）/ 1180 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。
+- 当前分支版本（v0.10.1，WS21，未合并）的全量门禁：**75 个测试文件（74 passed + 1 skipped）/ 1219 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。v0.10.0 的历史门禁为 74 files / 1180 passed / 3 skipped；本次增量是 `tests/channel-send-stdin.spec.ts`（20 条）与既有通道 spec（19 条），见 [WS21 报告](test-reports/WS21.md)。
 
 ## 2. 常用命令
 
@@ -83,6 +83,16 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 - **`dsh.compatibility` 不再是宿主判据**：它现在只是仓库声明 + `check-pack` 断言。想让某个宿主版本真正可用，必须让 `engines.dsh` 接受它，并在该宿主上做装载/启用/面板验证。
 - **依赖升级同步**：devDeps 决定开发与门禁在哪个宿主类型下编译，peerDeps 决定 profile 里的解析是否报 unmet。升级 DSH 包时两者一起改，并跑全量 `pnpm test`——0.3.0 的客户端槽位类型增强在 `@deepseek-ai/dsh-client-ui-slots/client` 子路径，类型层改动只会在 `pnpm typecheck` 暴露。
 
+### 6.0.1 改动文本发送传输（WS21 起）
+
+文本回复与任务完成回帖的正文**不得进入 argv**：Windows npm `dws.cmd` 会把含换行的 argv 截到首行却仍返回成功回执。改动这条路径时保持以下边界：
+
+1. `src/channel/types.ts`：`CommandRunner.runWithInput?` 为可选能力，`createRunner` 必须实现；缺能力时调用方失败关闭，不得退回 `run` 或 argv。
+2. `src/channel/process.ts`：`runOnce` 的 `stdin` 省略时保持 `stdio[0]='ignore'`；提供时原样写入并 `end`，沿用超时、输出上限与清理语义，吸收 EPIPE 等输入侧错误且不改变以退出码/回执为准的分类。
+3. `src/channel/sender.ts`：只有 `buildSendRequest(outbound, settings)` 构造文本发送，返回不可拆分的 `{ args, stdin }`，argv 固定含 `--body-stdin --markdown -`；不要重新引入 `--markdown <正文>`、单行特例、自动回退或配置开关。文件发送仍归 `file-send.ts`，本次未改。
+4. `tests/channel-send-stdin.spec.ts` / `tests/channel-process.spec.ts` 与 `tests/fixtures/fake-dws.mjs`：新增/更新正文矩阵（多行、CRLF/LF、空行、emoji、前导 `-`、首尾换行、>128 KiB）、Windows `.cmd` 对照、EPIPE/超时/无回执→`unknown` 不重发、错误不含正文；fake 的旧 argv 入口只作为对照，不是生产回退。
+5. 文档：[009 DWS 协议](009-dws-protocol.md) §5/§5.4、[007 架构](007-architecture.md) §6.1、[013 安全基线](013-security.md) §15、[WS21 PR](pr/WS21-dws-body-stdin.md)；无设置/API/schema/前端变化，[011 设置合约](011-settings-contract.md) 只由生成器重出。
+
 ### 6.1 新增一台知识库 MCP 服务器（WS17）
 
 知识库**不需要改代码**就能接一台新服务器：在面板「知识库」页添加一行，填 HTTP(S) 端点、认证方式（无/请求头/Bearer）、只读查询工具名、查询参数名与可选 `extraArguments`，保存后在页面里「测试连接」并跑一次检索。最多 3 台，字段与默认值见 [011](011-settings-contract.md)，协议范围、OntoRAG 示例、降级矩阵与排障见 [015 本地知识库 MCP](015-knowledge-mcp.md)。
@@ -115,7 +125,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 ## 9. 打包与发布
 
 - `package.json.files` 只发布 `lib`、`assets`、`prompts`、`locale/*.json`、`cordis.patch.yml`、`README.md`、`LICENSE`；`src`/`tests`/`docs` 不随包。
-- 当前 `npm pack` 为 16 个 artifacts（WS17 新增 `prompts/knowledge.md`；WS19 与 WS20 都没有新增打包文件，`src/shared/delivery.ts` 与 `managementRoute()` 都打进 `lib/index.js`）；改 `files` 必须同步 `scripts/check-pack.mjs` 的期望与文档。
+- 当前 `npm pack` 为 16 个 artifacts（WS17 新增 `prompts/knowledge.md`；WS19、WS20 与 WS21 都没有新增打包文件，`src/shared/delivery.ts`、`managementRoute()` 与正文 stdin 改动都打进 `lib/index.js`）；改 `files` 必须同步 `scripts/check-pack.mjs` 的期望与文档。
 - `cordis.patch.yml` 同时声明宿主行与两套 agent preset；改 preset 的工具集要更新 `tests/presets.spec.ts` 与 `docs/006` §5。
 - 版本 bump、tag、干净 profile 安装与回滚见 [012 发布](012-release.md)；本文不重复发布步骤。
 
@@ -130,6 +140,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 - 改安全边界 → [013 安全基线](013-security.md)；
 - 改安装/兼容/版本 → 根 README、[兼容矩阵](compatibility.md)、[012 发布](012-release.md)。
 - 改宿主装载契约（`engines.dsh`、管理路由 `auth`、客户端槽位说明符） → [兼容矩阵](compatibility.md) §2/§5.10、[006 部署](006-deployment.md) §10.5、[013 安全基线](013-security.md) §14 与 [WS20 PR](pr/WS20-dsh-0.3-compat.md)；同时更新 `scripts/check-pack.mjs` 与 `tests/contract.spec.ts`（见 §6.0）。
+- 改文本发送传输/正文 stdin → [009 DWS 协议](009-dws-protocol.md) §5/§5.4、[007 架构](007-architecture.md) §6.1、[013 安全基线](013-security.md) §15、[WS21 PR](pr/WS21-dws-body-stdin.md)；同时更新 `channel-send-stdin` / `channel-process` 测试与 fake 对照（见 §6.0.1）。
 
 文档与实现不一致时，先判断哪边是错的：安全/状态机/合约以测试与冻结合约为准，叙述性文档跟随实现修正。
 

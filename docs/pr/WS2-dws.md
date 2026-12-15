@@ -4,6 +4,8 @@
 - 状态：实现与本地门禁通过；**未合并、未 push、未安装 profile、未改动 `~/.dsh`**
 - 关联：[009 DWS 协议](../009-dws-protocol.md)、[006 部署](../006-deployment.md)、[WS2 测试报告](../test-reports/WS2.md)
 
+> **历史注记（WS21 起）**：本文是 WS2（2026-11）的设计与评审记录，其中 `buildSendArgs` 与 `--markdown <正文>` 的 argv 发送形状、以及 T2 的单行发送结论均为**当时历史**，已被 v0.10.1（WS21，分支版本）取代：文本正文改经 stdin，`buildSendRequest` 返回不可拆分的 `{ args, stdin }`，argv 固定含 `--body-stdin --markdown -` 且不含正文，旧 `buildSendArgs` 已退役。当时测试结论不改写；当前形状见 [009 DWS 协议](../009-dws-protocol.md) §5/§5.4 与 [WS21 设计](WS21-dws-body-stdin.md)。
+
 ## 1. 目标
 
 实现 `dws` 个人授权通道：
@@ -105,12 +107,12 @@ T1 真机 dry-run 发现 `--ttl 1` 被 dws 拒绝：`exit=3`、`invalid argument
 
 T2 真机发现非交互 `+messages-send` 缺少 `--yes` 会被 dws 拒绝（exit 3，`confirmation_required`）；成功回执为 `{conversationId, deliveryStatus, idempotencyKey, openMessageId}`；同一 key 第二次返回 exit 1 的 `CONFLICT_ERROR` / `Request is repeated with uuid`。
 
-- `buildSendArgs` 固定追加 `--yes`（发送属于主人已配置/已批准流程，不能依赖 stdin）；`event stop` 原本已带 `--yes`，`chat +chat-search`/`+chat-list`/`auth status` 经审计无需确认。
+- `buildSendArgs` 固定追加 `--yes`（发送属于主人已配置/已批准流程，不能依赖交互确认；**历史：WS21 起由 `buildSendRequest` 承担同一职责，正文则改经 stdin**）；`event stop` 原本已带 `--yes`，`chat +chat-search`/`+chat-list`/`auth status` 经审计无需确认。
 - `receiptOf` 优先 `openMessageId`，保留 messageId/msgId/processQueryKey；`deliveryStatus` 缺失或为 `delivered|sent|ok` 才算 sent，非白名单（unknown/pending/failed）→ unknown。
 - 重复 key 明确映射 unknown（detail=`duplicate idempotency key`），不重发、不产生第二条；回执 JSON 允许出现在 stderr，并按嵌套 `error` 取 code/message。
 - fake 同步模拟：缺 `--yes` → `confirmation_required` + exit 3 且不写 ledger；同 key 第二次 → `CONFLICT_ERROR` + exit 1 且不新增 ledger；成功回执改为真实字段。
 
-测试：`buildSendArgs` 精确 argv 含 `--yes`；缺 `--yes` → failed（非 unknown）且 ledger 空；成功解析 `openMessageId` 且 ledger 含 `--yes`；`deliveryStatus: unknown` → unknown；重复 key → unknown 且 ledger 保持 1 条；dryRun 仍不 spawn。
+测试：`buildSendArgs` 精确 argv 含 `--yes`；缺 `--yes` → failed（非 unknown）且 ledger 空；成功解析 `openMessageId` 且 ledger 含 `--yes`；`deliveryStatus: unknown` → unknown；重复 key → unknown 且 ledger 保持 1 条；dryRun 仍不 spawn。（**历史记录**：以上是 WS2 当时的测试与结论；WS21 后发送形状改由 `buildSendRequest`/`runWithInput` 覆盖，见 [WS21 报告](../test-reports/WS21.md)。）
 
 ### 4.5 Review round 5：T3 真实 flatten 归一化
 

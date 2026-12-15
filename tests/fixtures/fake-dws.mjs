@@ -11,7 +11,10 @@
  * - `event consume <key> --flatten -f ndjson --ttl <hours>h [--group|--user|--open-dingtalk-id]`
  * - `chat +chat-search --query <q> --limit <n>`
  * - `contact user search --query <q> --format json`
- * - `chat +messages-send ... --markdown <text>`
+ * - `chat +messages-send ... --markdown <text>` (legacy argv body, kept only
+ *   for compatibility/control tests)
+ * - `chat +messages-send ... --body-stdin --markdown -` (reads the body from
+ *   stdin as raw UTF-8 through EOF, preserving every character)
  *
  * Env knobs:
  * - FAKE_DWS_VERSION          version banner (default "dws 1.0.66-fake")
@@ -28,9 +31,17 @@
  * - FAKE_DWS_CONTACTS         JSON file {result: []} (or a bare array); defaults to a stable fixture
  * - FAKE_DWS_CONTACTS_MODE    "text" to print a non-JSON banner instead of JSON
  * - FAKE_DWS_CONTACT_EXIT     exit code for `contact user search`
- * - FAKE_DWS_LEDGER           JSONL file receiving every +messages-send argv
- * - FAKE_DWS_SEND_RESULT      sent | unknown | failed | gone (default sent)
+ * - FAKE_DWS_LEDGER           JSONL file receiving `{argv, at, stdin?}` for every
+ *                             +messages-send; `stdin` is present only for body
+ *                             sent over stdin. The body is never written to logs.
+ * - FAKE_DWS_SEND_RESULT      sent | no-receipt | unknown | failed | gone (default sent)
  * - FAKE_DWS_SEND_SLEEP_MS    hang time for "unknown" (default 60000)
+ * - FAKE_DWS_STDIN_MODE       read | ignore | early-exit (default read; only
+ *                             applies to `--body-stdin` sends). "ignore" never
+ *                             reads stdin and exits 0 without a receipt;
+ *                             "early-exit" exits before reading using
+ *                             FAKE_DWS_EARLY_EXIT_CODE (default 0),
+ *                             FAKE_DWS_EARLY_STDOUT and FAKE_DWS_EARLY_STDERR.
  * - FAKE_DWS_DRY_RUN_EXIT     exit code for `event consume --dry-run`
  *
  * The script stays dependency-free and exits 0 on stdin end or SIGTERM, which is
@@ -48,11 +59,11 @@ function trace(phase, extra = {}) {
   appendFileSync(file, `${JSON.stringify({ phase, pid: process.pid, at: Date.now(), ...extra })}\n`)
 }
 
-function ledger() {
+function ledger(extra = {}) {
   const file = process.env.FAKE_DWS_LEDGER
   if (!file) return
   mkdirSync(dirname(file), { recursive: true })
-  appendFileSync(file, `${JSON.stringify({ argv, at: Date.now() })}\n`)
+  appendFileSync(file, `${JSON.stringify({ argv, at: Date.now(), ...extra })}\n`)
 }
 
 function readTextEnvOrFile(name) {
@@ -75,6 +86,20 @@ function readJsonEnv(name) {
 function flagValue(args, flag) {
   const index = args.indexOf(flag)
   return index >= 0 ? args[index + 1] : undefined
+}
+
+/** Read the raw UTF-8 body from stdin through EOF, preserving it exactly. */
+function readStdinToEnd() {
+  return new Promise((resolve, reject) => {
+    let text = ''
+    process.stdin.setEncoding('utf8')
+    process.stdin.on('data', (chunk) => {
+      text += chunk
+    })
+    process.stdin.on('end', () => resolve(text))
+    process.stdin.on('error', reject)
+    process.stdin.resume()
+  })
 }
 
 function hasFlag(args, flag) {
@@ -218,10 +243,24 @@ async function runSend(args) {
     process.exit(3)
   }
 
+  const bodyStdin = hasFlag(args, '--body-stdin')
+  if (bodyStdin) {
+    const bodyValue = flagValue(args, '--markdown') ?? flagValue(args, '--text')
+    if (bodyValue !== '-') {
+      // `--body-stdin` only means "read the body from stdin" when its body flag
+      // is the single `-` sentinel. Never read stdin or echo a would-be body.
+      process.stderr.write(
+        `${JSON.stringify({ error: { category: 'validation', code: 3, reason: 'invalid_argument', message: '--body-stdin requires --markdown - (or --text -)' } })}
+`,
+      )
+      trace('exit', { reason: 'body-stdin-without-dash', code: 3 })
+      process.exit(3)
+    }
+  }
+
   const key = flagValue(args, '--idempotency-key')
-  // A second attempt with the same key is a duplicate: the first send is
-  // already accepted, so this must not append a second ledger row.
-  if (key && ledgerHasKey(key)) {
+  const rejectDuplicate = () => {
+    if (!key || !ledgerHasKey(key)) return
     const message = `sendPersonalMessageByServerPush error: Request is repeated with uuid '${key}'.`
     process.stderr.write(
       `${JSON.stringify({ error: { category: 'api', code: 1, reason: 'business_error', server_error_code: 'CONFLICT_ERROR', message } })}
@@ -231,8 +270,41 @@ async function runSend(args) {
     process.exit(1)
   }
 
-  ledger()
+  const stdinMode = bodyStdin ? (process.env.FAKE_DWS_STDIN_MODE ?? 'read') : 'read'
+  if (bodyStdin && stdinMode === 'early-exit') {
+    // Exit before consuming stdin: the parent's write can fail with EPIPE, and
+    // the outcome must still be classified only from this process's output.
+    const stdoutText = process.env.FAKE_DWS_EARLY_STDOUT
+    const stderrText = process.env.FAKE_DWS_EARLY_STDERR
+    if (stdoutText) process.stdout.write(`${stdoutText}\n`)
+    if (stderrText) process.stderr.write(`${stderrText}\n`)
+    const code = Number(process.env.FAKE_DWS_EARLY_EXIT_CODE ?? 0)
+    trace('exit', { reason: 'early-exit', code })
+    process.exit(Number.isFinite(code) ? code : 0)
+  }
+
+  if (bodyStdin && stdinMode === 'ignore') {
+    // Never read the body and never acknowledge delivery: the caller must
+    // classify this as unknown and the ledger stays free of a body.
+    rejectDuplicate()
+    ledger()
+    trace('exit', { reason: 'stdin-ignored', code: 0 })
+    process.exit(0)
+  }
+
+  const stdin = bodyStdin ? await readStdinToEnd() : undefined
+
+  // A second attempt with the same key is a duplicate: the first send is
+  // already accepted, so this must not append a second ledger row.
+  rejectDuplicate()
+  ledger(stdin !== undefined ? { stdin } : {})
+
   const mode = process.env.FAKE_DWS_SEND_RESULT ?? 'sent'
+  if (mode === 'no-receipt') {
+    // Exit 0 without any receipt: delivery cannot be proven.
+    trace('exit', { reason: 'no-receipt', code: 0 })
+    process.exit(0)
+  }
   if (mode === 'unknown') {
     // Simulate a send whose receipt never arrives; the caller must time out and
     // report `unknown`, never a retryable failure.

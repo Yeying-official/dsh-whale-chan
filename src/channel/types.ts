@@ -154,7 +154,9 @@ export interface CommandRunner {
   run(args: readonly string[], options?: CommandRunOptions): Promise<CommandResult>
   /**
    * Optional so existing test doubles that only implement `run` stay valid;
-   * the production runner from `createRunner` always provides this.
+   * the production runner from `createRunner` always provides this. Callers
+   * that need stdin must check that this method exists and fail closed; they
+   * must never fall back to `run` or pass the body through argv.
    */
   runWithInput?(args: readonly string[], options: CommandRunWithInputOptions): Promise<CommandResult>
 }

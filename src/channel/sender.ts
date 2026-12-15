@@ -34,6 +34,12 @@ export interface SenderIo {
   readonly timeoutMs?: number
 }
 
+/** One indivisible text send: the argv (never the body) and the exact stdin payload. */
+export interface SendRequest {
+  readonly args: readonly string[]
+  readonly stdin: string
+}
+
 /** Phrases that prove the conversation is unusable, which is not a retryable failure. */
 const GONE_MARKERS = [
   /not\s+found/i,
@@ -228,13 +234,14 @@ export function classifySendOutcome(result: CommandResult): SendDetail {
 }
 
 /**
- * Build the `+messages-send` argument array.
+ * Build one `+messages-send` request: argv plus the exact stdin body.
  *
- * Every value is one argv element; nothing is concatenated into a shell string.
- * The markdown body is passed after the target flags so a body that starts with
- * `-` is still a value of `--markdown`.
+ * The body never enters argv. Windows npm shims (`dws.cmd`) truncate multiline
+ * arguments, so the text travels verbatim over stdin while only `--body-stdin
+ * --markdown -` appears on the command line. The two fields are returned
+ * together so no caller can pair one send's argv with another send's body.
  */
-export function buildSendArgs(outbound: Outbound, settings: Settings): string[] {
+export function buildSendRequest(outbound: Outbound, settings: Settings): SendRequest {
   const key = outbound.idempotencyKey.trim()
   if (key === '') throw new ChannelError('invalid-outbound', 'outbound message has no idempotency key')
   if (outbound.text.trim() === '') throw new ChannelError('invalid-outbound', 'outbound message has no text')
@@ -267,28 +274,40 @@ export function buildSendArgs(outbound: Outbound, settings: Settings): string[] 
     args.push('--chat-id', conversationId)
   }
 
-  args.push('--markdown', outbound.text)
-  return withProfile(args, settings)
+  args.push('--body-stdin', '--markdown', '-')
+  return { args: withProfile(args, settings), stdin: outbound.text }
 }
 
 /**
  * Send one queued outbound message.
  *
  * A message without an idempotency key is refused before spawning: without the
- * key there is no way to prove that a retry is safe.
+ * key there is no way to prove that a retry is safe. Delivery requires a runner
+ * with stdin support; a runner that only implements `run` fails closed before
+ * spawning and is never given the body through argv.
  */
 export async function sendDetailed(outbound: Outbound, settings: Settings, io: SenderIo = {}): Promise<SendDetail> {
-  let args: string[]
+  let request: SendRequest
   try {
-    args = buildSendArgs(outbound, settings)
+    request = buildSendRequest(outbound, settings)
   } catch (error) {
     return { result: 'failed', error: describeError(error) }
   }
 
   const runner = io.runner ?? createRunner({ command: settings.dws.binaryPath })
+  const runWithInput = runner.runWithInput
+  if (typeof runWithInput !== 'function') {
+    return {
+      result: 'failed',
+      error: 'dws runner does not support stdin delivery (runWithInput is missing); the message was not sent',
+    }
+  }
   let result: CommandResult
   try {
-    result = await runner.run(args, { timeoutMs: io.timeoutMs ?? 30_000 })
+    result = await runWithInput.call(runner, request.args, {
+      timeoutMs: io.timeoutMs ?? 30_000,
+      stdin: request.stdin,
+    })
   } catch (error) {
     return { result: 'failed', error: describeError(error) }
   }

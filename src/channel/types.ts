@@ -131,9 +131,32 @@ export interface CommandResult {
   readonly error?: string
 }
 
+/** Per-invocation options shared by one-shot commands. */
+export interface CommandRunOptions {
+  readonly timeoutMs?: number
+  /** Directory the child runs in; defaults to the runner's configured cwd. */
+  readonly cwd?: string
+}
+
+/** Options for a one-shot command whose input travels on stdin. */
+export interface CommandRunWithInputOptions extends CommandRunOptions {
+  /**
+   * Raw UTF-8 text delivered to the child's stdin through EOF.
+   *
+   * It is never trimmed and no newline is added or removed, so the caller owns
+   * the exact payload. An empty string still opens stdin and closes it at once.
+   */
+  readonly stdin: string
+}
+
 /** Runs one dws command with an argument array; the only seam tests replace. */
 export interface CommandRunner {
-  run(args: readonly string[], options?: { timeoutMs?: number; cwd?: string }): Promise<CommandResult>
+  run(args: readonly string[], options?: CommandRunOptions): Promise<CommandResult>
+  /**
+   * Optional so existing test doubles that only implement `run` stay valid;
+   * the production runner from `createRunner` always provides this.
+   */
+  runWithInput?(args: readonly string[], options: CommandRunWithInputOptions): Promise<CommandResult>
 }
 
 /**

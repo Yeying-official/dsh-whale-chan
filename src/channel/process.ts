@@ -4,7 +4,8 @@
  * Two shapes:
  *
  * - `runOnce` performs one bounded, non-interactive invocation (version, auth
- *   status, discovery, `--dry-run`, one send) and returns its exit status.
+ *   status, discovery, `--dry-run`, one send) and returns its exit status. A
+ *   caller may hand a text body to the child on stdin instead of argv.
  * - `DwsProcess` owns one long-lived `event consume` subscription, splits its
  *   NDJSON stdout into lines and stops it without ever sending `SIGKILL`.
  *
@@ -16,7 +17,7 @@ import crossSpawn from 'cross-spawn'
 import { resolveDwsCommand } from './command.ts'
 import { ChannelError } from './errors.ts'
 import { describeError, truncate } from './log.ts'
-import type { CommandResult, CommandRunner } from './types.ts'
+import type { CommandResult, CommandRunner, CommandRunOptions, CommandRunWithInputOptions } from './types.ts'
 
 /** The spawn seam; tests may inject their own, production uses cross-spawn. */
 export type SpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess
@@ -82,17 +83,31 @@ export function createLineSplitter(onLine: (line: string) => void): {
   }
 }
 
-export interface RunOnceOptions {
+export interface RunOnceOptions extends CommandRunOptions {
   readonly command: string
   readonly baseArgs?: readonly string[]
   readonly args: readonly string[]
   readonly env?: NodeJS.ProcessEnv
-  readonly cwd?: string
-  readonly timeoutMs?: number
+  /**
+   * Raw UTF-8 text delivered to stdin through EOF. Omitted (`undefined`) keeps
+   * stdin ignored; an empty string still opens and immediately closes the pipe.
+   */
+  readonly stdin?: string
   /** How long to wait for the child to exit after the timeout `SIGTERM`. */
   readonly graceMs?: number
   readonly maxOutputBytes?: number
   readonly spawn?: SpawnFn
+}
+
+/**
+ * A custom stream's `end()` may return a thenable instead of the stream.
+ * Its rejection must not surface as an unhandled rejection or become a
+ * command error; the child's exit event still owns the result.
+ */
+function ignoreThenableRejection(value: unknown): void {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return
+  if (typeof (value as { then?: unknown }).then !== 'function') return
+  void Promise.resolve(value as PromiseLike<unknown>).catch(() => undefined)
 }
 
 /**
@@ -111,12 +126,13 @@ export function runOnce(options: RunOnceOptions): Promise<CommandResult> {
   const settleGraceMs = options.graceMs ?? 2_000
   const maxOutput = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES
   const args = [...(options.baseArgs ?? []), ...options.args]
+  const stdin = options.stdin
 
   return new Promise<CommandResult>((resolve) => {
     let child: ChildProcess
     try {
       child = spawnImpl(command, args, {
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [stdin !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         windowsHide: true,
         env: options.env,
         cwd: options.cwd,
@@ -133,11 +149,33 @@ export function runOnce(options: RunOnceOptions): Promise<CommandResult> {
     let spawnError: string | undefined
     let graceTimer: NodeJS.Timeout | undefined
 
+    // Without input stdin stays ignored, so do not touch a pipe the caller did
+    // not ask for (and a stub child may still expose).
+    const input = stdin !== undefined ? child.stdin : null
+    // Keep this listener attached for the whole lifetime. A child that exits
+    // before reading every byte makes the pipe fail with EPIPE, and a late
+    // write error after `close` must never become an uncaught exception.
+    // Input failures are deliberately not reported in `result.error`: the
+    // request may already have reached the service, so the exit status and
+    // output decide the outcome.
+    const ignoreInputError = (): void => undefined
+    input?.on('error', ignoreInputError)
+
+    const destroyInput = (): void => {
+      if (!input || input.destroyed) return
+      try {
+        input.destroy()
+      } catch {
+        // The pipe may already be closed; `close` still settles the promise.
+      }
+    }
+
     const settle = (code: number | null, signal: string | null): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       if (graceTimer) clearTimeout(graceTimer)
+      destroyInput()
       resolve({
         code,
         signal,
@@ -150,6 +188,9 @@ export function runOnce(options: RunOnceOptions): Promise<CommandResult> {
 
     const timer = setTimeout(() => {
       timedOut = true
+      // Cancel buffered writes: a child that never reads stdin must not keep
+      // the pipe (or the host's write queue) alive past the timeout.
+      destroyInput()
       try {
         child.kill('SIGTERM')
       } catch {
@@ -179,6 +220,19 @@ export function runOnce(options: RunOnceOptions): Promise<CommandResult> {
     child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {
       settle(code, signal)
     })
+
+    if (stdin !== undefined) {
+      try {
+        // `end` queues the whole string and feeds it to the pipe as the child
+        // drains it, so Node's Writable handles buffering and partial writes.
+        // No newline is appended or removed and nothing is trimmed.
+        const returned: unknown = input?.end(stdin, 'utf8')
+        ignoreThenableRejection(returned)
+      } catch {
+        // A destroyed or already-ended pipe must not reject or fabricate a
+        // spawn failure; the exit event owns the result.
+      }
+    }
   })
 }
 
@@ -197,7 +251,7 @@ export function createRunner(options: {
   readonly timeoutMs?: number
 }): CommandRunner {
   return {
-    run: (args, runOptions) =>
+    run: (args: readonly string[], runOptions?: CommandRunOptions) =>
       runOnce({
         command: options.command,
         baseArgs: options.baseArgs,
@@ -208,6 +262,17 @@ export function createRunner(options: {
         cwd: runOptions?.cwd ?? options.cwd,
         spawn: options.spawn,
         timeoutMs: runOptions?.timeoutMs ?? options.timeoutMs,
+      }),
+    runWithInput: (args: readonly string[], runOptions: CommandRunWithInputOptions) =>
+      runOnce({
+        command: options.command,
+        baseArgs: options.baseArgs,
+        args,
+        env: options.env,
+        cwd: runOptions.cwd ?? options.cwd,
+        spawn: options.spawn,
+        timeoutMs: runOptions.timeoutMs ?? options.timeoutMs,
+        stdin: runOptions.stdin,
       }),
   }
 }

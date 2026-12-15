@@ -3,8 +3,8 @@
 - 分支：`fix/ws21-dws-body-stdin`（worktree 目录 `dsh-dd38669f-2b5e`）
 - 基线：`609f7df`（v0.10.0 之后的文档收尾）
 - 实现：`b8cd762`（S1：`fix(channel): support stdin for one-shot commands`，3 文件）→ `0d48439`（S2：`fix(channel): send text bodies through stdin`，8 文件）
-- 版本准备：`0.10.0` → `0.10.1`（分支版本；**未合并、未打 tag、未发布到 npm**；PR 待审核合并）
-- 状态：实现、文档与自动化门禁完成；真实 CLI 只做了**非发送** dry-run；真实钉钉送达/渲染、真实文件发送、真实订阅与设置修改未做
+- 版本与合并：`0.10.0` → `0.10.1`；已通过 PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）以 merge commit `8ab09072396ac01e18016d820f800ee10c380179`（`chore(merge): ws21 stdin body delivery`，parents `609f7df` + `84b4071`）合并到 `main` 并同步 `origin/main`；**尚未打 `v0.10.1` tag、未发布 npm**。来源分支 `fix/ws21-dws-body-stdin`（worktree 目录 `dsh-dd38669f-2b5e`）仍保留未删除；合并坐标回填提交见 git log
+- 状态：实现、文档与自动化门禁完成，并通过 PR #2 合并；**合并不等同真机送达验收**。真实 CLI 只做了**非发送** dry-run；真实钉钉送达/渲染、真实文件发送、真实订阅与设置修改未做
 - 关联：[009 DWS 协议](../009-dws-protocol.md)、[007 架构](../007-architecture.md)、[013 安全基线](../013-security.md)、[WS21 测试报告](../test-reports/WS21.md)、[WS2 设计](WS2-dws.md)（历史）
 
 ## 1. 问题与根因

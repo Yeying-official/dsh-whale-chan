@@ -1,6 +1,6 @@
 # 010 设计摘要
 
-> 当前状态：本文是 WS0 冻结的设计基线。实现状态以 [007 架构](007-architecture.md) 与 [005 面板](005-panel.md) 为准；WS0–WS21 实现完成，当前**分支版本** `0.10.1`（2026-12-15，**未合并、未打 tag、未发布 npm**；v0.10.0 已于 2026-12-14 合并并本地打 tag `v0.10.0`）。Windows 真机 T0–T4 与工作区复验在 v0.2.0 完成；v0.3.0 的人设默认/预设与 v0.4.0 的会话归档/工作区恢复由自动化测试覆盖，v0.4.0 另做了一次定向真机验活（归档 → 下一条消息）；v0.5.0 的订阅/单聊修复、v0.6.0 的回复预算/重试与 v0.8.0 的自聊单/审批模式只有自动化测试，未真机验收；v0.7.0 的本地知识库 MCP 有自动化测试与一次针对真实 OntoRAG 的定向验活，但未做 in-DSH 桌面端复核；v0.9.0 的任务成果外发只有单元/集成测试与 fake `dws` 证据，真实文件发送未验证；v0.10.0 做 DSH `0.3.0-rc.1` 的宿主契约适配，已在该版本上完成装载/启用/面板验活，但真实钉钉收发与任务执行未验证；v0.10.1 只改文本回复的传输方式——正文经 stdin 而非 argv 传给 `dws`（修复 Windows npm `dws.cmd` 截断多行正文却回执成功的缺陷），有自动化测试、Windows `.cmd` 包装对照与真实 v1.0.71/v1.0.72 非发送 dry-run 证据，**真实送达/渲染、旧版 v1.0.66 的 stdin 支持、真实 profile 组合与 macOS/Linux 未验证**。归档/恢复、订阅健康、知识库、成果投递与正文 stdin 都不改变 DSH 兼容声明；**v0.10.0 是唯一一次改动**——`engines.dsh` 变为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，`dsh.compatibility` 同时标记两个版本，schema 仍为 2。
+> 当前状态：本文是 WS0 冻结的设计基线。实现状态以 [007 架构](007-architecture.md) 与 [005 面板](005-panel.md) 为准；WS0–WS21 实现完成，当前版本 `0.10.1`（2026-12-15，已通过 PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）合并到 `main`，**未打 tag、未发布 npm**；v0.10.0 已于 2026-12-14 合并并本地打 tag `v0.10.0`）。Windows 真机 T0–T4 与工作区复验在 v0.2.0 完成；v0.3.0 的人设默认/预设与 v0.4.0 的会话归档/工作区恢复由自动化测试覆盖，v0.4.0 另做了一次定向真机验活（归档 → 下一条消息）；v0.5.0 的订阅/单聊修复、v0.6.0 的回复预算/重试与 v0.8.0 的自聊单/审批模式只有自动化测试，未真机验收；v0.7.0 的本地知识库 MCP 有自动化测试与一次针对真实 OntoRAG 的定向验活，但未做 in-DSH 桌面端复核；v0.9.0 的任务成果外发只有单元/集成测试与 fake `dws` 证据，真实文件发送未验证；v0.10.0 做 DSH `0.3.0-rc.1` 的宿主契约适配，已在该版本上完成装载/启用/面板验活，但真实钉钉收发与任务执行未验证；v0.10.1 只改文本回复的传输方式——正文经 stdin 而非 argv 传给 `dws`（修复 Windows npm `dws.cmd` 截断多行正文却回执成功的缺陷），有自动化测试、Windows `.cmd` 包装对照与真实 v1.0.71/v1.0.72 非发送 dry-run 证据，**真实送达/渲染、旧版 v1.0.66 的 stdin 支持、真实 profile 组合与 macOS/Linux 未验证**。归档/恢复、订阅健康、知识库、成果投递与正文 stdin 都不改变 DSH 兼容声明；**v0.10.0 是唯一一次改动**——`engines.dsh` 变为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，`dsh.compatibility` 同时标记两个版本，schema 仍为 2。
 
 ## 1. 产品目标
 
@@ -167,7 +167,7 @@ v0.8.0 起，目标行可以显式选择 `auto-approve` / `auto-reject`（默认
 
 ## 10. 版本、PR 与文档同步
 
-- 包版本遵循 SemVer；当前**分支版本**为 `0.10.1`（未合并、未打 tag；v0.10.0 为上一已合并本地 tag），管理 API 24 条、设置 64 字段 / 11 block、schema 2、面板 8 页签，兼容的 DSH 版本写入 `engines.dsh` 与 `dsh.compatibility.dshReleases`（归档/恢复、订阅健康、本地知识库、自聊单、审批模式、任务成果投递与正文 stdin 都不改变该声明；v0.10.0 为接受 DSH `0.3.0-rc.1` 而首次改动，改为 `^0.2.1-rc.5 || ^0.3.0-rc.1` 并同时标记两个版本）。v0.10.1 的取舍与证据见 [WS21 PR](pr/WS21-dws-body-stdin.md) 与 [WS21 报告](test-reports/WS21.md)。
+- 包版本遵循 SemVer；当前版本为 `0.10.1`（已通过 PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）合并到 `main`、未打 tag；v0.10.0 为上一已合并本地 tag），管理 API 24 条、设置 64 字段 / 11 block、schema 2、面板 8 页签，兼容的 DSH 版本写入 `engines.dsh` 与 `dsh.compatibility.dshReleases`（归档/恢复、订阅健康、本地知识库、自聊单、审批模式、任务成果投递与正文 stdin 都不改变该声明；v0.10.0 为接受 DSH `0.3.0-rc.1` 而首次改动，改为 `^0.2.1-rc.5 || ^0.3.0-rc.1` 并同时标记两个版本）。v0.10.1 的取舍与证据见 [WS21 PR](pr/WS21-dws-body-stdin.md) 与 [WS21 报告](test-reports/WS21.md)。
 - 分支使用 `feat/...`，提交遵循 Conventional Commits；PR 模板要求目标、方案、影响面、测试证据、风险和文档同步。
 - 任何共享合约变化必须同步：`settings.ts`、`fields.ts`、`api.ts`、`models.ts`、locale、`docs/011-settings-contract.md` 和契约测试。
 - 合并前必须有 `pnpm check`、`node scripts/check-pack.mjs` 和干净工作区；合并与安装到 profile 由人工执行，不由实现代理自动完成。

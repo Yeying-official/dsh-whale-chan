@@ -4,7 +4,7 @@
 
 ## [0.10.1] - 2026-12-15
 
-**修复 Windows 上多行回复被静默截断（WS21）**。普通回复与任务完成回帖原先都把 Markdown 正文作为 `--markdown <正文>` 的一个 argv 参数交给 `dws`；在 Windows 上经 npm 的 `dws.cmd` 批处理包装时，含换行的参数被截到首行，而子进程仍 exit 0 并返回 `delivered` 回执，上层因此误以为完整送达。本版让文本正文改走子进程 stdin：一次性命令接缝 `runWithInput` 把 UTF-8 原文原样写入并关闭 stdin，发送请求 `buildSendRequest` 返回不可拆分的 `{ args, stdin }`，argv 固定为 `… --yes <target> --body-stdin --markdown - [--profile <name>]`，不再承载正文。旧 `buildSendArgs` 与 argv 正文发送立即退役，**没有**单行特例、自动回退或配置开关；文件发送与无正文路径未改。**没有任何 schema、管理 API、设置、locale 或面板变化**：`state.db` schema 仍 **2**、管理 API 仍 **24 条**、设置仍 **64 字段 / 11 block**、面板仍 **8 个页签**、`engines.dsh` 与 `dsh.compatibility` 不变；`npm pack` 仍 **16 个 artifacts**（icon 711 bytes）。全量 **75 files（74 passed + 1 skipped）/ 1219 passed / 3 skipped**（较 v0.10.0 增加 `tests/channel-send-stdin.spec.ts` 的 20 条与既有通道 spec 的 19 条）。**本版为分支版本准备 `0.10.1`：尚未合并、未打 tag、未发布 npm。** 自动化测试、Windows `.cmd` 包装对照与真实 `dws` v1.0.71 `.exe` / v1.0.72 `.cmd` 的非发送 dry-run 已通过；**真实钉钉送达、服务端渲染、真实文件发送、旧版 `dws` 1.0.66 的 stdin 支持与 macOS/Linux 均未验证**。详见 [WS21 设计](docs/pr/WS21-dws-body-stdin.md) 与 [WS21 测试报告](docs/test-reports/WS21.md)。
+**修复 Windows 上多行回复被静默截断（WS21）**。普通回复与任务完成回帖原先都把 Markdown 正文作为 `--markdown <正文>` 的一个 argv 参数交给 `dws`；在 Windows 上经 npm 的 `dws.cmd` 批处理包装时，含换行的参数被截到首行，而子进程仍 exit 0 并返回 `delivered` 回执，上层因此误以为完整送达。本版让文本正文改走子进程 stdin：一次性命令接缝 `runWithInput` 把 UTF-8 原文原样写入并关闭 stdin，发送请求 `buildSendRequest` 返回不可拆分的 `{ args, stdin }`，argv 固定为 `… --yes <target> --body-stdin --markdown - [--profile <name>]`，不再承载正文。旧 `buildSendArgs` 与 argv 正文发送立即退役，**没有**单行特例、自动回退或配置开关；文件发送与无正文路径未改。**没有任何 schema、管理 API、设置、locale 或面板变化**：`state.db` schema 仍 **2**、管理 API 仍 **24 条**、设置仍 **64 字段 / 11 block**、面板仍 **8 个页签**、`engines.dsh` 与 `dsh.compatibility` 不变；`npm pack` 仍 **16 个 artifacts**（icon 711 bytes）。全量 **75 files（74 passed + 1 skipped）/ 1219 passed / 3 skipped**（较 v0.10.0 增加 `tests/channel-send-stdin.spec.ts` 的 20 条与既有通道 spec 的 19 条）。**本版 `0.10.1` 已通过 PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）以 merge commit `8ab09072396ac01e18016d820f800ee10c380179`（`chore(merge): ws21 stdin body delivery`，parents `609f7df` + `84b4071`）合并到 `main` 并同步 `origin/main`；尚未打 `v0.10.1` tag、未发布 npm。** 自动化测试、Windows `.cmd` 包装对照与真实 `dws` v1.0.71 `.exe` / v1.0.72 `.cmd` 的非发送 dry-run 已通过；**真实钉钉送达、服务端渲染、真实文件发送、旧版 `dws` 1.0.66 的 stdin 支持与 macOS/Linux 均未验证**。详见 [WS21 设计](docs/pr/WS21-dws-body-stdin.md) 与 [WS21 测试报告](docs/test-reports/WS21.md)。
 
 ### Fixed
 
@@ -36,7 +36,7 @@
 - **未真实送达/渲染**：没有获得授权的真实会话发送；真实钉钉是否完整接收并正确渲染长正文、服务端上限与拒绝行为未验证。测试用 >128 KiB 且 <256 KiB 正文；通用 process 测试约 650 KiB 只验证流语义，不冒充实 `dws` 容量承诺。
 - **未验证旧版与其它平台**：`dws` v1.0.66 的 stdin 支持未知；v1.0.71/v1.0.72 仅真实 help + dry-run；macOS/Linux 未运行。真实 profile 组合只在 fake 中覆盖。
 - **文件发送未改也未重新验证**：WS19 的真实文件发送仍未验证；本版无订阅、任务执行或 UI 行为变更。
-- **发布状态**：版本 `0.10.1` 仅存在于分支/PR，尚未合并到 `main`、未打 tag、未发布 npm。门禁为该分支实跑结果，合并后需由协调者重跑干净门禁并记录最终坐标。
+- **发布状态**：`0.10.1` 已通过 PR #2（https://github.com/Yeying-official/dsh-whale-chan/pull/2）以 merge commit `8ab09072396ac01e18016d820f800ee10c380179`（`chore(merge): ws21 stdin body delivery`，parents `609f7df` + `84b4071`）合并到 `main` 并同步 `origin/main`；**尚未打 `v0.10.1` tag、未发布 npm**。合并前提交后最终独立复核（`a3a8f63`）通过：`pnpm check` 25.14s / 75 files（74 passed + 1 skipped）/ 1219 passed + 3 skipped，聚焦 7 files / 108 passed（6.19s），`format:check`、`pack:check`、`docs/011` 零 diff、工作树干净；合入后主检出的重建与门禁由合并后独立重建任务执行并回填。见 [WS21 测试报告](docs/test-reports/WS21.md) §4.4。
 
 ## [0.10.0] - 2026-12-14
 

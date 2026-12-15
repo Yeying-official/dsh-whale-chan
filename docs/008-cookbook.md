@@ -8,7 +8,7 @@
 - pnpm 11.4.0（`packageManager` 固定；`pnpm install --frozen-lockfile` 必须可复现）。
 - Windows 10/11 为当前验证平台；macOS/Linux 未验证，见 [兼容矩阵](compatibility.md)。
 - DSH 包固定在 `0.3.0-rc.1`（devDeps），peer 声明为 `^0.2.1-rc.5 || ^0.3.0-rc.1`；`engines.dsh` 用同一双区间。**不要在未评估 `engines.dsh` 的情况下自行升级**——0.3.0 的 `DshManifest` 已不读 `dsh.compatibility`，真正的门禁只剩 `engines.dsh`。
-- 当前分支版本（v0.10.1，WS21，未合并）的全量门禁：**75 个测试文件（74 passed + 1 skipped）/ 1219 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。v0.10.0 的历史门禁为 74 files / 1180 passed / 3 skipped；本次增量是 `tests/channel-send-stdin.spec.ts`（20 条）与既有通道 spec（19 条），见 [WS21 报告](test-reports/WS21.md)。
+- 当前版本（v0.10.1，WS21，已合并到 `main`、未打 tag）的全量门禁：**75 个测试文件（74 passed + 1 skipped）/ 1219 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。v0.10.0 的历史门禁为 74 files / 1180 passed / 3 skipped；本次增量是 `tests/channel-send-stdin.spec.ts`（20 条）与既有通道 spec（19 条），见 [WS21 报告](test-reports/WS21.md)。
 
 ## 2. 常用命令
 

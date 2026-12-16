@@ -161,24 +161,26 @@ function legacyTargetRow(rows: readonly TargetRow[], lookup: TargetLookup): Targ
  * - A `messageKind === 'at-me'` event keeps the historical rule: the first
  *   at-me row (no enabled filter), else the conversation's group row, else the
  *   creator row.
- * - A group message in full context (`all` active or delivered by `@all`):
- *   when it is addressed and an **enabled** at-me row exists, that row wins for
- *   every source (all-group, explicit group or at-me) so the three streams
- *   resolve identically. A disabled at-me row never overrides and never yields
- *   `target_disabled` here. Otherwise the conversation's explicit group row
- *   wins, else the `all` row (possibly disabled, so the gate reports
- *   `target_disabled`, or absent, so it reports `target_missing`).
- * - A dm in full context: the creator-bound explicit dm row, else the first
- *   explicit dm row whose id (without an optional `open:` prefix) equals the
- *   peer in the thread key, the sender's userId or the sender's open id, else
- *   the `all` row. The all-dm residual case of a bare-userId row with an
- *   open-id-only first message cannot be proven here and safely falls to `all`.
- * - Outside full context (no enabled all row, or an old three-field lookup)
- *   the historical rule is byte-for-byte unchanged.
- *
- * Rows selected by the full-context branches are not skipped for being
- * disabled, except the at-me override above: the gate turns a disabled
- * governed row into `target_disabled`, exactly as it always has.
+ * - While the `all` row is **active** (`allActive === true`), only **enabled**
+ *   explicit rows can override it; a disabled explicit row is ignored so the
+ *   `all` row takes over (disabling an old target no longer blocks coverage):
+ *   - group: when addressed and an enabled at-me row exists, that row wins for
+ *     every source (all-group, explicit group or at-me) so the streams resolve
+ *     identically. Otherwise the conversation's first **enabled** explicit group
+ *     row wins, else the `all` row. A disabled at-me/group row never overrides
+ *     and never yields `target_disabled` in this state.
+ *   - dm: the creator-bound explicit dm row only when **enabled**, else the first
+ *     **enabled** explicit dm row whose id (without an optional `open:` prefix)
+ *     equals the peer in the thread key, the sender's userId or the sender's
+ *     open id, else the `all` row. The all-dm residual case of a bare-userId row
+ *     with an open-id-only first message cannot be proven here and safely falls
+ *     to `all`.
+ * - When `allActive === false` (all row absent or disabled) the historical rule
+ *   is preserved exactly, including for a persisted `@all` source: explicit rows
+ *   win regardless of `enabled` (a disabled governed row yields
+ *   `target_disabled`), enabled at-me still overrides addressed messages in
+ *   full context, and the `all` row (disabled, or absent) is the fallback. An
+ *   old three-field lookup outside full context is untouched.
  */
 export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetRow | undefined {
   const rows = settings.targets.rows
@@ -189,6 +191,10 @@ export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetR
   const sourceTargetId = lookup.sourceTargetId ?? lookup.targetId
   const fromAll = sourceTargetId === ALL_TARGET_ID
 
+  // While the all row is active only enabled explicit rows may override it.
+  // With all inactive this predicate is always true, preserving the old path.
+  const overridesAll = (row: TargetRow): boolean => !allActive || row.enabled === true
+
   if (lookup.messageKind === 'group') {
     const fullContext = allActive || fromAll
     if (lookup.addressed === true && fullContext) {
@@ -198,7 +204,9 @@ export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetR
     if (lookup.threadKey.startsWith('group:')) {
       const conversationId = lookup.threadKey.slice('group:'.length).trim()
       if (conversationId !== '') {
-        const byConversation = rows.find((row) => row.kind === 'group' && row.id.trim() === conversationId)
+        const byConversation = rows.find(
+          (row) => row.kind === 'group' && row.id.trim() === conversationId && overridesAll(row),
+        )
         if (byConversation !== undefined) return byConversation
       }
     }
@@ -211,8 +219,9 @@ export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetR
     // a. The thread was created by an explicit dm row: keep that binding.
     // The lookup is restricted to dm rows: an earlier non-dm row that happens
     // to share the id (for example an at-me marker row with id === targetId)
-    // must not mask the dm row this thread is bound to.
-    const bound = rows.find((row) => row.id === lookup.targetId && row.kind === 'dm')
+    // must not mask the dm row this thread is bound to. While all is active a
+    // disabled bound row no longer holds the thread; the all row takes over.
+    const bound = rows.find((row) => row.id === lookup.targetId && row.kind === 'dm' && overridesAll(row))
     if (bound !== undefined) return bound
     // b. First explicit dm row in settings order whose id proves this peer.
     const peer = lookup.threadKey.startsWith('dm:') ? lookup.threadKey.slice('dm:'.length).trim() : ''
@@ -223,7 +232,7 @@ export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetR
     )
     if (identities.size > 0) {
       const matched = rows.find((row) => {
-        if (row.kind !== 'dm') return false
+        if (row.kind !== 'dm' || !overridesAll(row)) return false
         const id = row.id.trim()
         if (id.length === 0) return false
         const bare = id.startsWith('open:') ? id.slice('open:'.length).trim() : id

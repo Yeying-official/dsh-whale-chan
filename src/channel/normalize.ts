@@ -286,12 +286,13 @@ export function normalizeEvent(raw: unknown, context: NormalizeContext): Normali
   const conversationId = conversationField ?? (conversationType === 'direct' ? senderUserId : undefined)
   if (!conversationId) return { skip: 'malformed', detail: 'missing-conversation' }
 
-  // The owner may legitimately use the assistant from their own account: the
-  // self dm row (a `dm` target whose id is the owner's own userId) is the only
-  // conversation whose inbound messages are the intended input. Every other
-  // target keeps the anti-loop self filter. Only the bare userId form can be
-  // recognized here; an `open:<openDingTalkId>` dm id must keep filtering,
-  // because the channel never learns the owner's open id.
+  // The owner may legitimately use the assistant from their own account: a
+  // self dm row (a `dm` target whose id is the owner's own userId) is a
+  // conversation whose inbound messages are the intended input, and WS22's
+  // full one-to-one stream (`all` target on the `dm` delivery kind) inherits
+  // that self-chat allowance. The full group stream, every other explicit
+  // target and an `open:<openDingTalkId>` dm id keep the anti-loop self filter
+  // (the channel never learns the owner's open id from the explicit row).
   const selfConversation =
     context.target.kind === 'dm' &&
     context.ownerUserId.trim() !== '' &&
@@ -303,7 +304,8 @@ export function normalizeEvent(raw: unknown, context: NormalizeContext): Normali
     context.ownerUserId !== '' && (senderUserId === context.ownerUserId || senderOpenId === context.ownerUserId)
   const ownerNick = context.ownerNick?.trim()
   const selfByNick = ownerNick !== undefined && ownerNick !== '' && senderNick === ownerNick
-  if (!selfConversation && (selfById || selfByNick)) return { skip: 'self', detail: 'sender-is-owner' }
+  const selfAccepted = selfConversation || (isAll && deliveryKind === 'dm')
+  if (!selfAccepted && (selfById || selfByNick)) return { skip: 'self', detail: 'sender-is-owner' }
 
   const rawText = readText(search(raw, TEXT_FIELDS))
   const text = rawText ?? ''

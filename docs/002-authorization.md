@@ -1,6 +1,6 @@
 # 002 授权与回复策略
 
-> 当前状态：WS3 已实现回复策略（`src/brain/policy.ts`、`rate-limit.ts`、`loop-guard.ts`）；WS15 让目标行的 `mentionOnly` 真正参与判定，并按消息来源解析目标行（见 §6.1）；WS18 新增目标级审批模式（§7.1）与自聊单通道例外（§5.1）。
+> 当前状态：WS3 已实现回复策略（`src/brain/policy.ts`、`rate-limit.ts`、`loop-guard.ts`）；WS15 让目标行的 `mentionOnly` 真正参与判定，并按消息来源解析目标行（见 §6.1）；WS18 新增目标级审批模式（§7.1）与自聊单通道例外（§5.1）；**WS22（v0.11.0）新增 `all` 全部会话目标（§11）：一行逻辑目标覆盖所有新消息，仍沿用本表与目标级策略，只是“哪一行治理这条消息”的解析在 §6.1 基础上扩展；分类前早停只在治理行是已启用的 `all` 行且群消息未 @ 时发生。**
 > 本文说明“一条消息什么时候可以被回复、以什么方式回复”，以及为什么它**不授予**任何
 > 任务执行权。任务批准见 [003 执行](003-execution.md)，发送与 AI 角标见
 > [010 设计摘要](010-design.md) §2。
@@ -113,7 +113,7 @@
   （既不会放行，也不会拦截）。
 - 群聊默认必须 @（`requireMentionInGroups`）；`at-me` 目标由通道保证 `addressed`。
 - **目标行「仅 @」（`mentionOnly`）从 WS15 起真正生效**，与全局 `reply.requireMentionInGroups` 是**或**关系：`target.mentionOnly || settings.reply.requireMentionInGroups` 任一为真，群消息就必须 `addressed`，否则第 8 条判 `not_addressed`。两个开关都只能收紧、不能放宽对方——关掉全局开关不会让某个 `mentionOnly=true` 的群开始回全部消息。
-- `at-me` 与 `dm` 恒视为已定向，`mentionOnly` 对它们无效：`at-me` 订阅本身就只投 @ 消息，单聊没有“群里@”的概念。面板对非 `group` 行禁用该开关并给出提示，避免留下“开关存在但不生效”的误解。
+- `at-me` 与 `dm` 恒视为已定向，`mentionOnly` 对它们无效：`at-me` 订阅本身就只投 @ 消息，单聊没有“群里@”的概念。面板对 `at-me`/`dm` 行禁用该开关并给出提示，避免留下“开关存在但不生效”的误解；WS22 起 `all` 行的 `mentionOnly` 同样可编辑，它只约束全量群聊流（单聊在任何目标下都没有“群里@”的概念，恒视为已定向）。
 - 广播（公告、群发）默认忽略；`ignoreBroadcast = false` 时才处理。
 
 ### 6.1 目标行的解析顺序（WS15）
@@ -128,6 +128,8 @@
 为什么需要这个顺序：同一个群可以被 `at-me` 与 `group` 同时订阅，两条事件流最终都落成同一个 `group:<cid>` 线程。只按 `thread.targetId` 取行，结果取决于“哪条流最后写了线程”，于是普通群消息可能拿到 at-me 行的策略（例如 `mentionOnly` 与回复模式），@ 消息反过来又可能拿到群行的策略——这正是 WS15 修掉的 D6。按来源分派后，**普通消息按 `group` 行、@ 消息按 `at-me` 行**，两条流各自稳定。
 
 代价是 `at-me` 行必须存在且 `enabled`：删掉它，@ 消息会落到第 2 步的群行（或第 3 步的回退行），策略随之改变——这是可解释的行为，不是隐式兜底。
+
+> **WS22 扩展**：以上三步仍是“没有 `all` 目标参与（或普通 `at-me` 事件）”时的完整旧规则，旧用例保持不变；`all` 行存在时群 @ 与单聊的解析按 §11 的优先级执行，`findTargetRow`、`approvalModeFor`、`earlyGateForGroup` 共用同一实现。
 
 ## 7. 任务为什么默认走批准（以及目标级审批模式）
 
@@ -197,6 +199,76 @@
 - **AI 角标**由发送层固定追加，模型输出无法移除或伪造。
 - **任务权限预设、工作区、并发上限**属于执行授权，见 [003 执行](003-execution.md)。
 - **凭证、密钥、日志脱敏**见 [013 安全](013-security.md)。
+
+## 11. 全部会话目标（WS22 / v0.11.0）
+
+`targets.rows[]` 新增 `kind: 'all'` 的逻辑目标（`id` 固定 `@all`、至多一条、缺省 `replyMode='review'`、`mentionOnly=true`、`approvalMode='manual'`、`enabled=true`；旧三类行缺省 `replyMode` 仍为 `auto`）。它在通道里展开为全量群聊与全量单聊两条独立订阅；消息到达策略层时仍被归一化为具体的 `group`/`dm`，`targetId='@all'` 只是来源标记，同时线程仍保留创建者的 `targetId`。因此**不能再只看 `thread.targetId`**：同一个群可能先后被全量流、显式群行与 `at-me` 流写入。
+
+### 11.1 每个消息一份查找输入
+
+`targetLookupOf(message, thread)`（`src/brain/policy.ts`）是策略层唯一的输入构造：
+
+- `messageKind = message.kind`（`BrainMessageKind`，只可能是 `at-me`/`group`/`dm`，永不为 `all`）；
+- `threadKey = thread.key`；`targetId = thread.targetId`（创建者行/旧调用方唯一选择器）；
+- `sourceTargetId = message.sourceTargetId ?? thread.targetId`（`toBrainMessage` 把 `InboundMessage.targetId` 映射到这里：显式流是各自的行 id，全量流是 `@all`）；
+- `addressed = message.addressed`；`sender = { userId: message.senderId, openDingTalkId?: message.senderOpenDingTalkId }`（后者仅在非空时存在，供显式 `dm` 行匹配）；
+- 这两个新增字段**只**被 `targetLookupOf` 读取，不进入任何提示词、模板变量、审计或日志。旧调用方不传 `sourceTargetId` 时退回 `thread.targetId`，在没有任何 `all` 行参与时与原行为逐项等价。
+
+`gateReply`、`approvalModeFor`、`earlyGateForGroup` 全部经 `findTargetRow(settings, lookup)` 选行；`effects-chat` 在分类前算出同一个 `lookup`，早停与任务捕获的 `approvalMode` 都读它，回复闸门在 compose 里用同样的消息与线程重建同一结果。
+
+### 11.2 `findTargetRow` 的完整优先级
+
+**普通 `at-me` 事件（`messageKind==='at-me'`）保持旧规则**：第一条 `kind='at-me'` 的行（不按 `enabled` 过滤，因此禁用行会让闸门判 `target_disabled`）→ 否则 `group:<cid>` 的显式群行 → 否则 `id === targetId` 的创建行。`all` 不改变它。
+
+设 `allRow = rows.find(kind==='all')`、`allActive = allRow?.enabled===true`、`fromAll = sourceTargetId === '@all'`。
+
+**群消息（`messageKind==='group'`）**，按顺序：
+
+1. 若 `addressed === true` 且（`allActive || fromAll`）：第一条 **`kind='at-me'` 且 `enabled===true`** 的行覆盖，返回它。该覆盖对所有群 @ 来源（`@all`、显式群行、at-me 行）一致，是“全量启用且存在启用的 at-me 行时 @ 统一走 at-me 行”的实现；**disabled 的 `at-me` 行不参与覆盖、也不会在此产生 `target_disabled`**（这是设计评审的 R1 修订）。
+2. 否则若线程键是 `group:<cid>` 且存在 `kind='group'`、`id===cid` 的显式群行，返回它（不管其 `enabled`；禁用时由闸门报 `target_disabled`）。显式群行对所有来源都优先于 `all` 行。
+3. 否则若 `fromAll || allActive`，返回 `allRow`（可能 disabled → `target_disabled`；若已被删除则 `undefined` → `target_missing`）。
+4. 否则（无全量参与）退回 `id === targetId` 的旧回退行。
+
+因此：只有 `all` 行时，未 @ 的群消息治理行就是 `all`；有显式群行（即使 `mentionOnly=false`、即使 `replyMode='off'`、即使被禁用）时，普通与 @ 消息都归该群行（除第 1 步 enabled at-me 覆盖 @）；`all` 行被禁用不会让显式群行被跳过。
+
+**单聊消息（`messageKind==='dm'`）**：
+
+1. 若 `allActive || fromAll || targetId === '@all'`（进入全量上下文）：
+   1. `targetId` 绑定着一条 `kind='dm'` 的显式行（线程由显式单聊行创建/送达，且不是 `@all`）→ 返回该行（“先到者绑定”保持）。
+   2. 否则按 `rows` 顺序找第一条 `kind='dm'` 的行，其 id 去掉可选的 `open:` 前缀后等于以下任一非空标识：`threadKey` 去掉 `dm:` 的 peer、`sender.userId`、`sender.openDingTalkId` → 返回它。所以 `open:<openDingTalkId>` 在 open-id-only 的全量单聊首个事件上也能精确命中；裸 `userId` 行只有在事件里的某个标识与之相等时才命中。
+   3. 否则若 `allActive || fromAll` → 返回 `allRow`。
+   4. 否则（线程由 `@all` 创建但 `all` 行已不存在、且没有任何显式行命中）→ `undefined`（`target_missing`）。
+2. 否则（没有全量参与）→ `id === targetId` 的旧规则。
+
+**已接受的残余限制（R3，第一版不改）**：全量单聊事件只带发送者的 open id，没有 staff id。若显式覆盖行写的是裸 `userId`（如 `u-staff`），而该会话的首条消息只经全量单聊流先到，`sender.userId` 与 `peer` 都只是 open id，无法证明它就是那一行，于是按未配置会话回落到 `all` 行的兜底策略（默认 `review` 草稿）。若显式流先到，线程 `targetId` 绑定到该 `dm` 行，后续仍走它；若覆盖行写成 `open:<openDingTalkId>`，全量流先到也能在 1.2 精确命中。第一版不引入持久别名映射、不改发现存储、不猜身份——需要稳定覆盖请把显式单聊行的 id 写成 `open:<openDingTalkId>`。
+
+### 11.3 回复闸门、任务审批与早停同源
+
+- `gateReply` 用 `findTargetRow(settings, targetLookupOf(message, thread))` 选治理行，随后仍按 §2 的顺序判定：监测关闭/暂停 → 行缺失/禁用/`off` → 发送者名单 → 群 @ 要求（`target.mentionOnly || reply.requireMentionInGroups`；只有 `conversationType==='group'` 才要求 `addressed`）→ 广播 → 防环 → 静默/限速/`autoReply` → 行的 `review`。`all` 行不新增特例；`replyMode='auto'` 的 `all` 行对匹配它的 @ 群消息与单聊都自动回复，`review` 都落草稿，`off` 都拒。
+- `approvalModeFor(settings, lookup)` 是 `findTargetRow(...)?.approvalMode ?? 'manual'`，在任务**捕获时**解析并写进 `decide` payload；治理行是谁，任务就按谁的模式裁决（`all` 默认 `manual`；启用的 `at-me` 行在 @ 群消息上覆盖时，回复与任务裁决一起改用它；禁用的 `at-me` 行不改变任务裁决）。
+- **分类前早停 `earlyGateForGroup(settings, lookup)`**（`effects-chat` 在调用模型之前、消息已落库之后调用）：只有同时满足① `messageKind==='group'`；② `addressed===false`；③ 由同一个 `findTargetRow` 得到的治理行是 **`kind='all'` 且 `enabled===true`**；④ `(governed.mentionOnly || settings.reply.requireMentionInGroups)` 为真——才返回 `'not_addressed'`，effect 执行 `defer(decisionId, 'not_addressed')`，**零分类模型调用、无任务、无草稿**；消息、线程与 `deferred` 决策仍已持久化。它不按 `message.targetId` 判断来源，也不检查 `replyMode`/`approvalMode`/发送者名单。
+- 治理行是显式 `group` 行（含禁用行）、`all` 行被禁用或已删除、群 @ 消息、单聊或普通 `at-me` 事件时**都不早停**，继续走既有分类→捕获/闸门流程：禁用/`off` 由 `gateReply` 报 `target_disabled`/`target_off`，任务仍可被捕获并按治理行的 `approvalMode`（默认 `manual`）等待人工批准。分类仍可能产生消耗与待批准任务（尤其 `replyMode='off'` 的显式行、`all` 行禁用或 `mentionOnly=false` 且全局也关闭时），这是既有语义而非漏网。
+- 表格化（`all` 行为启用、`atMe`/`group` 为行存在性）：
+
+| 情况                                                    | 治理行            | `earlyGateForGroup`         | `gateReply`（chat）                              | `approvalModeFor`（task）           |
+| ------------------------------------------------------- | ----------------- | --------------------------- | ------------------------------------------------ | ----------------------------------- |
+| 仅启用 `all`（`mentionOnly` 或全局要求 @），未 @ 群消息 | `all`             | `not_addressed`（模型前停） | 不执行                                           | 不捕获                              |
+| 仅启用 `all`，群消息已 @                                | `all`             | 不早停                      | 按 `all.replyMode`（默认 `review`）              | `all.approvalMode`（默认 `manual`） |
+| 仅启用 `all`，单聊                                      | `all`             | 不早停                      | 按 `all.replyMode`（默认 `review`）              | `all.approvalMode`（默认 `manual`） |
+| `all` 启用 + **启用**的 at-me 行，群消息已 @            | `at-me`           | 不早停                      | 按 at-me 行                                      | 按 at-me 行                         |
+| `all` 启用 + **禁用**的 at-me 行，未 @ 群消息           | `all`             | `not_addressed`             | 不执行                                           | 不捕获                              |
+| `all` 启用 + 禁用的 at-me 行，已 @ 群消息（无显式群行） | `all`             | 不早停                      | 按 `all`（默认 `review`）                        | 按 `all`（默认 `manual`）           |
+| `all` 启用 + 禁用的 at-me 行，已 @ 群消息（有显式群行） | 显式群行          | 不早停                      | 按群行（禁用则 `target_disabled`）               | 按群行                              |
+| `all` 启用 + 显式群行（启用或禁用），未 @ 群消息        | 显式群行          | 不早停                      | 按群行；`mentionOnly=false` 且全局关时可自动回复 | 按群行                              |
+| `all` 禁用或删除，未 @ 群消息（无显式群行）             | `all`（禁用）/ 无 | 不早停                      | `target_disabled` / `target_missing`             | 捕获并按行/默认 `manual`            |
+| 显式单聊通知命中的 `dm` 行 / 未命中回落 `all`           | 显式 `dm` / `all` | 不早停                      | 按治理行                                         | 按治理行                            |
+
+### 11.4 全量模式的操作提示
+
+- 沿用目标策略，默认**群只 @、单聊与未配置会话先进草稿**：新 `all` 行只有一个 `replyMode`，默认 `review`，因此没有启用 at-me 覆盖时，群 @ 与单聊都会生成待人工发送的草稿（未 @ 群消息在治理行为启用的 `all` 时已被早停挡下）；单聊与未配置会话不会因升级或添加而自动回复。需要自动回复时把 `all` 行显式改成 `auto`，或保留启用的 `at-me` 行按它的策略。任务新行默认 `manual`（人工批准），`auto-approve`/`auto-reject` 只能显式选择。
+- **关闭/删除不删除历史**：停用或删除 `all` 行只停止两条订阅；已记录的消息、会话、任务、审批、草稿、工作区目录与 DSH 注册表都不回收。已排队 effect 仍按各自落地时的 payload 继续（治理行被禁用时后续 compose/approval 可得到 `target_disabled`）。
+- **不做开启时间水位（第一版）**：不新增持久字段，也不按 `receivedAt > enabledAt` 过滤。`dws --ttl` 仍取 `dws.eventTtlHours`（默认 24，范围 1–720）；关闭期间到重新开启前、仍在 TTL 窗口内且插件从未记录过的新消息，重开后可能被补收并处理（再受当前策略约束）。`message_id` 去重防止已记录消息重复生成 decision。首次或重新开启前先核对 `dryRun`、回复模式、审批模式与测试目标，避免把补收误当实时新消息。
+- **回退注意**：v0.10.1 及更早版本的 strict schema 不识别 `kind='all'`。回到旧版前先停用/移除 `all` 行；若带着 `all` 行回退，旧版会把整个 `targets` 块回读为默认 `rows=[]` 并记录 warning（库中原始行未被改写；不保存目标块的情况下重新升级可恢复；回退期间不要保存目标块）。
 
 ## 相关文档
 

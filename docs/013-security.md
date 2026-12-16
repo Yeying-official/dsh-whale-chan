@@ -282,6 +282,16 @@ v0.10.1 修复 Windows npm `dws.cmd` 把含换行的 `--markdown` argv 截到首
 
 设计与证据见 [WS21 PR](pr/WS21-dws-body-stdin.md) 与 [WS21 测试报告](test-reports/WS21.md)。
 
+## 16. 全部会话目标（v0.11.0 / WS22）
+
+- **扩大的是可见会话集合，不是权限。** 启用 `all` 行后宿主会为个人授权账号打开全量群聊与全量单聊两条只读事件订阅；回复与任务仍受全部既有硬边界约束：主人自己账号的消息按 `self` 过滤（全量流**不**继承自聊 `dm` 例外）；`@所有人` 广播默认丢弃；发送者白名单/黑名单只按 userId 精确匹配；群消息在 `all.mentionOnly` 或 `reply.requireMentionInGroups` 任一为真时未 @ 就在治理行为启用的 `all` 时不进分类；AI 角标、防环、限速、静默时段与 `off`/`review` 策略不变。任务新行默认 `manual`（人工批准），`auto-approve`/`auto-reject` 只能由主人显式选，模型不能替主人开自动批准。全量模式默认策略是“群只 @、单聊与未配置会话先进草稿”（`all` 新行缺省 `replyMode='review'`），不会因升级、添加或 `all` 兜底而自动对外发送。
+- **全量事件不含标题、`conversationType`、staff id。** 流种类由顶层 `type` 事件键或 supervisor 的流上下文确定；缺失或冲突判 `malformed` 而非猜测。插件不调用联系人/群搜索去补真实姓名/群名/部门，也不把 `all` 行的 `label`（备注）当作会话标题：无标题全量群用通用占位 `@全部`，工作区标题追加基于 `threadKey` 的短摘要（不泄露备注到别的会话）。`open:<openDingTalkId>` 可用于显式单聊行精确匹配；裸 `userId` 行在 open-id-only 全量单聊先到时无法识别，安全回落 `all` 行默认策略，不引入别名映射或身份猜测。
+- **新增的策略输入不进提示词/日志。** `BrainMessage.sourceTargetId` / `senderOpenDingTalkId` 只被 `targetLookupOf` 读取；`toBrainMessage` 映射它们不改变任何模板变量，分类器回归测试断言两者不出现在模型请求中。日志继续只含流名/event key、计数与脱敏错误；`lastError` 沿用 `redact` + 单行 + 截断，聚合错误上限 480 字符并按流去重。已排队 effect 不保留新策略输入，任务裁决仍由捕获时写入的 `approvalMode` payload 决定（与旧版一致）。
+- **凭据与子进程边界不变。** 全量订阅的 argv 只含固定事件键、`--flatten -f ndjson --ttl <h>h` 与可选 `--profile`；`@all`、行 label、群/联系人 id 都不进入 dws 参数。两个物理子流各自拥有 `DwsProcess`、ready 行与 subscribe id；`parseReadyLine` 未改，孤儿清理只按各自 subscribe id best-effort `event stop <id> --yes`，从不 `SIGKILL`，不打印正文/凭据/账号 id。停止/删除 `all` 行只结束订阅，不删除消息、会话、任务、审批、草稿、工作区目录或 DSH 注册表。
+- **已知风险与运营建议（第一版取舍）**：① 不做开启时间水位/按 `enabledAt` 过滤——关闭期间到重开前仍在 `dws.eventTtlHours`（默认 24）TTL 窗口内、插件从未记录过的消息，重新开启后可能被补收并受当前策略处理；首次/重开前先确认 `dryRun`、`all.replyMode` 为 `review`、`approvalMode` 为 `manual` 与测试目标，避免把补收误当实时新消息。严格“只处理开启之后”需新的持久水位/时间源契约，本版不做。② 全量模式收到任意群/单聊消息都可触发分类，但默认 `manual` 审批、`review` 草稿、未 @ 群消息的模型前早停降低了外发与执行风险；分类本身仍会把消息文本发给配置的模型路由，开启前请确认账号所在群/单聊与模型提供方的数据边界可接受。③ 治理行是显式群行（含禁用/`off`）、`all` 行禁用或 `mentionOnly=false` 且全局关闭时，未 @ 群消息仍可能进入分类并产生待批准任务（不会自动执行）——这是既有语义，成本不会全消。④ 显式群行/启用的 `at-me` 行优先于 `all` 的群 @ 策略，管理员应检查现有行避免得到预期外的自动回复；禁用的 `at-me` 行不覆盖。
+- **未验证边界**：两键的离线协议证据只来自本机 dws 1.0.71 catalog/schema/单键 dry-run（[009](009-dws-protocol.md) §9 第 19 条）。真实账号订阅注册、两路并发订阅的权限/限流、真实消息收发与 `--ttl` 回放、停止语义、真实热路径排序/重复投递与真实发送/任务执行都未活体验证；自动化测试仅证明 fake `dws` 与本地逻辑。
+- **回退**：schema 仍 v2 无迁移；回到 v0.10.1 前先停用/移除 `all` 行，避免旧版 strict schema 把整个 `targets` 块回读为默认 `rows=[]` 并记录 warning（不保存目标块时原始库行不变，重新升级可恢复）。
+
 ## 相关文档
 
 - [002 授权与回复策略](002-authorization.md)

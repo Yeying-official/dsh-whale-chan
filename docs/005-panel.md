@@ -1,6 +1,6 @@
 # 005 面板
 
-> 状态：WS6 已实现管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示；WS17 新增**「知识库」页签**（第 8 个页签），并把管理 API 增至 24 条；WS18 在目标表增加「审批模式」列与按模式的警示文案；WS19 在设置页增加「任务成果投递」block，并在任务详情增加只读投递区块。入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 24 条冻结路由，不导入宿主实现层。
+> 状态：WS6 已实现管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示；WS17 新增**「知识库」页签**（第 8 个页签），并把管理 API 增至 24 条；WS18 在目标表增加「审批模式」列与按模式的警示文案；WS19 在设置页增加「任务成果投递」block，并在任务详情增加只读投递区块。**WS22（v0.11.0）在目标页增加「全部会话」行：添加按钮、类型下拉第四项 `all`、只读固定 ID 与按类型的提示，并把 `all` 的只读工作区投影显示为「按会话创建」。**入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 24 条冻结路由，不导入宿主实现层。
 
 面板是DSH助理**唯一的人工入口**：查看运行状态、浏览只读会话、批准/拒绝/取消/重试任务、维护目标与人设、配置本地知识库 MCP、按块修改设置、核对审计记录。它不发送钉钉消息，也不直接写数据库。
 
@@ -75,7 +75,10 @@ main(whale-chan)
 - **「审批模式」列（WS18）**：每行一个下拉，取值为 **人工审批**（`manual`，默认）/ **自动批准**（`auto-approve`）/ **自动拒绝**（`auto-reject`），label 来自 `targets.approvalMode.*`。选「自动批准」时单元格下方显示“自动批准会在任务捕获后直接执行，不再人工确认。”；选「自动拒绝」时显示“自动拒绝会在任务捕获后直接拒绝，不再人工确认。”；`manual` 不显示警示（`APPROVAL_WARNINGS` 只映射两个自动值）。
 - **保存语义**：`toRows` 把宿主缺失的 `approvalMode` 读成 `manual`；`rowsFromValue` 只接受三个声明值，其它值收敛为 `manual`（避免把未知值回写给 strict schema）；「添加」与发现加入的新行都从 `manual` 起步；保存时**每一行都显式带上 `approvalMode`**。下拉本身只提供三个值；服务端 schema 也会以 `400 invalid_settings` 拒绝未知值。
 - **老宿主**：`GET targets` 不返回 `approvalMode` 时，列显示「人工审批」，保存会把它写成 `manual`；这不会改变既有任务的裁决。
-- **按类型的行内提示（WS15）**：`at-me` 行的 ID 输入框提示「仅作标记，不参与订阅」；`dm` 行提示「userId 或 `open:<openDingtalkId>`」，并说明会话 ID（`cid…`）会被拒绝；「仅 @」开关**只在 `group` 行可用**，`at-me`/`dm` 行禁用并显示原因（恒视为已定向），避免主人以为开关能生效。
+- **按类型的行内提示（WS15 / WS22）**：`at-me` 行的 ID 输入框提示「仅作标记，不参与订阅」；`dm` 行提示「userId 或 `open:<openDingtalkId>`」，并说明会话 ID（`cid…`）会被拒绝；`all` 行的 ID 输入框**禁用（只读）**并显示固定标记 `@all` 的提示；「仅 @」开关在 `group` 与 `all` 行可用，`at-me`/`dm` 行禁用并显示原因（恒视为已定向）。
+- **全部会话行（WS22 / v0.11.0）**：类型下拉选项为 `at-me` / `group` / `dm` / `all`（`targets.kind.all`）。行编辑器底部新增「添加全部会话」按钮（`settings.rows.addAll`），插入一行 `{kind:'all', id:'@all', replyMode:'review', approvalMode:'manual', mentionOnly:true, enabled:true}`；草稿中已有一条 `all` 行时按钮禁用（单例 guard，服务端 schema 也拒绝重复）。把任意行的类型改成 `all` 时，面板立即把该行 `id` 设为 `@all` 并回落安全默认 `mentionOnly=true` / `replyMode='review'` / `approvalMode='manual'`（保留描述备注与 `enabled`）；从 `all` 改回其它类型时若 `id` 仍是 `@all` 则清空为可编辑输入框，必须重新填真实 ID 才能保存。提示文案：`all` 的 ID 只读说明、`all` 的「仅 @」提示（只约束全量群聊流）、工作区与归档说明都同步包含全部会话。
+- **全部会话的默认与校验（WS22）**：保存时每行仍显式发送所有字段；`rowsFromValue` 接受 `all`，把其 `id` 规范为 `@all`，并在 `replyMode` 缺失时对 `all` 回落到 `review`（旧三类行缺失仍回落 `auto`、`approvalMode` 缺失仍回落 `manual`）。对 `all` 行点「校验」会走宿主的两条 `--dry-run`（`group_all` / `o2o_all`），全部通过才显示有效，失败原因带子流前缀原样展示；`POST targets/discover` 选择 `all` 时后端返回空候选（与 `at-me` 一致，发现入口仍只提供群/单聊/@我）。
+- **全部会话的只读工作区与订阅列（WS22）**：`GET targets` 的 `workspace` 对 `all` 是 `{path:null, mode:'per-conversation'}`，目标页「工作区」区块只显示「按会话创建」、**不渲染归档按钮**（对 `all` 的归档请求被宿主以 `per_conversation_workspace` 拒绝）；「订阅」列仍按 `targetId` 匹配，`all` 的两条物理子流在宿主被聚合为一条逻辑健康记录（`targetId:'@all', kind:'all'`，不暴露代表性 `subscribeId`，`readyAt` 仅在聚合 ready 时取最晚子流时间，错误带 `group_all:` / `o2o_all:` 前缀），所以每个目标行仍只有一个徽标。新行的默认 `review` 意味着群 @ 与单聊先落草稿、任务先等人批准，不改变既有 `review` 草稿没有面板发送入口的限制。
 - **只读「订阅」列（WS15）**：`GET channel` 成功时表格多一列，每行显示该目标订阅状态的徽标（就绪/启动中/已停止/失败/残留/未知）、`N 次重启`（`restarts > 0` 时）与 `lastError` 原文；原因过长时视觉截断，`title` 保留全文。徽标按 `targetId` 匹配——同一个 id 出现多行时它们共享同一个状态，这是数据本身的边界而不是渲染取舍。列**只读**：点不动、不写入 `PUT settings/targets`，也不会因为状态是 `failed` 而阻止保存或校验。
 - 目标行编辑器下方是**只读工作区**区块：遍历 `GET targets` 的 `targets[].workspace`，显示目标名称/类型与 `path`（等宽字体，可复制到剪贴板）；`mode: 'ready'` 显示「已创建」，`mode: 'per-conversation'`（`at-me` 与 `open:` 单聊）显示「按会话创建」。该投影由宿主派生，不是可编辑字段，也从不写入 `PUT settings/targets`；响应中没有 `workspace` 时整个区块隐藏。`tasks.workspaceRoot` 是回复与任务的共用根，每个会话在根下拥有独立子目录；相对路径会被宿主忽略并回退到 `<stateDir>/workspaces`，设置页与目标页的提示文案同步说明这一点。
 - 发现：选择类型 + 关键词，`POST targets/discover` 返回候选；重复目标提示，加入草稿后需保存。单聊类型要求输入**联系人姓名**（placeholder 与群聊不同），候选优先带 `userId`，只有 open id 时给出 `open:<openDingtalkId>`。通道未接入时宿主返回 `503 channel_unavailable`，面板显示「通道尚未接入」。
@@ -192,6 +195,7 @@ main(whale-chan)
 12. **审批模式看不到“自动还是人工”**：目标页只负责编辑 `approvalMode`；任务详情与审计页的 `decidedBy`/actor 仍按既有映射显示 `owner`，自动批准与人工批准在 UI 上不可区分。机器可读信号只在 `approvals.decided_by`，面板尚未展示它。
 13. **投递区块只能看、不能操作**：没有逐文件重发、删除记录或“标记已处理”的入口；`unknown`/`failed`/`gone` 都不会自动重试，投递失败后需要重新发起任务。记录没有 TTL，旧任务的区块会一直保留。
 14. **投递状态不能证明送达**：`unknown` 只表示通道无法证明，面板不会把它显示成成功或失败；收件人只给名字时，只有唯一精确匹配才发送，同名/昵称差异会显示为解析失败。
+15. **全部会话只显示一条聚合健康（WS22）**：`GET channel` 的 wire 形状未改，`all` 行的两个物理子流（`group_all` / `o2o_all`）在宿主聚合为一个 `TargetHealth`；面板不分开显示各子流的重启次数/订阅 id，排障需看 `lastError` 的流前缀与 supervisor 日志中的流名/event key。`all` 行只是备注的 `label` 不会被当作会话标题，也不是草稿的发送入口——`review` 草稿仍没有面板发送路由。
 
 ## 8. 相关文档
 

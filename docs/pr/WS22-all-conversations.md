@@ -1,7 +1,7 @@
 # WS22 · 全部会话监控（目标类型 `all`）设计及实施计划
 
 > 分支：`feat/ws22-all-conversations`；worktree `dsh-b90ea7bd-a7df`；基线 `main` `5ad6e66`（v0.10.1）。
-> 状态：**仅设计与实施计划，尚未实现产品代码**。初始设计单独提交为 `ea8e08e`；lead 设计评审已通过，并要求修订两项规则（① 只有 enabled 的 `at-me` 行覆盖全量已定向群消息；② 分类前早停仅在治理行是 enabled 的 `all` 行时发生），本文件已在同一分支以新提交落入修订（不 amend 已发布设计提交）。后续实现与版本提交由实现子任务完成，最终由 lead 审核合并，不直接合入 `main`。
+> 状态：**已按本设计实现（v0.11.0 实现候选，分支 `feat/ws22-all-conversations`；待 lead 独立审核/合并；未合并 `main`、未打 tag、未发布 npm）**。实现记录、实际测试数字与未验证项见 §15；设计正文 §1–§14 保持评审修订时的原文，仅在本行更新状态并追加 §15。初始设计单独提交为 `ea8e08e`；lead 设计评审已通过，并要求修订两项规则（① 只有 enabled 的 `at-me` 行覆盖全量已定向群消息；② 分类前早停仅在治理行是 enabled 的 `all` 行时发生），本文件已在同一分支以新提交落入修订（不 amend 已发布设计提交）。后续实现与版本提交由实现子任务完成，最终由 lead 审核合并，不直接合入 `main`。
 > 关联：[001 领域模型](../001-domain.md)、[002 授权与回复策略](../002-authorization.md)、[005 面板](../005-panel.md)、[007 架构](../007-architecture.md)、[009 DWS 协议](../009-dws-protocol.md)、[011 设置合约](../011-settings-contract.md)、[012 发布](../012-release.md)、[013 安全](../013-security.md)、[WS15 目标订阅](WS15-target-subscriptions.md)、[WS18 自聊单与审批模式](WS18-self-dm-approval-modes.md)、[WS19 任务成果外发](WS19-delivery.md)。
 
 ## 1. 目标、非目标与已确认默认
@@ -554,3 +554,37 @@ git status --short --branch
 
 - 初始设计提交 `ea8e08e`（`docs(ws22): design all-conversations monitoring`，仅新增本文件）；lead 设计评审后在同一分支 `feat/ws22-all-conversations`（基于 `main` `5ad6e66`，worktree `dsh-b90ea7bd-a7df`）以**新提交**修订本文件，不 amend 已发布的设计提交，仍只改本文件、不修改产品代码/主工作区、不合并 `main`。两项必须修订与 A/C/D/E 决议均以修订后的正文与 §13.2 为准。
 - 后续实现子任务按任务 A/B/C/D 分工为独立 commit（建议 `feat(ws22): ...` 或 `fix`/`chore` 依实际改动），每个切片提交自己的测试并更新本文件/报告中的实际验收数字；最后由 lead 审核、全量门禁复跑、合并与版本/标签决定。若实现发现本设计与源码/协议证据不符，应先回传证据与修订建议，不静默偏离。
+
+## 15. 实现状态与验收记录（2026-12-16 追加，不改写以上设计正文）
+
+> 本节由实现子任务在真实运行后追加，只记录实际结果。状态：**实现、测试、文档、版本号（0.11.0）已提交到 `feat/ws22-all-conversations`；未合并 `main`、未创建/推送 tag、未发布 npm；待 lead 独立测试/审核/合并与 tag/发布决定。** 当前 `main` 已合并并打 annotated tag 的版本仍是 v0.10.1。
+
+### 15.1 提交与文件范围
+
+- 实现切片（本分支，基于 `88b9162`）：`5f74781` `feat(ws22): add all target row and dual-stream channel supervision`（任务 A：`src/shared/{limits,settings}.ts`、`src/channel/*`、`src/app/dingtalk-channel.ts` 及对应测试与 `tests/fixtures/fake-dws.mjs` 的测试旋钮）；`a75b839` `feat(ws22): resolve policy per message source and gate full-context group mentions`（任务 B：`src/brain/{types,policy}.ts`、`src/app/{thread-state,effects-chat,workspaces,runtime}.ts`、`src/core/engine.ts`、`src/executor/workspace.ts` 及对应测试与新增 `tests/pipeline-all-conversations.spec.ts`）；`7090fb3` `feat(ws22): add all-conversations target editor and route copy`（任务 C：`src/client/fields.tsx`、`src/client/pages/targets.tsx`、`src/shared/api.ts`、`src/app/http.ts`、`locale/{zh,en}.json` 及对应 client/api 测试）。
+- 文档与版本收口提交在其后：`docs(ws22)`（README、CHANGELOG、docs/001/002/005/007/009/011/013/006/012/PROGRESS/compatibility、本文件 §15、WS22 测试报告、生成器脚本与生成结果）+ `chore(release): v0.11.0`（`package.json`、`src/shared/limits.ts` 的 `PLUGIN_VERSION`、`scripts/check-pack.mjs` 三处版本号；`engines.dsh`/`dsh.compatibility`/依赖/`cordis.patch.yml` 未改）。具体哈希以 `git log` 为准。
+- 与 §9 文件清单的对应关系、实际实现细节：见 [007 架构](007-architecture.md) §6.12（逐文件说明）。与 §9 的差异仅为实现粒度（例如 `src/app/workspaces.ts` 仅改 `targetThreadKey` 注释与判断；`views.ts` 无需改代码，`supportedKinds` 直接取 `TARGET_KINDS`），无静默偏离设计的行为。
+
+### 15.2 实际执行的验证（均在上述 worktree，Windows，Node v24.15.0，pnpm 11.4.0；全部为自动化测试与 fake `dws`）
+
+| 命令                                                                                                              | 实际结果                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm test`（改动前基线）                                                                                         | `74 passed \| 1 skipped (75)` 文件；`1219 passed \| 3 skipped (1222)` 用例；Duration `36.30s`。分支/工作树干净、HEAD `88b9162` 已确认。                                           |
+| `pnpm typecheck`                                                                                                  | `$ tsc --noEmit` 退出 0、无错误（最终文档收口前复跑）。                                                                                                                           |
+| 设计 §11.3 聚焦 16 个 spec（含新增 `pipeline-all-conversations.spec.ts`、`brain-classifier`、`core-engine` 增补） | `16 passed (16)` 文件，**415 passed**。                                                                                                                                           |
+| `pnpm test`（最终全量）                                                                                           | **75 passed + 1 skipped（76 files）/ 1311 passed + 3 skipped（1314）**（v0.10.1 基线新增 92 条；唯一 skipped 文件是仓库既有默认条件跳过的 `tests/knowledge-live.spec.ts` 3 条）。 |
+| `pnpm build`                                                                                                      | 退出 0：CJS `lib/client.js` 332.94 kB（gzip 69.85 kB）；ESM `lib/index.js` 509.59 kB（gzip 144.53 kB）、`lib/index.d.ts` 0.90 kB；`Build complete`。                              |
+| `pnpm pack:check`                                                                                                 | `pack check passed: 16 artifacts, icon 711 bytes`。                                                                                                                               |
+| `pnpm format:check`                                                                                               | `All matched files use Prettier code style!`                                                                                                                                      |
+| `pnpm docs:settings && git diff --exit-code docs/011-settings-contract.md`                                        | `wrote docs/011-settings-contract.md with 64 fields`；`git diff --exit-code` 退出 0（生成结果已提交、零差异）。                                                                   |
+
+- 逐 spec 实际通过数（最终，15 个核心文件的 JSON reporter 统计 + 全量套件）：`settings` 36、`channel-targets` 28、`channel-normalize` 39、`channel-supervisor` 17、`channel-facade` 11、`brain-policy` 51、`thread-state` 9、`brain-classifier` 20、`core-engine` 33、`workspaces` 31、`session-archive` 23、`pipeline-all-conversations` 18（新增）、`client-targets` 35、`client-i18n` 8、`api-routes` 47；`pipeline-chat`/`pipeline-task`/`contract` 等其余既有 spec 在全量套件中全部通过。逐条覆盖矩阵与说明见 [WS22 测试报告](test-reports/WS22.md) §3。
+- 旧用例仅按设计明确更新了 `tests/api-routes.spec.ts` 中 `supportedKinds` 的期望（三值 → 四值）；其余旧断言未删除、未放宽、未改期望（旧默认快照、普通流 argv、旧优先级、`channel-supervisor` 旧单流 12 条、`channel-normalize` 旧用例、`brain-policy` 旧 34 条、`client-targets` 旧 30 条等均保持通过）。`tests/fixtures/fake-dws.mjs` 只新增测试旋钮 `FAKE_DWS_FAIL_EVENT_KEY`（默认不设置时行为不变），不改变真实协议实现。
+
+### 15.3 未验证 / 已知限制（必须与实现状态一起阅读；详见 [WS22 报告](test-reports/WS22.md) §5 与 [002 授权](002-authorization.md) §11）
+
+1. **没有真实钉钉账号活体验证**：两条全量事件键的真实订阅注册、两路并发订阅的权限/限流、真实群/单聊消息收发、真实字段形状（尤其全量单聊是否总只带 `sender_open_dingtalk_id`）、停止、`--ttl` 断线回放、真实热路径排序/重复投递、真实发送与任务执行都未做。协议事实只到设计阶段本机 `dws 1.0.71` 的 `event list --category im`（存在、enabled、`rule_type=all`、无 required params）、`event schema --flatten`（两键字段集相同；顶层 `type` 区分流；含 `conversation_id`、`sender_open_dingtalk_id`、`sender`、`content`、`message_id` 等，无 `sender_staff_id`/`conversationType`/标题）与各自单键 `--dry-run`（[D] 级）；本实现任务未重新运行真实 dws，测试只证明 fake `dws` 与本地逻辑。
+2. **没有 DSH 桌面端装载/重载验活**：本分支只构建了 `lib/`（`pnpm build`/`pack:check` 通过），未安装进任何桌面 profile，也未在真实宿主界面人工点击新目标行/保存/校验；UI 行为由 jsdom + Testing Library + fake fetch 组件测试证明。
+3. **已接受的取舍与残余限制（非静默偏离）**：① 不做开启时间水位（重开后 TTL 内从未记录过的新消息可能被补收并受当前策略约束，`message_id` 去重）；② 显式裸 `userId` dm 行在 open-id-only 全量单聊首条先到时无法证明身份，按 `all` 行兜底（稳定覆盖用 `open:<openDingTalkId>`，不做别名映射）；③ 单字段 `replyMode` 默认 `review`——无启用 at-me/显式覆盖时群 @ 与单聊都先落草稿；④ `earlyGateForGroup` 只在治理行是启用 `all` 行时省模型调用，显式群行（含禁用/`off`）、`all` 行禁用或 `mentionOnly=false` 且全局关时仍可能进入分类并产生待批准任务（默认 `manual` 不自动执行，成本不会全消）；⑤ 对外健康只有每条逻辑目标一条聚合记录、无逐流 `health.subscriptions[]` wire 字段；⑥ `review` 草稿仍无面板发送入口（既有 v1 限制）。
+4. **回退风险**：`state.db` schema 仍 v2 无迁移，但旧版（≤0.10.1）strict schema 不识别 `kind='all'`；带 `all` 行回退会被旧版读为默认 `rows=[]` 并记 warning（不重新保存时库中原始行保留、重新升级 0.11.0 可恢复）。建议先停用/移除 `all` 行再回退；详见 [006 部署](006-deployment.md) §10.7 与 [012 发布](012-release.md) §0。
+5. **合并、独立复跑、tag 与发布不在本实现子任务内**：由 lead 审核后决定；本分支未合 `main`、未打 tag、未发 npm。

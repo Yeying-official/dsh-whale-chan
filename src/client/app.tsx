@@ -1,4 +1,4 @@
-/** Panel shell: brand header, health badge, global refresh and the eight tabs. */
+/** Panel shell: brand header, health badge, global refresh and the nine tabs. */
 import { useRef } from 'react'
 import { Badge, Button, type BadgeTone } from './controls.tsx'
 import { errorText } from './errors.ts'
@@ -6,6 +6,7 @@ import { AuditPage } from './pages/audit.tsx'
 import { KnowledgePage } from './pages/knowledge.tsx'
 import { OverviewPage } from './pages/overview.tsx'
 import { PersonaPage } from './pages/persona.tsx'
+import { ReviewsPage } from './pages/reviews.tsx'
 import { SettingsPage } from './pages/settings.tsx'
 import { TargetsPage } from './pages/targets.tsx'
 import { TasksPage } from './pages/tasks.tsx'
@@ -36,6 +37,8 @@ function Page({ tab }: { tab: Tab }) {
       return <OverviewPage />
     case 'threads':
       return <ThreadsPage />
+    case 'reviews':
+      return <ReviewsPage />
     case 'tasks':
       return <TasksPage />
     case 'targets':

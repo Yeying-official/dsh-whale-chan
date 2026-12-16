@@ -66,6 +66,19 @@ export interface QueueReplyOptions {
 }
 
 /**
+ * Present only when a person approved a drafted reply through the review inbox.
+ *
+ * Automatic replies never pass it, so their command emits no `reply.approved`
+ * event and keeps the legacy idempotency-key rebinding behavior. A review
+ * approval is stricter: an existing outbound must already be owned by this
+ * decision on the same thread, otherwise the command fails closed instead of
+ * binding a stale outbox row.
+ */
+export interface ManualReviewApproval {
+  readonly by: 'owner'
+}
+
+/**
  * One follow-up message, queued without a Decision.
  *
  * A task result has no inbound message to classify, so it cannot ride the
@@ -280,13 +293,24 @@ export class Engine {
    * Queue the drafted reply as an outbound message and move the decision to
    * `sending`. The same `idempotencyKey` always returns the message queued the
    * first time, so a retried command cannot stage a second external message.
+   *
+   * `review` is supplied only by an explicit human approval. The outbound always
+   * records the decision's thread, and a review approval additionally emits
+   * `reply.approved` after the existing `reply.queued` event.
    */
-  queueReply(decisionId: string, options: QueueReplyOptions): Outbound {
+  queueReply(decisionId: string, options: QueueReplyOptions, review?: ManualReviewApproval): Outbound {
     return this.command((emit) => {
       const at = this.now()
       const decision = this.requireDecision(decisionId)
       const existing = this.repos.outbound.byIdempotencyKey(options.idempotencyKey)
       if (existing) {
+        if (review !== undefined) {
+          // A human approval may reuse an outbound only when this decision already
+          // owns it in the same thread and has left `drafted`. Anything else is
+          // inconsistent evidence: never rebind it and never send a second copy.
+          if (!ownsReviewOutbound(decision, existing)) throw new UserError('notReviewable')
+          return existing
+        }
         if (decision.outboundId !== existing.id || decision.status === 'drafted') {
           this.repos.decisions.save({
             ...decision,
@@ -297,11 +321,16 @@ export class Engine {
         }
         return existing
       }
-      if (decision.status !== 'drafted') throw new UserError('notDrafted')
+      if (review !== undefined) {
+        if (decision.status !== 'drafted' || decision.outboundId !== null) throw new UserError('notReviewable')
+      } else if (decision.status !== 'drafted') {
+        throw new UserError('notDrafted')
+      }
       const outbound: Outbound = {
         id: options.outboundId,
         idempotencyKey: options.idempotencyKey,
         kind: 'reply',
+        threadKey: decision.threadKey,
         target: {
           kind: options.target.kind,
           conversationId: options.target.conversationId,
@@ -321,6 +350,13 @@ export class Engine {
         at,
         data: { decisionId, outboundId: outbound.id, idempotencyKey: outbound.idempotencyKey },
       })
+      if (review !== undefined) {
+        emit({
+          type: 'reply.approved',
+          at,
+          data: { decisionId, outboundId: outbound.id, idempotencyKey: outbound.idempotencyKey },
+        })
+      }
       return outbound
     })
   }
@@ -353,6 +389,7 @@ export class Engine {
         id: options.outboundId,
         idempotencyKey: key,
         kind: options.kind,
+        threadKey: thread.key,
         target: {
           kind: options.target.kind,
           conversationId: options.target.conversationId,
@@ -372,6 +409,25 @@ export class Engine {
         data: { outboundId: outbound.id, threadKey: thread.key, outboundKind: outbound.kind },
       })
       return outbound
+    })
+  }
+
+  /**
+   * A person rejects a drafted reply without sending it.
+   *
+   * Only `drafted → rejected` is allowed. No outbound is created and no send
+   * is staged; the decision keeps its draft for audit and cannot be revived by
+   * another review command. The event carries the decision id only.
+   */
+  rejectDraftReply(decisionId: string): Decision {
+    return this.command((emit) => {
+      const at = this.now()
+      const decision = this.requireDecision(decisionId)
+      if (decision.status !== 'drafted') throw new UserError('notReviewable')
+      const rejected: Decision = { ...decision, status: 'rejected', updatedAt: at }
+      this.repos.decisions.save(rejected)
+      emit({ type: 'reply.rejected', at, data: { decisionId } })
+      return rejected
     })
   }
 
@@ -946,4 +1002,16 @@ function advanceThread(thread: Thread, message: InboundMessage): Thread {
  */
 function isAbsolutePath(value: string): boolean {
   return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\')
+}
+
+/** Whether an existing outbound can be the result of this decision's human approval. */
+function ownsReviewOutbound(decision: Decision, outbound: Outbound): boolean {
+  return (
+    decision.outboundId === outbound.id &&
+    outbound.threadKey === decision.threadKey &&
+    (decision.status === 'sending' ||
+      decision.status === 'sent' ||
+      decision.status === 'send_unknown' ||
+      decision.status === 'send_failed')
+  )
 }

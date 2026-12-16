@@ -451,6 +451,10 @@
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
+.wc-icon-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 .wc-badge {
   display: inline-flex;
   align-items: center;
@@ -849,6 +853,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex: 0 0 auto;
   padding: 14px 16px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
 }
@@ -869,6 +874,7 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  flex: 0 0 auto;
   padding: 12px 16px;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
@@ -1105,5 +1111,180 @@
   }
   .wc-knowledge-server-state {
     justify-content: flex-start;
+  }
+}
+.wc-review-live:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.wc-review-live:focus {
+  outline: none;
+}
+.wc-reviews-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.wc-review-card .wc-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.wc-review-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  min-width: 0;
+}
+.wc-review-meta > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wc-review-meta-label {
+  color: var(--dsw-alias-label-dimmed);
+}
+.wc-review-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.wc-review-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.wc-review-section-title {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.wc-review-draft-text {
+  margin: 0;
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+.wc-review-target-facts {
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.wc-review-history {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.wc-review-history-unavailable {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.wc-review-history-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  min-width: 0;
+}
+.wc-review-history-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.wc-review-history-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wc-review-history-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+.wc-review-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  min-width: 0;
+}
+.wc-review-actions .wc-hint {
+  flex: 1 1 100%;
+}
+.wc-review-actions .wc-button {
+  min-height: 32px;
+  padding-inline: 14px;
+}
+.wc-review-load-more {
+  display: flex;
+  justify-content: flex-start;
+}
+@media (max-width: 640px) {
+  .wc-modal-foot {
+    flex-wrap: wrap;
+  }
+  .wc-modal-foot .wc-button {
+    flex: 1 1 auto;
+    min-height: 36px;
+  }
+  .wc-review-meta {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .wc-review-target-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .wc-review-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .wc-review-actions .wc-button,
+  .wc-review-load-more .wc-button {
+    width: 100%;
+    min-height: 36px;
+  }
+  .wc-review-load-more {
+    justify-content: stretch;
   }
 }

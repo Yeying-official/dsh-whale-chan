@@ -521,3 +521,62 @@ export interface PermissionPresetView {
   readonly id: PermissionPreset
   readonly label: string
 }
+
+/**
+ * One drafted reply waiting in the human review inbox.
+ *
+ * The draft is a verbatim projection of the persisted draft and the target is
+ * derived only from the persisted message and thread. `target` is absent when
+ * that context cannot prove one; the card stays visible so it can still be
+ * rejected. `history.status='unavailable'` is a degraded read, not "no history".
+ */
+export interface ReviewItem {
+  readonly id: string
+  readonly draft: {
+    readonly text: string
+    readonly researched: boolean
+    readonly sources: readonly string[]
+  }
+  readonly target: ReviewTarget | null
+  readonly history: {
+    readonly status: 'ok' | 'unavailable'
+    readonly items: readonly ReviewHistoryItem[]
+  }
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+/** The read-only send target derived from the persisted message and thread. */
+export interface ReviewTarget {
+  readonly title: string
+  readonly conversationType: 'group' | 'dm'
+  readonly threadKey: string
+  readonly targetId: string
+  readonly conversationId: string
+  /** The direct peer's address, present only when a dm thread proves one. */
+  readonly peer?: string
+}
+
+/** One persisted message shown around a review item. */
+export interface ReviewHistoryItem {
+  readonly id: string
+  readonly direction: 'incoming' | 'outgoing'
+  readonly authorId: string
+  readonly authorName: string
+  readonly text: string
+  readonly at: string
+}
+
+/** One keyset page of the review inbox, newest `updatedAt` first. */
+export interface ReviewPage {
+  readonly items: readonly ReviewItem[]
+  readonly nextCursor: string | null
+}
+
+/** Outcome of approving or rejecting one drafted reply. */
+export interface ReviewAction {
+  readonly decisionId: string
+  readonly action: 'approved' | 'rejected'
+  readonly status: 'sending' | 'rejected'
+  readonly outboundId: string | null
+}

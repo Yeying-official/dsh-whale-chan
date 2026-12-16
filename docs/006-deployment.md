@@ -1,6 +1,6 @@
 # 006 部署
 
-> 当前状态：**v0.11.0（WS22）已合并到 `main`（merge `6d7c3f8`，parents `5ad6e66` + `715f006`；未观察到 annotated tag `v0.11.0`，未发布 npm），运行实例报告 `0.11.0` 并已验证装载/两条全量流 ready/group-all receiving 与早停；但运行中出现全量单聊自聊输入被 `self` 丢弃与 disabled 旧显式行压住 `all` 的缺陷（详见 §10.7 与 [WS22-fix1 报告](test-reports/WS22-fix1.md)）。当前修复候选 v0.11.1 位于分支 `fix/ws22-all-self-chat`（worktree `ws22-self-chat-fix`，基线 `main` `6d7c3f8`），未合并 main、未打 tag、未发布 npm；只改本地行为、无迁移、无设置/API/UI 变化。** 历史：WS0 冻结 `cordis.patch.yml` 的宿主机行；WS2 补充本机 `dws` 个人授权的检查、登录、验证与停止说明；WS4 增加两套 agent preset、插件工作区与会话创建排障；WS18 补充 v0.8.0 的升级/回退注意事项；WS19 把升级说明更新到 v0.9.0（无迁移、需重载、回退注意）；WS20 把 §10.5 更新到 v0.10.0（DSH `0.3.0-rc.1` 要求、重载生效、路由 `auth` 语义、回退注意）；**WS21 新增 §10.6 升级到 0.10.1（已通过 PR #2 合并到 `main` 并打 annotated tag `v0.10.1`，未发布 npm、未创建 GitHub Release；文本正文改经 stdin、Windows `.cmd` 不再传正文 argv、无迁移）**。§10.5 保留为 v0.10.0 历史说明。完整的 bundle 安装、升级、卸载与 profile 隔离见 [012 发布](012-release.md) 与根 README；本文不指导修改 `~/.dsh`。
+> 当前状态：**当前实现 v0.12.0（WS23 消息审核收件箱）位于分支 `feat/ws23-review-inbox`（worktree `dsh-4a7cc911-900c`），实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`，首次即通过），待创建 PR、合并 `main` 与回填实际 merge/tag 坐标（由 lead 做）**；提交 `d470747`（设计）、`cab2d86`（后端）、`4286157`（前端）、`b1cd704`（文档/版本，v0.12.0）；验证时工作树干净，后续仅文档状态回填提交见 `git log`；未合并 `main`、未建 PR、未打 tag、未发布 npm。本版新增面板「审核」页签（9 页签）、审核 3 条管理 API（合计 27 条）、`state.db` schema v2 → **v3**（`outbound.thread_key` 可空列 + 索引 + 仅按可证明归属回填）；设置仍 64 字段 / 11 block；`engines.dsh`/`dsh.compatibility`/依赖/`cordis.patch.yml` 未改。**升级前必须停写并备份 `state.db`；schema v3 为单向迁移，旧程序不能打开 v3，回退只能恢复升级前备份**（§9.4/§10.8）。`main` 上最近合并的是 v0.11.1（merge `1d2702b`，annotated tag `v0.11.1`）；下文 v0.10.x/v0.11.x“当前/候选”记录为当时历史快照，保留不改写（v0.11.1 原“修复候选/未合并”文字见 §10.7 注记）。
 
 ## 1. 前置条件
 
@@ -255,11 +255,11 @@ WS5a 起设置与领域状态一起持久化在 SQLite；WS5a 只打开数据库
 
 `stateDir` 默认 `~/.dsh-whale-chan`，由部署配置 `stateDir` 覆盖；相对路径会被拒绝，`~` 会展开。
 
-### 9.2 schema v2
+### 9.2 schema v3（WS23 / v0.12.0）
 
-- `PRAGMA user_version = 2`。v1 数据库在打开时**前向**迁移到 v2，迁移步骤可重复执行（`CREATE TABLE IF NOT EXISTS` + `INSERT OR IGNORE`）。
-- v2 新增三张表：`settings`（每个 block 一行 + block revision）、`settings_history`（追加写入）、`settings_meta`（全局 revision）。
-- 数据库版本**高于**本插件支持时拒绝打开，不降级；此时只能升级插件或换一个新的 `stateDir`。
+- `PRAGMA user_version = 3`（当前 `SCHEMA_VERSION = 3`）。打开更低版本时**前向、事务内**逐级迁移：v1→v2 新增设置三张表（`settings`、`settings_history`、`settings_meta`，`CREATE TABLE IF NOT EXISTS` + `INSERT OR IGNORE` 可重复执行）；**v2→v3（WS23）只做增量**：给 `outbound` 增加可空列 `thread_key`，建立 `outbound_thread_sent(thread_key, status, sent_at)` 与额外实现索引 `decisions_status_updated(status, updated_at, id)`，并按精确证据回填旧 Outbound 的线程归属（只按 `decisions.outbound_id` 指向的决策 `thread_key` 一致非空，或唯一 `task-finish:<taskId>:` 前缀对应的 `tasks.thread_key`；歧义/无证据保持 NULL，不按正文/联系人/时间猜测）。
+- **旧数据保留、重开幂等**：v3 保留全部 v2 表/行/设置/草稿/任务/Outbox/回执与设置历史；新库直接以 v3 建立最终形状，已是 v3 的库重开不重复迁移、不重复回填、不改写时间戳/状态；迁移中途失败整体 `ROLLBACK`，不留下半迁移结构。v3 只加 `outbound.thread_key` 与索引，不改设置三表形状，**不需要重新保存设置**。
+- **旧程序不能打开 v3**：数据库版本高于本插件支持时拒绝打开、不降级；重启旧版会报 `Store schema N is newer than this build supports`。**升级前必须备份**（§9.4）；**回退旧版（含 0.11.1 及更早）不能直接指向 v3 库**——停新版、保留 v3 文件用于排查、恢复升级前备份的 `state.db`（一致备份/含对应 WAL/SHM）后再以旧版启动。不支持原地删列、降 `user_version` 或忽略版本读写；仅替换程序文件不能撤销 schema 或回填。
 - 设置行损坏或不再匹配 schema 时**不会**阻止启动：该 block 回退默认值并在 `GET health` 的 `settings` 检查里显示降级；用 `GET settings` 确认当前值后重新保存即可。
 
 ### 9.3 锁与单实例
@@ -273,6 +273,7 @@ WS5a 起设置与领域状态一起持久化在 SQLite；WS5a 只打开数据库
 
 - **停机备份**：停止插件，等 `state.db-wal` 消失（或已合并），再复制整个 `stateDir`。
 - **在线备份**：WAL 模式下不能只复制 `state.db`。使用 `sqlite3 <stateDir>/state.db ".backup '<backup>.db'"`，或同时复制 `state.db`、`state.db-wal`、`state.db-shm` 三个文件。
+- **WS23 schema v3 升级前备份（必须）**：先停插件（或确认无写入）再按上两条做一致备份；记录备份文件路径与时间。升级后若需回退旧版，用该备份替换 `state.db`（并移除/匹配旧 WAL/SHM，避免混用），不要在 v3 文件上删列或手改 `user_version`。正常升级不需要用户导出/重写设置。
 - 恢复时把备份放回一个**没有** `.lock` 的目录；若备份里残留 `.lock`，确认没有进程占用后删除它。
 - `settings_history` 与 `events` 只增不减；`advanced.auditRetentionDays` 的清理由后续工作流实现。
 
@@ -334,12 +335,12 @@ WS5a 起设置与领域状态一起持久化在 SQLite；WS5a 只打开数据库
 
 Windows 上 `auth` 为 `error` 但终端里 `dws --version` 正常时，先看通道日志里打印的解析后 `dws command`：若它仍是 `dws` 而不是绝对路径，说明宿主 `PATH` 与 npm 目录都没命中，按 §2.2 检查 `where.exe dws` 或直接设置 `dws.binaryPath`。
 
-### 10.4 单实例与 v1 限制
+### 10.4 单实例与已知限制
 
 - 同一 `stateDir` 只能有一个实例；第二个实例启动失败（`already in use`），不会排队重试。这是有意的：两个进程同时消费同一账号的事件会重复回复。
 - v1 **没有历史补拉**：只处理启动后 `dws` 能消费到的消息，不补拉过去对话。
 - v1 的本地通知只写 `notice` 审计事件，**不创建 DSH 收件箱会话**；投递 unknown/failed 需在审计里核对后人工处理，插件不会自动重发。
-- **review 草稿没有发送路由**：v1 只 `draft`，WS6 面板只读展示并允许复制，由主人自行在钉钉发送。补 `POST decisions/:id/send` 需要扩当前 **24 条**冻结合约，列入 v0.2 backlog。
+- **审核草稿（v0.12.0 起）**：`review` 草稿由面板「审核」页处理——只读查看草稿原文、目标与最近 5 条历史，只能**原样批准**经 `ReplyReviewService → Engine.queueReply → Outbound → send effect` 入队或**驳回**（终态 `rejected`，零 Outbound/零 send）。不提供编辑、换目标、批量、驳回理由、撤回或重发；无实时推送（手动刷新+分页）；历史不可用/目标缺失时禁用批准、保留驳回；批准不重查设置、不撤销已入队发送，成功只到 `sending` 入队、`sent` 才表示通道确认、`unknown` 不重发。管理与命令见 §10.8 与 [005 面板](005-panel.md) §3.9。
 - **归档会话不删数据，也不可回滚**：目标页「归档会话」只把工作区里的会话从可见面隐藏，不删目录/文件/日志，不提供 unarchive；当前回复会话被归档后，下一条消息换新回复器会话（被拒绝的运行中会话继续使用），在 DSH 手动移除工作区后下一次回复/任务会重建记录。勾选 `stopActivity` 会取消运行中的回复与任务（任务可能失败）。详见 [013 安全基线](013-security.md) §10 与 [005 面板](005-panel.md) §3.4。
 - **模板缺失 = 插件不可用**：这是包完整性问题，不是运行时配置；health 的 `prompts` 为 error，通道与任务都不工作。修复方式是重新安装完整 bundle，而不是改设置。
 - 通道健康把「禁用监控 / 主人暂停 / 没有 enabled target」都视为正常 idle（`ok`）；只有「应有订阅却 stopped」才是 `degraded`。启用 targets 为 0 时 `monitor.running` 仍为 `false`，这是事实而非故障。
@@ -394,7 +395,9 @@ v0.7.0 增加一个可选的本地知识库通道：面板「知识库」页配�
 
 > 知识库不对 `GET health` 贡献检查项：它是否可用只影响检索结果，不影响插件启动、通道或任务。真实 key 只存在于本机 `state.db` 与面板输入框，不要写进日志、截图或工单。
 
-### 10.7 升级到 0.11.x（WS22 全部会话；v0.11.0 已合并 `main` 6d7c3f8，v0.11.1 修复候选）
+### 10.7 升级到 0.11.x（WS22 全部会话；v0.11.0 已合并 `main` 6d7c3f8，v0.11.1 已合并 main `1d2702b` 并带 annotated tag `v0.11.1`）
+
+> **状态校正（2026-12-16）**：v0.11.1（WS22-fix1）已合并到 `main` `1d2702b`（`chore(merge): ws22 all-conversations self-chat fix`，parents `6d7c3f8` + `8d5a32b`）并有 annotated tag `v0.11.1`；下方“修复候选/未合并 main/未打 tag”等文字是合并前分支快照，保留不改写。测试/兼容历史事实保留；当前版本为 v0.12.0 实现候选（见 §10.8）。
 
 - **状态**：v0.11.0 已合并 `main`（merge `6d7c3f8`，`chore(merge): ws22 all conversations monitoring`，parents `5ad6e66` + `715f006`；提交链见 [012 发布](012-release.md) §0；未观察到 annotated tag `v0.11.0`，未发布 npm）。运行实例报告 `0.11.0`；真实运行只读到：通道 `@all` 两全量流 ready、`dws event status` `o2o_all received=2 dropped=0`、state.db 仅一条 group-all 未 @ 消息且正确 `deferred/not_addressed`，无 DM 消息/决策（见下运行缺陷）。**当前修复候选 v0.11.1（WS22-fix1）**：分支 `fix/ws22-all-self-chat`（worktree `ws22-self-chat-fix`，基线 `main` `6d7c3f8`），修复提交 `99711b4`，文档/版本提交在其后；**未合并 `main`、未写主工作区、未打 tag、未发布 npm**。`engines.dsh` 与 `dsh.compatibility` 仍为 DSH `0.2.1-rc.5` / `0.3.0-rc.1`，依赖与 `cordis.patch.yml` 不变；修复未改用户运行态 state.db/设置。
 - **生效方式**：安装/更新对应分支后 `pnpm install --frozen-lockfile && pnpm build`，再让宿主重新求值 bundle（桌面端安装/重载步骤同 §1/发布文档；直接替换 profile 的 `lib/` 时停用→启用一次）。宿主重新装载后 `GET state` 应报告对应版本（v0.11.0 已由运行实例报告 `0.11.0`；v0.11.1 尚未在运行中的 DSH 重载验活，预期报告 `0.11.1`）。修复后的真实自聊回复尚待 lead 真机验收。
@@ -404,6 +407,14 @@ v0.7.0 增加一个可选的本地知识库通道：面板「知识库」页配�
 - **升级/配置建议**：`all` 行默认不自动存在，需用户在目标页显式「添加全部会话」并保存；首次开启前确认 `advanced.dryRun`、`all.replyMode`（默认 `review`）、`approvalMode`（默认 `manual`）与测试目标，避免把 TTL 内补收的旧消息当实时新消息。第一版**不做开启时间水位**：关闭只停订阅；重开可能补收 `dws.eventTtlHours`（默认 24，范围 1–720）内从未记录过的新消息，受当前策略约束，靠 `message_id` 去重；要严格“只处理开启之后”需后续独立契约。**v0.11.1 运营提示**：`all` 启用时停用单条旧显式行不会排除该会话（由 `all` 接管）；要停止全量监控请停用/删除 `all`，要对个别会话关闭自动外发可保留 enabled 显式行并设 `replyMode='off'` 或合适 `mentionOnly`/`approvalMode`。自聊输入放行不绕过发送者名单/广播/限流/防环/审批；名单仍只按交付 `senderId` 精确匹配（只填通讯录 userId 对 open-id-only 发送者不命中）。
 - **回退注意（重要）**：`state.db` schema 仍 2，无须迁移，历史数据可被 0.10.1 打开。但 v0.10.1 及更早版本的 strict 目标行 schema 不识别 `kind='all'`：带 `all` 行回退时旧版读 `settings` 会把整个 `targets` 块回读为默认 `rows=[]` 并记录 warning（未重新保存时库中原始行保留，重新升级可恢复；回退期间不要保存目标块）。**建议先停用/移除 `all` 行再回退**；升级本身无数据迁移，单聊/群/@我 旧行缺省 `replyMode` 仍为 `auto`，默认设置快照不变。**从 v0.11.1 回退到 v0.11.0 无数据/设置变化但会恢复两个缺陷（all-dm 自聊输入被丢、disabled 显式行压住 all）**，不建议作为绕过。
 - **验证摘要（自动化/假 `dws` + 真实 normalizeEvent/Runtime/SQLite/effects，不是活体验收）**：v0.11.0 经独立审核后最终为 75 passed + 1 skipped（76 files）/ 1317 passed + 3 skipped、聚焦 16 spec 421 passed（完整见 [WS22 报告](test-reports/WS22.md)）。**v0.11.1 修复候选（本次）**：`pnpm typecheck` 通过；`pnpm test` **75 passed + 1 skipped（76 files）/ 1326 passed + 3 skipped（1329）**（较 v0.11.0 净增 9 条：`brain-policy` 53→57、`pipeline-all-conversations` 19→24；`channel-normalize` 41 条但修订 2 条旧断言并扩充自聊矩阵；旧 disabled-group 期望另改写 2 条、pipeline 1 条）；原 16-spec 聚焦组 **430 passed**（v0.11.0 421+9；另扩展 17 spec 含 brain-classifier/core-engine 447 passed）；`pnpm build` 成功；`pnpm pack:check` 16 artifacts / icon 711 bytes（版本断言 `0.11.1`）；`pnpm format:check` 全绿；`pnpm docs:settings` 后 `docs/011-settings-contract.md` 无差异（生成 64 字段）；管理 API 24、设置 64 字段/11 block、schema v2、8 页签。完整逐条实际输出、失败/改写旧期望理由与未验证项见 [WS22-fix1 报告](test-reports/WS22-fix1.md)。**v0.11.1 的真实账号验证（自聊事件入库、真实回复送达、真实回声、群流 self 过滤、任务/审批等）尚未进行，由 lead 之后执行；修复尚未在运行中的 DSH 重载/人工点验。**
+
+### 10.8 升级到 0.12.0（WS23 消息审核收件箱；分支 `feat/ws23-review-inbox`，待合并）
+
+- **状态与坐标**：目标版本 `0.12.0`（`package.json`、`PLUGIN_VERSION`、`check-pack` 三处）；分支 `feat/ws23-review-inbox`（worktree `dsh-4a7cc911-900c`，基线 `main` `1d2702b`），设计 `d470747`、后端 `cab2d86`、前端 `4286157`、文档/版本 `b1cd704`（v0.12.0）；**实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`，验证时工作树干净），待创建 PR、合并 `main` 与回填实际 merge/tag 坐标（由 lead 做）**；未合并 `main`、未建 PR、未打 tag、未发布 npm。未修改用户运行态 `state.db`/设置。
+- **新增/变更**：面板新增「审核」页签（第 3 个，位于会话之后，hash `#reviews`）：只读展示 `drafted` 草稿原文、目标与同线程最近 5 条历史；批准/驳回均需只读确认弹窗，单请求防重，pending/焦点圈定/Esc 禁用，live region 常驻；超时/网络失败不自动重发 POST，先重载并只读跨页完整核对。管理 API 24 → **27 条**（`GET reviews`、`POST reviews/:id/approve`、`POST reviews/:id/reject`）；领域新增终态 `rejected`、`Engine.rejectDraftReply`、`Engine.queueReply` 可选人工来源（追加 `reply.approved`，保留 `reply.queued`）、`Outbound.threadKey`；`ReplyReviewService` 为审核唯一服务入口，批准不重跑模型/闸门、只取库内原文与持久目标，窄口径 fail-closed；设置仍 **64 字段 / 11 block**，`cordis.patch.yml`、依赖、`engines.dsh`、`dsh.compatibility` 未改。
+- **迁移与回退（重要）**：`state.db` schema v2 → **v3**（`outbound.thread_key` 可空列、`outbound_thread_sent(thread_key,status,sent_at)`、额外 `decisions_status_updated(status,updated_at,id)`；只按精确证据回填，歧义/无证据 NULL；迁移失败回滚，v3 重开幂等）。升级前必须按 §9.4 做一致备份；旧版程序（≤0.11.1）拒绝打开 v3。**回退方法**：停 v3 插件并保留当前 v3 文件用于排查，恢复升级前备份的 `state.db`（含一致 WAL/SHM 或停机整目录备份），再用旧版启动；不支持删列/降 schema/手改 `user_version`。
+- **生效方式**：`pnpm install --frozen-lockfile && pnpm build` 后由宿主重新求值/重载 bundle（直接替换 profile `lib/` 时应停用→启用一次）；当前未在运行中的 DSH 做本分支装载/重载验证。运行后 `GET state` 应报告 `0.12.0`，健康检查 `database` 应为 schema v3。
+- **验证摘要**：实际自动化/构建/打包/格式/docs:settings 结果及 final-verifier 于 HEAD `b1cd704` 的最终独立实跑证据（首次 `pnpm check` exit 0，80 passed + 1 skipped 文件 / 1424 passed + 3 skipped tests，38.28s；`format:check`/`pack:check`/`docs:settings`+`docs/011` 无 diff 均 exit 0；完成后工作树干净；仅 `tests/state.spec.ts` forks worker 清理告警，16/16 passed、整体 exit 0，无断言失败）见 [WS23 测试报告](test-reports/WS23.md) §10 与 `CHANGELOG.md [0.12.0]`；**未验证**：真实钉钉账号发送/回执、真实浏览器/真机面板 E2E、真实读屏软件；历史无归属 Outbound 不进审核历史，仅 `sent` 入历史、每线程最多 5 条；损坏行接口映射有既有非阻断 Minor。
 
 ## 相关文档
 

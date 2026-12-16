@@ -24,6 +24,8 @@ import type {
   MonitorPauseResult,
   Overview,
   PersonaView,
+  ReviewAction,
+  ReviewPage,
   SettingsUpdateRequest,
   SettingsUpdateResult,
   SettingsView,
@@ -68,6 +70,13 @@ export interface TasksQuery {
 
 export interface AuditQuery {
   readonly offset?: number
+  readonly limit?: number
+}
+
+export interface ReviewsQuery {
+  /** Opaque keyset cursor returned by the previous page. */
+  readonly cursor?: string
+  /** Page size, 1..100; defaults to 20. */
   readonly limit?: number
 }
 
@@ -231,6 +240,24 @@ export interface ApiContract {
     request: { query?: AuditQuery }
     response: AuditPage
   }
+  'GET reviews': {
+    method: 'GET'
+    path: 'reviews'
+    request: { query?: ReviewsQuery }
+    response: ReviewPage
+  }
+  'POST reviews/:id/approve': {
+    method: 'POST'
+    path: 'reviews/:id/approve'
+    request: TargetedRequest
+    response: ReviewAction
+  }
+  'POST reviews/:id/reject': {
+    method: 'POST'
+    path: 'reviews/:id/reject'
+    request: TargetedRequest
+    response: ReviewAction
+  }
 }
 
 export type ApiRoute = keyof ApiContract
@@ -269,6 +296,9 @@ export const API_ROUTES = [
   { key: 'POST knowledge/search', method: 'POST', path: 'knowledge/search' },
   { key: 'POST monitor/pause', method: 'POST', path: 'monitor/pause' },
   { key: 'GET audit', method: 'GET', path: 'audit' },
+  { key: 'GET reviews', method: 'GET', path: 'reviews' },
+  { key: 'POST reviews/:id/approve', method: 'POST', path: 'reviews/:id/approve' },
+  { key: 'POST reviews/:id/reject', method: 'POST', path: 'reviews/:id/reject' },
 ] as const satisfies readonly ApiRouteDefinition[]
 
 /** Build an absolute same-origin API URL for a route and its path parameters. */

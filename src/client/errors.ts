@@ -12,12 +12,19 @@ export function errorText(error: Error, t: T): string {
       : t('errors.invalid', { status: 400 })
   }
   if (error.status === 403) return t('errors.forbidden')
-  if (error.status === 404) return t('errors.missing')
+  if (error.status === 404) {
+    return error.code === 'unknownDecision' ? t('reviews.error.processed') : t('errors.missing')
+  }
   if (error.status === 409) {
-    return error.conflict ? t('errors.conflict') : t('errors.refused', { code: error.code ?? 'conflict' })
+    if (error.conflict) return t('errors.conflict')
+    if (error.code === 'notReviewable') return t('reviews.error.processed')
+    if (error.code === 'reviewContextMissing') return t('reviews.error.contextMissing')
+    return t('errors.refused', { code: error.code ?? 'conflict' })
   }
   if (error.status === 503) {
-    return error.code === 'channel_unavailable' ? t('errors.channelUnavailable') : t('errors.notReady')
+    if (error.code === 'channel_unavailable') return t('errors.channelUnavailable')
+    if (error.code === 'reviews_unavailable') return t('reviews.error.unavailable')
+    return t('errors.notReady')
   }
   if (error.status >= 500) return t('errors.server', { status: error.status })
   return t('errors.request', { status: error.status })

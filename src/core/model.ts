@@ -79,6 +79,7 @@ export type DecisionStatus =
   | 'queued'
   | 'classified'
   | 'drafted'
+  | 'rejected'
   | 'sending'
   | 'sent'
   | 'send_unknown'
@@ -197,6 +198,14 @@ export interface Outbound {
   readonly id: string
   readonly idempotencyKey: string
   readonly kind: 'reply' | 'notice'
+  /**
+   * The thread this message belongs to, when its ownership is known.
+   *
+   * New replies and follow-ups always write it. Rows migrated from schema v2
+   * carry it only when the old data proves the owning thread; an unknown old
+   * row keeps it absent (SQL NULL) rather than guessing one.
+   */
+  readonly threadKey?: string
   readonly target: OutboundTarget
   readonly text: string
   readonly status: 'pending' | 'sent' | 'unknown' | 'failed' | 'dropped'

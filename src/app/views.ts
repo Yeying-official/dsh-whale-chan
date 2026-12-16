@@ -410,6 +410,8 @@ const OWNER_ACTIONS = new Set([
   'task.rejected',
   'task.cancelled',
   'task.retried',
+  'reply.approved',
+  'reply.rejected',
   'workspace.sessions-archived',
 ])
 

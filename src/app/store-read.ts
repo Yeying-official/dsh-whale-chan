@@ -185,10 +185,12 @@ export function assignmentFromRow(row: Row): Assignment {
 
 export function outboundFromRow(row: Row): Outbound {
   const peerUserId = nullableText(row['peer_user_id'])
+  const threadKey = nullableText(row['thread_key'])
   return {
     id: text(row['id']),
     idempotencyKey: text(row['idempotency_key']),
     kind: text(row['kind']) as Outbound['kind'],
+    ...(threadKey === null ? {} : { threadKey }),
     target: {
       kind: text(row['target_kind']) as Outbound['target']['kind'],
       conversationId: text(row['conversation_id']),

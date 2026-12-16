@@ -2,9 +2,69 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [0.11.1] - 2026-12-16（修复候选 · 分支 `fix/ws22-all-self-chat` · 未合并 main、未打 tag、未发布 npm）
+> **版本注记**：自 `0.12.0` 起，`review` 模式的待审草稿可以在面板「审核」页原样批准进入既有发送队列，或驳回不发送（见 [0.12.0]）。`0.11.x` 及更早版本记录中的“review 草稿无面板发送入口 / 不支持发送草稿 / 只能手动去钉钉处理”是当时版本的历史事实，不代表当前版本；当前契约以 `[0.12.0]`、[README](README.md) 与 [011 设置合约](docs/011-settings-contract.md) 为准。
 
-> 状态：修复 v0.11.0 运行反馈的「启用全部会话后，通过主人自己的自聊会话发消息没有回复」。分支 `fix/ws22-all-self-chat`（worktree `ws22-self-chat-fix`，基线 `main` `6d7c3f8`，v0.11.0 已合并）。修复提交 `99711b4`；文档/版本提交在其后见 `git log`。**未合并 `main`、未打 tag、未发布 npm；未改用户运行态 state.db/设置。修复后的真实账号验证尚未进行（由 lead 之后做）**；完整根因/实现/实际门禁输出见 [WS22-fix1 测试报告](docs/test-reports/WS22-fix1.md)。
+## [0.12.0] - 2026-12-16（消息审核收件箱 · 分支 `feat/ws23-review-inbox` · 实现/独立审核/final-verifier 最终独立验证通过，待创建 PR 与合并）
+
+> 状态：分支 `feat/ws23-review-inbox`（worktree `dsh-4a7cc911-900c`，基线 `main` `1d2702b` = v0.11.1 合并提交）。提交：`d470747` 设计文档、`cab2d86` 后端、`4286157` 前端、`b1cd704` 文档/版本（v0.12.0）。**未合并 `main`、未创建 PR、未打 tag、未发布 npm/GitHub Release；未改用户运行态 `state.db`/设置**。目标版本 `0.12.0`；独立审核全部通过（后端规格复审 PASS、后端质量复审 Ready Yes、前端规格 PASS、前端质量第二轮无 Critical/Important Ready to merge Yes）。**final-verifier 于 HEAD `b1cd704` 最终独立实跑首次即通过**：`pnpm check` exit 0（typecheck 0 错误；Vitest 80 passed + 1 skipped 文件 / 1424 passed + 3 skipped tests；Duration 38.28s；构建 `lib/client.js` 377.46 kB / gzip 78.36 kB、`lib/index.js` 537.30 kB / gzip 152.29 kB、`lib/index.d.ts` 0.90 kB / gzip 0.43 kB）；`pnpm format:check` exit 0（`All matched files use Prettier code style!`）；`pnpm pack:check` exit 0（16 artifacts, icon 711 bytes, version 0.12.0）；`pnpm docs:settings` exit 0（64 fields）且 `git diff --exit-code docs/011-settings-contract.md` exit 0（28,290 bytes，SHA-256 `685bbe…8af89`）；完成后 `git status` 干净；本次 `pnpm check` 出现 `[vitest-pool]` 终止 `tests/state.spec.ts` forks worker 的清理告警（该文件 16/16 passed、整体 exit 0，是运行器清理告警、非断言失败；最终 verifier 未遇到断言失败）。独立 verifier 结论：产品代码/测试/门禁/核心需求覆盖通过，仅 F1 文档状态由后续仅文档回填关闭，真实钉钉/真实浏览器/读屏仍未验证。验证时工作树干净；后续仅文档状态回填提交见 `git log`。完整证据、逐 spec 计数与未验证项见 [WS23 验收报告](docs/test-reports/WS23.md) 与 [WS23 设计·实施审核记录](docs/pr/WS23-review-inbox.md)。
+
+### Added
+
+- **面板「审核」页签（第 3 个，位于「会话」之后；hash `#reviews`）**：面板 8 → **9 页签**。只读卡片展示 `drafted` 审核草稿的完整原文（不 trim、不改空白/换行/emoji）、由持久化消息/线程推导的目标会话（标题、群聊/单聊、`threadKey`、`targetId`、会话 ID，单聊有可证明 `peer` 时显示对端）与同线程最近 5 条双方历史（时间升序、标注作者/方向/时间）。支持手动刷新、「加载更多」按不透明 `nextCursor` 分页（默认 20/页），无实时推送或后台轮询。
+- **二元人工审核动作**：批准/驳回都先打开只读确认弹窗（重复展示同一原文与目标，无输入框、无改正文/换目标入口），只提交路径决策 id。批准成功文案仅「已批准并进入发送队列」，驳回成功文案仅「已驳回且不会发送」；成功后重载列表。
+- **审核状态与可访问性**：单请求防重（`inflightRef` + pending）；pending 时按钮/关闭/Esc/遮罩禁用，Tab/Shift+Tab 焦点圈定于弹窗并在关闭后恢复触发按钮；常驻 `role=status aria-live=polite aria-atomic=true` live region（空时视觉隐藏而非 `display:none`），以递增 `seq` key 支持重复同文案播报；批准禁用原因通过可访问描述暴露；中英 locale 各新增 69 个 `tabs.reviews`/`reviews.*` key（各 778 顶层 key，含 `meta`）。
+- **管理 API 24 → 27 条**：`GET /whale-chan/api/reviews`（`cursor`、`limit` 默认 20、1..100，键集游标；只列 `drafted` 且草稿可读项）；`POST /whale-chan/api/reviews/:id/approve`；`POST /whale-chan/api/reviews/:id/reject`。新增稳定错误码 `400 invalid_query`、`404 unknownDecision`、`409 notReviewable`、`409 reviewContextMissing`、`503 reviews_unavailable`。
+- **`ReplyReviewService`（app 层唯一审核编排）与 `review-read.ts`（只读投影）**：HTTP 仅做参数/路径适配并调用服务；批准只从库内取 `decision.draft.text` 与 `threadTarget(thread, message)`，不信任请求体、不重跑模型/分类/检索/闸门、不直接调通道或写 SQL；驳回调用 `Engine.rejectDraftReply`。列表/目标/历史为批量只读查询，不随卡片数产生 N+1。
+- **领域增量**：`DecisionStatus` 增加终态 `rejected`；`Engine.rejectDraftReply`（只允许 `drafted → rejected`，追加 `reply.rejected { decisionId }`，不建 Outbound、不入队发送）；`Engine.queueReply` 增加可选人工审核来源 `{ by: 'owner' }`（同一命令追加 `reply.approved { decisionId, outboundId, idempotencyKey }` 并保留既有 `reply.queued`，事件仅含标识）；`Outbound`/`queueReply`/`queueFollowup` 写入可选 `threadKey` 归属；`OWNER_ACTIONS` 纳入 `reply.approved`/`reply.rejected`。
+- **数据库 schema v3**：`outbound.thread_key` 可空列；索引 `outbound_thread_sent(thread_key, status, sent_at)` 与额外实现索引 `decisions_status_updated(status, updated_at, id)`；旧 Outbound 仅按 `decisions.outbound_id` 精确一致关联或唯一 `task-finish:<taskId>:` 前缀对应的 `tasks.thread_key` 回填，歧义/无证据保持 NULL（旧无归属 Outbound 不进入审核历史）。
+- **测试与文档**：新增 `tests/reply-review.spec.ts`（35）、`tests/review-read.spec.ts`（19）、`tests/pipeline-review.spec.ts`（11）、`tests/review-migration.spec.ts`（5）、`tests/client-reviews.spec.tsx`（25）；新增 [WS23 验收报告](docs/test-reports/WS23.md)；同步更新 README、001/002/005/006/007/010/011/012/013、PROGRESS、compatibility 与设置文档生成脚本。
+
+### Changed
+
+- **版本升至 `0.12.0`**：`package.json`、`src/shared/limits.ts` 的 `PLUGIN_VERSION`、`scripts/check-pack.mjs` 的版本断言三处同步。`engines.dsh`（`^0.2.1-rc.5 || ^0.3.0-rc.1`）、`dsh.compatibility`、dependencies/devDependencies、`cordis.patch.yml` 均未改。
+- **前端通用能力**：`Modal` 增强焦点圈定、`initialFocusRef`、`closeDisabled`（其它页面默认行为不变）；`errors.ts` 映射审核错误码；`tabs.ts` 为 9 页签。`review` 模式当前语义为：生成 `drafted` 草稿后停住，人工在审核页原样批准进入既有发送队列或驳回；原自动回复行为/事件集/发送链不变。
+- **历史与列表行为**：审核历史只取同 `thread_key` 入站（排除对应 `deferred/echo` 回流）与同时满足 `status='sent'` 且 `sent_at` 非空的出站；同文独立消息不去重、NULL/跨线程不混入；SQL CTE/`ROW_NUMBER` 每线程每方向先取 Top5（截断前按分区统计畸形标记）再合并取最新 5 条升序。历史读取失败或畸形/不可读行只降级该卡并禁用批准、保留驳回；目标/上下文缺失禁用批准并返回 `409 reviewContextMissing`（不改状态），驳回仍可用。
+- **审核页恢复流**：超时/网络失败不自动重发 POST 也不宣告成功——先标记未确认并禁用、重载第一页，再用只读 `GET reviews?limit=100` 跟随 `nextCursor` 扫描完整待审核列表核对，核对找到/耗尽/仍在/混合/失败各有提示与状态，核对失败保持禁用；`409 notReviewable`/`404 unknownDecision`/`409 reviewContextMissing` 先 pending 再重载成功 resolved；`503` 等服务端错误保留弹窗可手动重试，刷新清旧错；加载更多失败保留旧卡仅重试下一页。
+- **文档生成**：`scripts/generate-settings-docs.mjs` 更新当前状态、27 条 API 清单、审核错误码与测试说明并重生成 `docs/011-settings-contract.md`（**字段表仍 64 字段 / 11 block，未手改**）。
+
+### Security
+
+- 审核三条路由沿用本机同源三层准入与 `x-whale-chan-request: 1` 守卫（在路由匹配与读请求体之前）；所有管理 JSON 响应带 `cache-control: no-store` 与 `x-content-type-options: nosniff`，不新增 CORS/跨源入口，不放宽 `auth: 'anonymous'` 语义。
+- 审核列表/历史含草稿与消息原文，属本机管理面敏感内容：正文不进入 URL、日志、审计摘要或领域事件（新事件只含标识）；批准只读取库内持久草稿原文与持久消息/线程推导目标，不读取也不信任请求体的正文/目标/状态/Outbound 字段。
+- 批准/驳回仅原样决定，不调用通道或模型；批准不重查设置、不撤销已入队发送。重复/并发失败方、已有 Outbound 状态或归属不一致一律 fail-closed（`409 notReviewable`）；批准命令与 `effects.enqueue('send', …)` 同一同步片段无 `await`。
+- 迁移前必须停写并一致备份 `state.db`（在线 `.backup` 或停机复制整目录含 WAL/SHM）；v3 单向、旧程序拒开、迁移失败事务回滚；scoped 回填不按正文/联系人/时间猜测归属，无法证明保持 NULL。
+
+### Compatibility
+
+- DSH 兼容区间与发布声明不变（`^0.2.1-rc.5 || ^0.3.0-rc.1`，`dsh.compatibility.dshReleases` 仍标记两个版本）；无新依赖/配置；插件仍为私有包（`private: true`）。
+- 设置 schema 与默认值不变（64 叶子字段 / 11 block）：`targets.rows[]` 仍支持 `at-me`/`group`/`dm`/`all`，审批模式与 `review` 语义未改；既有设置无需迁移或重存。
+- 自动回复调用 `queueReply` 不传人工来源，仍不产生 `reply.approved`、保持原幂等重绑与事件集；`queueFollowup`/自动回复现会写 Outbound `threadKey` 便于后续审核历史精确归属；旧 v2 数据升级后保留。
+- **破坏性边界**：`state.db` v3 无法被 0.11.1 及更早程序打开；回退旧版必须恢复升级前备份，不能直接指向 v3 库。管理 API 增加 3 条、面板增加 1 页签：只读客户端若枚举固定 24/8 个数需按 27/9 更新。
+
+### Migration
+
+- `SCHEMA_VERSION` 2→3：事务内 `ALTER TABLE outbound ADD COLUMN thread_key TEXT`（已存在则跳过）、`CREATE INDEX IF NOT EXISTS outbound_thread_sent ON outbound(thread_key, status, sent_at)`、`CREATE INDEX IF NOT EXISTS decisions_status_updated ON decisions(status, updated_at, id)`。
+- 回填顺序：① `decisions.outbound_id = outbound.id` 的引用决策 `thread_key` 非空且唯一时回填该值；② 其余 `idempotency_key LIKE 'task-finish:%'` 且仅唯一匹配 `task-finish:<taskId>:` 前缀、剩余后缀非空、对应任务 `thread_key` 非空的旧行回填；③ 歧义/无证据/其他旧行保持 NULL。
+- 旧 v2 行、设置、设置历史、审计、草稿、任务、审批、工作区与 Outbox 保留；已是 v3 重开不重复迁移/不改写；迁移中途失败整体回滚。
+- **升级前必须先备份 `state.db`**（停写后在线 `sqlite3 .backup` 或停机一致复制整目录含 WAL/SHM）。**回退**：停新版、保留 v3 文件用于排查、用升级前备份替换 `state.db`（并匹配移除/恢复旧 WAL/SHM）后再以旧版启动；不支持删列、降 `user_version` 或忽略版本读写（详见 [006 部署](docs/006-deployment.md) §9.4/§10.8）。
+
+### Verification
+
+- 实跑（2026-12-16，Windows，Node `v24.15.0`，pnpm `11.4.0`，工作树 `dsh-4a7cc911-900c`）：`pnpm typecheck` exit 0；`pnpm test` exit 0（**80 passed + 1 skipped 文件 / 81**；**1424 passed + 3 skipped tests / 1427**；Duration 52.27s；唯一 skip 既有 `knowledge-live`）；`pnpm check`（typecheck+test+build）exit 0（同计数，Duration 33.44s；final-verifier 于 HEAD `b1cd704` 复跑 exit 0、Duration 38.28s，见下）；`pnpm build` exit 0（`lib/client.js` 377.46 kB / gzip 78.36 kB；`lib/index.js` 537.30 kB / gzip 152.29 kB；`lib/index.d.ts` 0.90 kB / gzip 0.43 kB）；`pnpm pack:check` exit 0（`16 artifacts, icon 711 bytes`，版本断言 `0.12.0`）；`pnpm docs:settings` 两次 exit 0、均 `wrote docs/011-settings-contract.md with 64 fields` 且产物哈希一致（`685bbe47…18af89`，28,290 bytes）；`pnpm format:check` exit 0（修改文档经 Prettier 格式化后全仓检查通过）。收尾最终复跑 `pnpm check` exit 0（Duration 32.00s，同计数；独立 `pnpm test` 一次运行有 Vitest forks worker 退出清理告警但整体 exit 0）。**如实记录的一次性抖动**：收尾前一次中段 `pnpm check` 因既有 WS22 `tests/channel-supervisor.spec.ts` 子进程 ready 记录时序失败 1 例（期望 2 实际 1；1 failed / 1423 passed / 3 skipped，Duration 44.28s），未改测试/产品代码立即重跑即 exit 0；详见 [WS23 验收报告](docs/test-reports/WS23.md) §7.4。**final-verifier 最终独立验证（2026-12-16，HEAD `b1cd704`，Windows Node `v24.15.0`、pnpm `11.4.0`）**：`pnpm check` exit 0（首次即通过；typecheck 0 错误；Vitest 80 passed + 1 skipped 文件（81）/ 1424 passed + 3 skipped tests（1427）；Duration 38.28s；构建大小同前）；`pnpm format:check` exit 0（`All matched files use Prettier code style!`）；`pnpm pack:check` exit 0（16 artifacts, icon 711 bytes, version 0.12.0）；`pnpm docs:settings` exit 0 后 `git diff --exit-code docs/011-settings-contract.md` exit 0（28,290 bytes，SHA-256 `685bbe…8af89`）；完成后 `git status` 干净；最终 verifier 未遇到断言失败。本次 `pnpm check` 出现 `[vitest-pool]` 终止 `tests/state.spec.ts` forks worker 的清理告警，该文件 16/16 passed、整体 exit 0（清理告警非断言失败）；此前的 `review-read` worker 告警与 `channel-supervisor` 时序抖动记录保留在报告 §4.1/§7.4，详见 [WS23 验收报告](docs/test-reports/WS23.md) §10。
+- 新增测试实跑：`reply-review` 35、`review-read` 19、`pipeline-review` 11、`review-migration` 5、`client-reviews` 25；相关更新：`api-routes` 47、`contract` 14、`core-invariants` 16、`settings-service` 17、`store` 13、`client-shell` 10、`client-i18n` 9。独立 `pnpm test` 一度出现 Vitest forks worker 退出清理告警（`review-read.spec.ts` 19/19 通过且整体 exit 0），详见 [WS23 验收报告](docs/test-reports/WS23.md) §4.1。
+- 独立审查：后端规格首轮 I1 → 修复 `readableDraft` 单一真源/批扫描只计可读/游标对应最后返回项/approve 稳定 409 → 复审 PASS；后端质量 Important（历史全量载入 JS 无界）→ SQL Top5 窗口 + 索引/常量/同步护栏 → 复审 Ready Yes；前端规格 PASS；前端质量 Important（超时仅查第一页误清未确认项、空 live region `display:none`）及未提前宣称刷新 → 跨页完整核对/live region 视觉隐藏/分阶段 notice → 第二轮无 Critical/Important、Ready to merge Yes。
+
+### Known limitations
+
+- **未验证**：没有真实钉钉账号发送/订阅/回执验收（批准仅验证到 `sending` 入队与 fake/本地 effects 恢复）；没有真实浏览器/真机面板 E2E；没有真实读屏软件验证（审核页仅 jsdom 组件/查询/静态 CSS）；未在运行中的 DSH 重载本分支 bundle。批准成功只承诺入队，`sent` 才表示通道确认，`unknown` 不自动重发。
+- 功能有意收窄：无编辑正文、换目标、重新生成、批量、驳回理由、撤回已入队发送、重发或实时推送（手动刷新+分页）；批准后不重查设置、不撤销已入队发送。
+- 历史有界：每线程最多 5 条，仅同 `thread_key` 入站（排除 `deferred/echo`）与 `status='sent'` 且 `sent_at` 非空的出站；旧无 `thread_key` 归属的 Outbound 保持 NULL、不进入历史；历史不可用/目标缺失时禁用批准但保留驳回。
+- 极少数损坏/不可解码草稿行的接口映射不一致（既有非阻断 Minor，如不可解码 draft 的 reject 可能 500，正常数据不可达）；正常数据不触发。
+- 本版尚未合并/打 tag/发布；已通过独立审核与 final-verifier 最终独立验证（HEAD `b1cd704`）；下一步由 lead 创建 PR → 合并 `main` → 回填实际 merge/tag 坐标（后续仅文档状态回填提交见 `git log`；本子智能体未执行 Git 写命令）。真实钉钉发送、真实浏览器/真机面板 E2E 与真实读屏软件仍未验证。
+
+## [0.11.1] - 2026-12-16（已合并 `main` `1d2702b`、annotated tag `v0.11.1`；历史测试/自动化事实保留）
+
+> 状态（事实校正）：修复 v0.11.0 运行反馈的「启用全部会话后，通过主人自己的自聊会话发消息没有回复」。来源分支 `fix/ws22-all-self-chat`（worktree `ws22-self-chat-fix`，基线 `main` `6d7c3f8`，v0.11.0 已合并）。修复提交 `99711b4`；文档/版本提交在其后见 `git log`。该分支**已合并到 `main` `1d2702b`**（merge commit `chore(merge): ws22 all-conversations self-chat fix`，parents `6d7c3f8` + `8d5a32b`），并已有 annotated tag `v0.11.1` 指向 `1d2702b`；未发布 npm/GitHub Release；未改用户运行态 state.db/设置。完成时的“未合并 main、未打 tag”是当时分支状态；下方测试/自动化事实保留为 0.11.1 当时实测。**v0.11.1 修复后的真实账号验证仍未进行**；完整根因/实现/实际门禁输出见 [WS22-fix1 测试报告](docs/test-reports/WS22-fix1.md)。自 0.12.0 起，`review` 草稿由「审核」页处理，本节“未新增 review 草稿发送 UI/API”“`review` 草稿仍没有面板发送入口”等均只描述 0.11.1 及更早版本。
 
 ### Fixed
 

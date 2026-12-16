@@ -19,6 +19,11 @@ import type {
   MessageView,
   Overview,
   PersonaView,
+  ReviewAction,
+  ReviewHistoryItem,
+  ReviewItem,
+  ReviewPage,
+  ReviewTarget,
   SettingsView,
   Target,
   TargetsView,
@@ -300,6 +305,62 @@ export function auditFixture(overrides: Partial<AuditEntry> = {}): AuditEntry {
 
 export function auditPage(items: readonly AuditEntry[], nextOffset: number | null = null) {
   return { items, nextOffset }
+}
+
+export function reviewTargetFixture(overrides: Partial<ReviewTarget> = {}): ReviewTarget {
+  return {
+    title: '项目群',
+    conversationType: 'group',
+    threadKey: 'group:cid-1',
+    targetId: 'group-1',
+    conversationId: 'cid-1',
+    ...overrides,
+  }
+}
+
+export function reviewHistoryItemFixture(overrides: Partial<ReviewHistoryItem> = {}): ReviewHistoryItem {
+  return {
+    id: 'history-1',
+    direction: 'incoming',
+    authorId: 'user-1',
+    authorName: '小明',
+    text: '帮我整理一下周报',
+    at: NOW,
+    ...overrides,
+  }
+}
+
+export function reviewItemFixture(overrides: Partial<ReviewItem> = {}): ReviewItem {
+  return {
+    id: 'decision-1',
+    draft: {
+      text: '  第一行\n\n第二行 😀  ',
+      researched: false,
+      sources: [],
+    },
+    target: reviewTargetFixture(),
+    history: {
+      status: 'ok',
+      items: [reviewHistoryItemFixture()],
+    },
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  }
+}
+
+export function reviewPage(items: readonly ReviewItem[], nextCursor: string | null = null): ReviewPage {
+  return { items, nextCursor }
+}
+
+export function reviewActionFixture(overrides: Partial<ReviewAction> = {}): ReviewAction {
+  return {
+    decisionId: 'decision-1',
+    action: 'approved',
+    status: 'sending',
+    outboundId: 'outbound-1',
+    ...overrides,
+  }
 }
 
 export const statusTask = (status: TaskStatus): Task =>

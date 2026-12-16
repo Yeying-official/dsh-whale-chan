@@ -26,6 +26,42 @@ export interface DwsTarget {
   readonly enabled: boolean
 }
 
+/**
+ * Concrete kind of one delivered message.
+ *
+ * `all` is only a logical target kind: every event it produces is normalized to
+ * `group` (from the group-all stream) or `dm` (from the one-to-one-all stream),
+ * never to `all`. Existing code that switches on message/thread kind therefore
+ * keeps working without a third branch.
+ */
+export type DeliveryKind = 'at-me' | 'group' | 'dm'
+
+/**
+ * One physical `dws event consume` subscription stream.
+ *
+ * A plain target is one stream named after its kind. The `all` logical target
+ * expands into two independent single-event-key streams: `all-group` and
+ * `all-dm`, each with its own child process, ready line and subscribe id.
+ */
+export type SubscriptionStream = DeliveryKind | 'all-group' | 'all-dm'
+
+/**
+ * One physical subscription: exactly one event key, one process, one
+ * `subscribe_id`. Built by `subscriptionSpecs` in `targets.ts`, which is the
+ * single source shared by the supervisor and by dry-run validation.
+ */
+export interface SubscriptionSpec {
+  /** Stable identity of this physical subscription (`<targetKey>` or `<targetKey>#group|#dm`). */
+  readonly key: string
+  /** The logical target that owns the subscription; for `all`, id is `@all`. */
+  readonly target: DwsTarget
+  readonly stream: SubscriptionStream
+  /** Concrete kind every event of this stream normalizes to. */
+  readonly messageKind: DeliveryKind
+  readonly eventKey: string
+  readonly args: readonly string[]
+}
+
 /** One accepted inbound message; the channel emits exactly the core model. */
 export type ChannelEvent = InboundMessage
 

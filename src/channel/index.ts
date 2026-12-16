@@ -223,11 +223,14 @@ export { FILE_SEND_TIMEOUT_MS, buildFileSendArgs, sendFile, sendFileDetailed } f
 export { ChannelSupervisor } from './supervisor.ts'
 export type { EventSink } from './supervisor.ts'
 export {
+  ALL_EVENT_KEYS,
   consumeSpec,
   dedupeTargets,
   EVENT_KEYS,
   parsePeerAddress,
   resolveOwnerUserId,
+  streamTag,
+  subscriptionSpecs,
   targetKey,
   targetsFromSettings,
   withProfile,

@@ -73,8 +73,23 @@ export const PERMISSION_PRESETS = [
   'danger-full-access',
 ] as const satisfies readonly PermissionPreset[]
 
-export type TargetKind = 'at-me' | 'group' | 'dm'
-export const TARGET_KINDS = ['at-me', 'group', 'dm'] as const satisfies readonly TargetKind[]
+/**
+ * Kinds of a persisted target row.
+ *
+ * `at-me`, `group` and `dm` each subscribe one concrete stream. `all` is the
+ * WS22 logical target: one row that expands into two physical subscriptions
+ * (every group message and every one-to-one message the account receives).
+ * Messages and threads never carry `all`; they keep the concrete `group`/`dm`
+ * kind, and `@all` only marks where they came from.
+ */
+export type TargetKind = 'at-me' | 'group' | 'dm' | 'all'
+export const TARGET_KINDS = ['at-me', 'group', 'dm', 'all'] as const satisfies readonly TargetKind[]
+
+/** Reserved id of the single `all` target row; never an argv value for dws. */
+export const ALL_TARGET_ID = '@all' as const
+
+/** Generic display title of a group thread fed only by the all-conversations stream. */
+export const ALL_CONVERSATION_TITLE = '@全部' as const
 
 export type ReplyMode = 'auto' | 'review' | 'off'
 export const REPLY_MODES = ['auto', 'review', 'off'] as const satisfies readonly ReplyMode[]

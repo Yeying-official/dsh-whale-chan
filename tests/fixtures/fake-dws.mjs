@@ -189,6 +189,15 @@ async function runConsume(args) {
     process.exit(Number.isFinite(code) ? code : 0)
   }
 
+  // Test knob: simulate one all-conversations stream being refused by exiting
+  // before its ready line, without touching the other concurrently spawned
+  // stream. Never set for plain consumers.
+  if (process.env.FAKE_DWS_FAIL_EVENT_KEY === eventKey) {
+    process.stderr.write(`[event] simulated failure for ${eventKey}\n`)
+    trace('exit', { reason: 'forced-key', code: 1 })
+    process.exit(1)
+  }
+
   const subscribeId = process.env.FAKE_DWS_SUBSCRIBE_ID ?? `sub-${eventKey}-${process.pid}`
   process.stderr.write(`[event] ready event_key=${eventKey} bus_pid=${process.pid} subscribe_id=${subscribeId}\n`)
   trace('ready', { eventKey, subscribeId })

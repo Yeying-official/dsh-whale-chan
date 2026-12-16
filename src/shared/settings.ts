@@ -7,6 +7,7 @@
  */
 import { z } from 'zod'
 import {
+  ALL_TARGET_ID,
   APPROVAL_MODES,
   KNOWLEDGE_AUTH_MODES,
   LOG_LEVELS,
@@ -45,19 +46,46 @@ export const QuietHoursSchema = z
   })
   .strict()
 
-export const TargetRowSchema = z
+/** Input shape of one target row, before the per-kind `replyMode` default is filled. */
+const TargetRowInput = z
   .object({
     kind: z.enum(TARGET_KINDS),
     id: z.string().trim().min(1),
     label: z.string().trim().default(''),
     mentionOnly: z.boolean().default(true),
-    replyMode: z.enum(REPLY_MODES).default('auto'),
+    // Deliberately optional here: the default depends on the kind. Only a row
+    // whose kind is `all` defaults to `review`; every other row (including every
+    // row persisted before WS22) keeps the original `auto` default below.
+    replyMode: z.enum(REPLY_MODES).optional(),
     // A row persisted before this field existed parses as `manual`, so upgrading
     // never starts deciding tasks automatically.
     approvalMode: z.enum(APPROVAL_MODES).default('manual'),
     enabled: z.boolean().default(true),
   })
   .strict()
+  .superRefine((row, context) => {
+    // `all` is a logical target: its id is the reserved source marker that
+    // policy and health match on, never a conversation the owner typed.
+    if (row.kind === 'all' && row.id !== ALL_TARGET_ID) {
+      context.addIssue({
+        code: 'custom',
+        path: ['id'],
+        message: `an all target must use the fixed id ${ALL_TARGET_ID}`,
+      })
+    }
+  })
+
+/**
+ * One persisted target row.
+ *
+ * `replyMode` is the only field whose missing-value default depends on `kind`:
+ * a missing value on an `all` row is `review` (drafts first), while any other
+ * row keeps `auto`. An explicit value is always kept as written.
+ */
+export const TargetRowSchema = TargetRowInput.transform((row) => ({
+  ...row,
+  replyMode: row.replyMode ?? (row.kind === 'all' ? 'review' : 'auto'),
+}))
 
 export const MonitorSchema = z
   .object({
@@ -83,7 +111,23 @@ export const MonitorSchema = z
 
 export const TargetsSchema = z
   .object({
-    rows: z.array(TargetRowSchema).default([]),
+    // The singleton check lives on the array field, not on the object, so
+    // TargetsSchema keeps its plain object shape for the settings contract.
+    rows: z
+      .array(TargetRowSchema)
+      .default([])
+      .superRefine((rows, context) => {
+        const second = rows.findIndex(
+          (row, index) => row.kind === 'all' && rows.slice(0, index).some((r) => r.kind === 'all'),
+        )
+        if (second >= 0) {
+          context.addIssue({
+            code: 'custom',
+            path: [second],
+            message: `at most one all target row is allowed (id ${ALL_TARGET_ID})`,
+          })
+        }
+      }),
   })
   .strict()
 

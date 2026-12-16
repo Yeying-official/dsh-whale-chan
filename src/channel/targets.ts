@@ -5,21 +5,45 @@
  * are never resolved to ids here; discovery (`discover.ts`) produces candidates
  * for a person to confirm, and only the confirmed id is subscribed.
  */
+import { ALL_TARGET_ID } from '../shared/limits.ts'
 import type { Settings } from '../shared/settings.ts'
 import { ChannelError } from './errors.ts'
-import type { DwsTarget } from './types.ts'
+import type { DeliveryKind, DwsTarget, SubscriptionSpec, SubscriptionStream } from './types.ts'
 
 /**
- * The three event keys confirmed against dws 1.0.66 help output.
+ * The three concrete event keys confirmed against dws 1.0.66 help output.
  *
  * See `docs/009-dws-protocol.md`; changing a key is a protocol change, not a
- * configuration change.
+ * configuration change. The `all` streams live in `ALL_EVENT_KEYS` below so
+ * this ordinary three-key table stays exactly as it was.
  */
 export const EVENT_KEYS = {
   'at-me': 'user_im_message_receive_at',
   group: 'user_im_message_receive_group',
   dm: 'user_im_message_receive_o2o',
 } as const
+
+/**
+ * Event keys of the WS22 all-conversations streams.
+ *
+ * Evidence level [D]: both keys exist and are enabled in the local dws 1.0.71
+ * `event list --category im` catalog, are `rule_type=all` with no required
+ * params, and each accepts a single-key `event consume ... --dry-run`. Their
+ * flattened schema has the same field set (`type` names the stream). A real
+ * account subscription, real traffic, stop and TTL replay are NOT live-verified
+ * (docs/009-dws-protocol.md).
+ */
+export const ALL_EVENT_KEYS = Object.freeze({
+  group: 'user_im_message_receive_group_all',
+  dm: 'user_im_message_receive_o2o_all',
+} as const)
+
+/** Stable short tag of a stream used in aggregated health and validation errors. */
+export function streamTag(stream: SubscriptionStream): string {
+  if (stream === 'all-group') return 'group_all'
+  if (stream === 'all-dm') return 'o2o_all'
+  return stream
+}
 
 /**
  * Format one TTL for the `--ttl` flag.
@@ -90,50 +114,115 @@ export function parsePeerAddress(id: string): PeerAddress {
 }
 
 /**
- * Build the `event consume` spec for one target.
+ * Build the physical `event consume` specs for one logical target.
  *
- * The command is always flattened NDJSON with a TTL, so a reconnect recovers a
- * bounded window instead of replaying an unbounded history.
+ * A plain target yields exactly one spec whose args are byte-for-byte what
+ * `consumeSpec` always built. The `all` target yields two: one for the
+ * every-group stream and one for the every-one-to-one stream. Both are still
+ * single-event-key commands flattened to NDJSON with the shared TTL; neither
+ * carries `--group`, `--user` or `--open-dingtalk-id` (the reserved id `@all`
+ * is a source marker, never an argument).
  */
-export function consumeSpec(target: DwsTarget, settings: Settings): ConsumeSpec {
+export function subscriptionSpecs(target: DwsTarget, settings: Settings): SubscriptionSpec[] {
   const id = target.id.trim()
   if (id === '') throw new ChannelError('invalid-target', 'target id is empty')
-  const eventKey = EVENT_KEYS[target.kind]
-  const args = [
-    'event',
-    'consume',
-    eventKey,
-    '--flatten',
-    '-f',
-    'ndjson',
-    '--ttl',
-    ttlDuration(settings.dws.eventTtlHours),
-  ]
-  if (target.kind === 'group') {
+  const ttl = ttlDuration(settings.dws.eventTtlHours)
+  const baseArgs = (eventKey: string): string[] =>
+    withProfile(['event', 'consume', eventKey, '--flatten', '-f', 'ndjson', '--ttl', ttl], settings)
+
+  if (target.kind === 'all') {
+    if (id !== ALL_TARGET_ID) {
+      throw new ChannelError('invalid-target', `an all target must use the fixed id ${ALL_TARGET_ID}`)
+    }
+    const groupKey = ALL_EVENT_KEYS.group
+    const dmKey = ALL_EVENT_KEYS.dm
+    const key = targetKey(target)
+    const groupArgs = baseArgs(groupKey)
+    const dmArgs = baseArgs(dmKey)
+    return [
+      {
+        key: `${key}#group`,
+        target,
+        stream: 'all-group',
+        messageKind: 'group',
+        eventKey: groupKey,
+        args: groupArgs,
+      },
+      {
+        key: `${key}#dm`,
+        target,
+        stream: 'all-dm',
+        messageKind: 'dm',
+        eventKey: dmKey,
+        args: dmArgs,
+      },
+    ]
+  }
+
+  const kind: DeliveryKind = target.kind
+  const eventKey = EVENT_KEYS[kind]
+  const args = ['event', 'consume', eventKey, '--flatten', '-f', 'ndjson', '--ttl', ttl]
+  if (kind === 'group') {
     args.push('--group', id)
-  } else if (target.kind === 'dm') {
+  } else if (kind === 'dm') {
     const address = parsePeerAddress(id)
     args.push(address.flag, address.value)
   }
-  return { eventKey, args: withProfile(args, settings) }
+  return [
+    {
+      key: targetKey(target),
+      target,
+      stream: kind,
+      messageKind: kind,
+      eventKey,
+      args: withProfile(args, settings),
+    },
+  ]
+}
+
+/**
+ * Build the single `event consume` spec for one plain target.
+ *
+ * Kept as the compatibility wrapper around `subscriptionSpecs` for callers
+ * that only ever handle one stream. Calling it for an `all` target throws: the
+ * logical target needs both streams, and silently returning one of them would
+ * hide half the subscription. The supervisor and validation use
+ * `subscriptionSpecs` directly.
+ */
+export function consumeSpec(target: DwsTarget, settings: Settings): ConsumeSpec {
+  if (target.kind === 'all') {
+    throw new ChannelError(
+      'invalid-target',
+      'an all target expands into two subscriptions; use subscriptionSpecs instead of consumeSpec',
+    )
+  }
+  const [spec] = subscriptionSpecs(target, settings)
+  if (spec === undefined) throw new ChannelError('invalid-target', 'target produced no subscription spec')
+  return { eventKey: spec.eventKey, args: spec.args }
 }
 
 /**
  * Enabled targets in settings order, without duplicates.
  *
- * The at-me subscription is global: a second at-me row would subscribe the same
- * stream twice, so only the first is kept.
+ * The at-me subscription is global and the all-conversations target is a
+ * singleton: a second enabled row of either kind would subscribe the same
+ * stream(s) twice, so only the first is kept.
  */
 export function dedupeTargets(targets: readonly DwsTarget[]): DwsTarget[] {
   const seen = new Set<string>()
   const result: DwsTarget[] = []
   let atMe = false
+  let all = false
   for (const target of targets) {
     if (!target.enabled) continue
     if (target.id.trim() === '') continue
     if (target.kind === 'at-me') {
       if (atMe) continue
       atMe = true
+    }
+    if (target.kind === 'all') {
+      if (all) continue
+      all = true
     }
     const key = targetKey(target)
     if (seen.has(key)) continue

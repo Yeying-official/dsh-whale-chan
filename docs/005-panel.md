@@ -1,8 +1,8 @@
 # 005 面板
 
-> 状态：WS6 已实现管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示；WS17 新增**「知识库」页签**（第 8 个页签），并把管理 API 增至 24 条；WS18 在目标表增加「审批模式」列与按模式的警示文案；WS19 在设置页增加「任务成果投递」block，并在任务详情增加只读投递区块。**WS22（v0.11.0）在目标页增加「全部会话」行：添加按钮、类型下拉第四项 `all`、只读固定 ID 与按类型的提示，并把 `all` 的只读工作区投影显示为「按会话创建」。**入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 24 条冻结路由，不导入宿主实现层。
+> 状态：WS6 已实现管理面板（`feat/ws6-panel`）；WS14 在目标页工作区卡片上增加「归档会话」；WS15 在目标表增加只读「订阅」列与按类型的行内提示；WS17 新增「知识库」页签（当时为第 8 个页签、管理 API 24 条）；WS18 在目标表增加「审批模式」列与按模式的警示文案；WS19 在设置页增加「任务成果投递」block，并在任务详情增加只读投递区块；WS22（v0.11.0）在目标页增加「全部会话」行（添加按钮、类型下拉第四项 `all`、只读固定 ID、按类型提示、工作区显示「按会话创建」），v0.11.1（已合并 `main` `1d2702b`）修订其覆盖规则/自聊输入但不改面板。**当前 WS23（v0.12.0，分支 `feat/ws23-review-inbox`，实现与独立审核完成、待合并）新增第 3 个页签「审核」（`#reviews`，位于会话之后）：9 页签、27 条管理 API；草稿可在审核页只读查看、原样批准入队或驳回。**入口 `src/client/index.tsx`；视图在 `src/client/pages/*`；数据层在 `src/client/api.ts`；文案在 `locale/{zh,en}.json`（命名空间 `dshWhaleChan`）。面板只调用 `/whale-chan/api/*` 的 **27 条**冻结路由，不导入宿主实现层。
 
-面板是DSH助理**唯一的人工入口**：查看运行状态、浏览只读会话、批准/拒绝/取消/重试任务、维护目标与人设、配置本地知识库 MCP、按块修改设置、核对审计记录。它不发送钉钉消息，也不直接写数据库。
+面板是DSH助理**唯一的人工入口**：查看运行状态、浏览只读会话、在「审核」页只读检查草稿原文/目标/历史并原样批准或驳回、批准/拒绝/取消/重试任务、维护目标与人设、配置本地知识库 MCP、按块修改设置、核对审计记录。面板不直接调用发送层，也不直接写数据库；审核批准只提交决策 id，由宿主 `ReplyReviewService` 经既有 `Engine.queueReply → Outbound → send effect` 入队后交给发送层。
 
 ## 1. 结构
 
@@ -11,29 +11,30 @@ sidebar.panellist  ──  DSH助理图标
 main(whale-chan)
 └─ wc-panel                    固定高度、内部滚动
    ├─ wc-shell-head            标题「DSH助理」+ 健康徽标 + 刷新
-   ├─ wc-tabs                  role=tablist，八个页签
+   ├─ wc-tabs                  role=tablist，九个页签
    └─ wc-tabpanel              role=tabpanel，独立滚动区域
       └─ 当前页签视图
 ```
 
-- 页签顺序固定：概览、会话、任务、目标、人设、知识库、设置、审计。
+- 页签顺序固定：概览、会话、**审核**、任务、目标、人设、知识库、设置、审计（v0.12.0 起；`#reviews`）。
 - 当前页签写入 `localStorage["whale-chan.tab"]`，同时镜像到 URL hash（`#tasks`）；启动时 **hash 优先**，其次持久化值，最后概览。页签切换用 `history.replaceState`，不产生额外历史记录。
 - 刷新按钮重建当前页签轮询并重新拉取健康；切换页签会卸载旧页签，未保存草稿随组件卸载丢弃（同一页签内切换设置 block 不丢）。
 - 响应式：≥900px 时概览/人设/目标使用两栏或表单+预览栅格，窄屏单列；表格容器横向滚动；`.wc-tabpanel` 独立 `overflow:auto`，不撑破侧栏。
 - 页签条使用不透明面板底色（`--dsw-alias-bg-base`）而不是透明叠加，隐藏滚动条但保留 `overflow-x:auto`，窄屏可横向滚动；焦点/激活态用内嵌描边，不会被滚动容器裁切。桌面壁纸/装饰浮层可能悬浮在页面最上层（例如拉绳挂饰盖住最右侧页签），此时可拖动装饰、用键盘 ←/→ 或概览的快捷入口进入被遮挡的页签。
 
-## 2. 八个页签与数据来源
+## 2. 九个页签与数据来源
 
-| 页签   | 视图                                                                                   | 路由（全部经 `apiUrl`）                                                                                                                                                                                 |
-| ------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 概览   | 监控开关、通道状态、待批准/运行中/会话/启用目标计数、健康检查、最近 5 条审计、快捷入口 | `GET overview`（5s）、`GET health`（壳层 5s）、`GET tasks?status=running&limit=100`、`GET audit?limit=5`、`POST monitor/pause`                                                                          |
-| 会话   | 只读会话列表 → 消息详情；加载更早消息                                                  | `GET threads?offset&limit=20`、`GET threads/:key?before&limit=50`                                                                                                                                       |
-| 任务   | 状态筛选、任务详情、审批与动作弹窗、结果投递区块                                       | `GET tasks?status&offset&limit=20`、`GET tasks/:id`、`POST tasks/:id/{approve,reject,cancel,retry}`、`GET settings`（仅取 `tasks.workspaceRoot` 提示）                                                  |
-| 目标   | 目标表编辑、发现、校验、逐块保存、归档会话、订阅状态、审批模式                         | `GET targets`、`GET settings`（取 `targets` 的 revision）、`POST targets/discover`、`POST targets/validate`、`POST targets/:id/archive-sessions`、`PUT settings/targets`、`GET channel`（只读订阅状态） |
-| 人设   | 注册表驱动的表单 + 本地实时预览                                                        | `GET persona`、`PUT settings/persona`                                                                                                                                                                   |
-| 知识库 | 知识库总开关、最多 3 台 MCP 服务器、连接探测、检索测试、只读状态                       | `GET settings`、`GET knowledge`、`POST knowledge/test`、`POST knowledge/search`、`PUT settings/knowledge`                                                                                               |
-| 设置   | monitor/reply/research/tasks/delivery/models/dws/advanced 八个 block 的注册表表单      | `GET settings`、`PUT settings/:block`                                                                                                                                                                   |
-| 审计   | 时间/类型/摘要表格，加载更多                                                           | `GET audit?offset&limit=50`                                                                                                                                                                             |
+| 页签   | 视图                                                                                               | 路由（全部经 `apiUrl`）                                                                                                                                                                                 |
+| ------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 概览   | 监控开关、通道状态、待批准/运行中/会话/启用目标计数、健康检查、最近 5 条审计、快捷入口             | `GET overview`（5s）、`GET health`（壳层 5s）、`GET tasks?status=running&limit=100`、`GET audit?limit=5`、`POST monitor/pause`                                                                          |
+| 会话   | 只读会话列表 → 消息详情；加载更早消息                                                              | `GET threads?offset&limit=20`、`GET threads/:key?before&limit=50`                                                                                                                                       |
+| 审核   | 待审核草稿只读卡（原文/目标/最近 5 条历史）、批准/驳回确认弹窗、刷新与加载更多；无自动轮询（WS23） | `GET reviews?cursor&limit`（默认 20、1..100）、`POST reviews/:id/approve`、`POST reviews/:id/reject`（仅路径 id，不提交正文/目标）                                                                      |
+| 任务   | 状态筛选、任务详情、审批与动作弹窗、结果投递区块                                                   | `GET tasks?status&offset&limit=20`、`GET tasks/:id`、`POST tasks/:id/{approve,reject,cancel,retry}`、`GET settings`（仅取 `tasks.workspaceRoot` 提示）                                                  |
+| 目标   | 目标表编辑、发现、校验、逐块保存、归档会话、订阅状态、审批模式                                     | `GET targets`、`GET settings`（取 `targets` 的 revision）、`POST targets/discover`、`POST targets/validate`、`POST targets/:id/archive-sessions`、`PUT settings/targets`、`GET channel`（只读订阅状态） |
+| 人设   | 注册表驱动的表单 + 本地实时预览                                                                    | `GET persona`、`PUT settings/persona`                                                                                                                                                                   |
+| 知识库 | 知识库总开关、最多 3 台 MCP 服务器、连接探测、检索测试、只读状态                                   | `GET settings`、`GET knowledge`、`POST knowledge/test`、`POST knowledge/search`、`PUT settings/knowledge`                                                                                               |
+| 设置   | monitor/reply/research/tasks/delivery/models/dws/advanced 八个 block 的注册表表单                  | `GET settings`、`PUT settings/:block`                                                                                                                                                                   |
+| 审计   | 时间/类型/摘要表格，加载更多                                                                       | `GET audit?offset&limit=50`                                                                                                                                                                             |
 
 轮询只在概览与壳层健康徽标上启用（5s）；其余页签首次加载后手动刷新。所有请求都有 `AbortController`、15s 超时与卸载取消，卸载后不会再有状态写入。
 
@@ -79,7 +80,7 @@ main(whale-chan)
 - **全部会话行（WS22 / v0.11.0）**：类型下拉选项为 `at-me` / `group` / `dm` / `all`（`targets.kind.all`）。行编辑器底部新增「添加全部会话」按钮（`settings.rows.addAll`），插入一行 `{kind:'all', id:'@all', replyMode:'review', approvalMode:'manual', mentionOnly:true, enabled:true}`；草稿中已有一条 `all` 行时按钮禁用，且其它行的类型下拉中 `all` 选项也被禁用（现有 `all` 行自身的 `all` 选项保持可用，仍可切到别的类型；切走/删除后其它行 `all` 选项与添加按钮恢复可用——前端单例 guard，服务端 schema 也拒绝重复）。把任意行的类型改成 `all` 时，面板立即把该行 `id` 设为 `@all` 并回落安全默认 `mentionOnly=true` / `replyMode='review'` / `approvalMode='manual'`（保留描述备注与 `enabled`）；从 `all` 改回其它类型时若 `id` 仍是 `@all` 则清空为可编辑输入框，必须重新填真实 ID 才能保存。提示文案：`all` 的 ID 只读说明、`all` 的「仅 @」提示（只约束全量群聊流）、工作区与归档说明都同步包含全部会话。
 - **v0.11.1 修复不改变面板（WS22-fix1）**：`all` 启用时被禁用的旧显式目标行由 enabled `all` 接管、不再压住 `all`；行上的「启用」只控制该显式行本身是否订阅/是否可覆盖 `all`，在 `all` 仍启用时停用它不等于排除该会话（要停止全量监控请在 `all` 行关闭「启用」或删除该行；要排除个别会话的自动外发可保留该会话的 enabled 显式行并设 `replyMode=off` 等）。全量单聊流识别到主人发送者时作为自聊输入按上述策略处理（回帖回流仍显示为 echo 决策），全量群流仍过滤 self；面板无新增/改动控件、字段或文案。详见 [002 授权](002-authorization.md) §11.2/§11.6 与 [WS22-fix1 报告](test-reports/WS22-fix1.md)。
 - **全部会话的默认与校验（WS22）**：保存时每行仍显式发送所有字段；`rowsFromValue` 接受 `all`，把其 `id` 规范为 `@all`，并在 `replyMode` 缺失时对 `all` 回落到 `review`（旧三类行缺失仍回落 `auto`、`approvalMode` 缺失仍回落 `manual`）。对 `all` 行点「校验」会走宿主的两条 `--dry-run`（`group_all` / `o2o_all`），全部通过才显示有效，失败原因带子流前缀原样展示；发现 API `POST targets/discover` 传 `kind:'all'` 返回空候选（与 `@我` 一致）；面板的发现入口仍只提供群/单聊/@我。
-- **全部会话的只读工作区与订阅列（WS22）**：`GET targets` 的 `workspace` 对 `all` 是 `{path:null, mode:'per-conversation'}`，目标页「工作区」区块只显示「按会话创建」、**不渲染归档按钮**（对 `all` 的归档请求被宿主以 `per_conversation_workspace` 拒绝）；「订阅」列仍按 `targetId` 匹配，`all` 的两条物理子流在宿主被聚合为一条逻辑健康记录（`targetId:'@all', kind:'all'`，不暴露代表性 `subscribeId`，`readyAt` 仅在聚合 ready 时取最晚子流时间，错误带 `group_all:` / `o2o_all:` 前缀），所以每个目标行仍只有一个徽标。新行的默认 `review` 意味着群 @ 与单聊先落草稿、任务先等人批准，不改变既有 `review` 草稿没有面板发送入口的限制。
+- **全部会话的只读工作区与订阅列（WS22）**：`GET targets` 的 `workspace` 对 `all` 是 `{path:null, mode:'per-conversation'}`，目标页「工作区」区块只显示「按会话创建」、**不渲染归档按钮**（对 `all` 的归档请求被宿主以 `per_conversation_workspace` 拒绝）；「订阅」列仍按 `targetId` 匹配，`all` 的两条物理子流在宿主被聚合为一条逻辑健康记录（`targetId:'@all', kind:'all'`，不暴露代表性 `subscribeId`，`readyAt` 仅在聚合 ready 时取最晚子流时间，错误带 `group_all:` / `o2o_all:` 前缀），所以每个目标行仍只有一个徽标。新行的默认 `review` 意味着群 @ 与单聊先落草稿、任务先等人批准，WS23（v0.12.0）起 `review` 草稿由审核页处理（见 §3.9）。
 - **只读「订阅」列（WS15）**：`GET channel` 成功时表格多一列，每行显示该目标订阅状态的徽标（就绪/启动中/已停止/失败/残留/未知）、`N 次重启`（`restarts > 0` 时）与 `lastError` 原文；原因过长时视觉截断，`title` 保留全文。徽标按 `targetId` 匹配——同一个 id 出现多行时它们共享同一个状态，这是数据本身的边界而不是渲染取舍。列**只读**：点不动、不写入 `PUT settings/targets`，也不会因为状态是 `failed` 而阻止保存或校验。
 - 目标行编辑器下方是**只读工作区**区块：遍历 `GET targets` 的 `targets[].workspace`，显示目标名称/类型与 `path`（等宽字体，可复制到剪贴板）；`mode: 'ready'` 显示「已创建」，`mode: 'per-conversation'`（`at-me` 与 `open:` 单聊）显示「按会话创建」。该投影由宿主派生，不是可编辑字段，也从不写入 `PUT settings/targets`；响应中没有 `workspace` 时整个区块隐藏。`tasks.workspaceRoot` 是回复与任务的共用根，每个会话在根下拥有独立子目录；相对路径会被宿主忽略并回退到 `<stateDir>/workspaces`，设置页与目标页的提示文案同步说明这一点。
 - 发现：选择类型 + 关键词，`POST targets/discover` 返回候选；重复目标提示，加入草稿后需保存。单聊类型要求输入**联系人姓名**（placeholder 与群聊不同），候选优先带 `userId`，只有 open id 时给出 `open:<openDingtalkId>`。通道未接入时宿主返回 `503 channel_unavailable`，面板显示「通道尚未接入」。
@@ -142,29 +143,51 @@ main(whale-chan)
 
 设置页的「任务成果投递」block 与这个区块是两条独立路径：前者保存 `delivery` 设置（走 `PUT settings/delivery` 与 revision），后者只读任务记录；两者都不改任务状态。
 
+### 3.9 消息审核（WS23 / v0.12.0）
+
+- **页签与数据**：TABS 顺序 `overview, threads, reviews, tasks, targets, persona, knowledge, settings, audit`；审核页组件 `src/client/pages/reviews.tsx`，hash `#reviews`，沿用现有页签持久化/深链/刷新与卸载语义。进入页签拉取 `GET reviews { limit: 20 }`；「加载更多」带响应返回的不透明 `nextCursor` 追加下一页，末页 `nextCursor=null` 不显示可点加载入口；手动刷新是重新拉第一页。没有 WebSocket/SSE/后台轮询，也不保留卸载后的可操作旧卡片。
+- **只读卡片**：每卡以决策 id 标识，只读展示——完整草稿原文（`<p>` 只读文本，不截断、不改空白/换行/emoji、不是输入框）；目标（标题、群聊/单聊徽标、`threadKey`、`targetId`、`conversationId`，单聊且有 `peer` 时显示对端；`target=null` 显示「目标会话或上下文缺失，无法批准发送；仍可驳回此草稿。」）；最近 5 条历史（升序，逐条显示入站/出站徽标、作者名/标识、原文与时间；`history.status='unavailable'` 显示「历史消息暂不可用，无法显示最近消息。」并附批准禁用理由；`status='ok'` 且空显示「该会话暂无历史消息。」）。卡片元信息展示决策 id、创建时间、更新时间与「待审核」徽标；无选择目标、编辑正文、重新生成等控件。
+- **确认弹窗**：批准与驳回都先打开既有 `Modal`（`role=dialog`/`aria-modal`/`aria-labelledby`），标题分别为「确认批准发送」/「确认驳回草稿」，再次只读展示**同一份**草稿原文和目标及后果说明（批准文案明确进入发送队列且提交后不可撤回，不声称立即送达；驳回明确不会发送）。弹窗内无输入框；底部「取消」+「确认批准」/「确认驳回」。初始焦点落在取消按钮；Dialog 把 Tab/Shift+Tab 圈定在弹窗焦点链内（`controls.tsx#Modal` 新增 `initialFocusRef`、`closeDisabled` 与 Tab trap），关闭后恢复触发按钮焦点。
+- **pending 与防重**：确认后 `useMutation` 只发一个 `POST`（`approve` 或 `reject`，只含路径 id，不发送正文/目标/状态）；`inflightRef` + `mutation.pending` 挡住重复提交、重复打开及卡片操作。等待期间确认/取消/关闭按钮、卡片批准/驳回与刷新/加载更多禁用，`closeDisabled=true` 使 Esc、遮罩点击、关闭按钮均无效；成功后关闭弹窗并按当前语言播报结果、重载列表（已处理项离开列表）。失败时不宣告成功、不自动重试 POST。
+- **常驻 live region**：状态区 `<div role="status" aria-live="polite" aria-atomic="true" tabIndex={-1}>` 始终挂载在页面，空时用 `.wc-review-live:empty` 的视觉隐藏（`position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%)`），**不是 `display:none`**；每条提示带递增 `seq` 作为子节点 key，重复同一文案（例如两次相同成功/失败提示）也会更新 live region 重新播报。成功提示后焦点移到状态区。
+- **精确成功文案**：批准成功「已批准并进入发送队列」；驳回成功「已驳回且不会发送」。两者都随后重载列表，不把批准说成已发送/已送达/对方已收到。
+- **可用性规则**：首次加载/刷新中（`loading`）、加载更多中（`loadingMore`）、列表处于错误态、卡片批准/驳回 pending、未确认项等期间按钮禁用，标题/提示说明原因。`approve` 在 `target===null`、`history.status==='unavailable'`、未确认、`loadingMore` 或 `mutation.pending` 时禁用；`reject` 仅需草稿可读且不处于 loading/错误/未确认/mutation pending（`loadingMore` 期间仍可驳回）。disabled 按钮带本地化 `title`，且 `aria-describedby` 指向目标缺失/历史不可用说明节点；批准/驳回按钮 `aria-label` 含目标名与决策 id，避免同名按钮歧义。
+- **加载/空/错误/加载更多**：首次加载且无数据时显示 `Skeleton`（`role=status`）；空列表显示本地化空态；首屏请求失败显示错误横幅与重试按钮，清空旧错误后重新加载；「加载更多」失败保留已加载卡片，只在下方显示错误与「重试加载更多」，仅重试下一页，不清空已有卡片、不跳回第一页。
+- **409 / 404 / contextMissing**：动作错误先映射稳定错误码（不匹配服务端人类文案）：`404 unknownDecision` 或 `409 notReviewable` → 关闭弹窗、播报「正在刷新列表…」并重载；重载成功后播报 `processedResolved`「该项已被处理或不存在，已刷新列表。」。`409 reviewContextMissing` → 关闭弹窗、播报正在刷新、重载成功后播报 `contextMissingResolved`「批准缺少原消息、会话或目标上下文，当前无法发送；已刷新列表，仍可驳回该草稿。」。两者都不再次提交 POST。
+- **503 与其它服务端错误**：保留确认弹窗并显示弹窗内错误 Alert（`role=alert`），`reviews_unavailable` 显示「审核服务暂不可用，请稍后刷新后重试。」；pending 结束，用户可手动再次点确认重试（由人触发，非自动重试），或点弹窗内「刷新列表」关闭弹窗并重载，刷新同时清除旧 `mutationError`。未列出的失败不推断为成功。
+- **超时 / 网络失败（status 0）的未确认核对**：不做乐观成功，不自动重发 POST。失败后把该决策 id 加入 `unconfirmed` 并禁用该项（显示「请求结果尚未确认，刷新列表前无法操作该项。」），播报「请求结果未确认，正在重载并核对完整待审核列表…」，关闭弹窗并先重载第一页（`limit=20`）；随后以只读 `GET reviews` 用 **`limit=100`** 跟随 `nextCursor` 逐页扫描直到找齐全部未确认 id、`nextCursor===null` 或请求失败。扫描只读、绝不 POST。结果分三种文案与状态：① 核对完成且全部已不在待审核列表 → 播报「已核对完整列表，该项已不在待审核列表中，可能已被处理。」并解除未确认；② 仍在列表（全部仍在 / 部分仍在部分已移除）→ 分别播报「已刷新列表，该项仍在待审核中；请核对后再操作。」或混合计数文案，并按核对结果解除未确认标记（由用户核对后再操作）；③ 核对请求失败（包括首屏重载失败或扫描失败）→ 播报「请求结果未确认，且核对列表失败；请手动刷新后再操作。」，**保留禁用状态**，不自动重发。首屏重载加载期间该项仍禁用，未确认项不因第一页未出现就被误判为已处理。
+- **降级与边界**：历史不可用只降级该卡历史区并禁用批准，不影响其他卡、页面与驳回；目标/上下文缺失时保留草稿与驳回并禁用批准（API 同样以 `reviewContextMissing` 拒绝）。空历史但 `status=ok` 正常可批准。无实时推送（另一窗口已处理时由 409/404 纠正并重载）。不提供编辑、换目标、批量、撤回、重发或驳回理由。
+- **i18n / 响应式 / 主题**：新增文案全部进入 `locale/zh.json` 与 `locale/en.json`（各新增 69 个 `tabs.reviews`/`reviews.*` key，两边 key 集合一致）；`src/client/**` 无新增中文硬编码；卡片在窄屏纵向堆叠，长原文/历史自然换行不撑破容器，操作区不遮挡；沿用 `--dsw-alias-*` token、`focus-visible`、reduced-motion 与 44px 触控目标。
+
 ## 4. 错误、加载与空态
 
-| 情况                             | 表现                                                                                                                       |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| 无数据且首次加载                 | 骨架屏（`role=status`，label 本地化）                                                                                      |
-| 离线 / 超时                      | 错误横幅 + 重试；离线文案「无法连接…」，超时单独提示                                                                       |
-| `400`                            | 有 `issues` 时显示字段问题数并逐字段标注；否则显示输入不合法                                                               |
-| `400 per_conversation_workspace` | 归档弹窗内专用文案：该目标按会话创建工作区，没有单一工作区可归档                                                           |
-| `403`                            | 提示缺少同源校验头                                                                                                         |
-| `404`                            | 记录不存在或被删除；任务动作后自动重拉                                                                                     |
-| `404 unknown_target`             | 归档弹窗内专用文案：目标已被删除或不在当前设置里；弹窗保持打开可重试（不自动重拉 targets）                                 |
-| `409 settings_conflict`          | 「配置已在别处更新」+ 保留草稿 + 自动重拉 + 可重试                                                                         |
-| `409` 其他（状态冲突）           | 按 `code` 显示当前状态不允许，并重拉详情                                                                                   |
-| `503 channel_unavailable`        | 「钉钉通道尚未接入」                                                                                                       |
-| `GET channel` 失败（任意原因）   | 目标表只显示「订阅状态不可用」的提示条，**不**替换表格、不清空草稿、不拦编辑/保存/发现/校验/归档；刷新或等运行时就绪后再看 |
-| `503` 其他 / `state_unavailable` | 「宿主尚未就绪，请稍后重试」（归档弹窗内为归档专用文案）                                                                   |
-| 空列表                           | 本地化空态（会话/任务筛选/目标/审计/消息/最近活动）                                                                        |
+| 情况                             | 表现                                                                                                                                |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 无数据且首次加载                 | 骨架屏（`role=status`，label 本地化）                                                                                               |
+| 离线 / 超时                      | 错误横幅 + 重试；离线文案「无法连接…」，超时单独提示                                                                                |
+| `400`                            | 有 `issues` 时显示字段问题数并逐字段标注；否则显示输入不合法                                                                        |
+| `400 per_conversation_workspace` | 归档弹窗内专用文案：该目标按会话创建工作区，没有单一工作区可归档                                                                    |
+| `403`                            | 提示缺少同源校验头                                                                                                                  |
+| `404`                            | 记录不存在或被删除；任务动作后自动重拉                                                                                              |
+| `404 unknown_target`             | 归档弹窗内专用文案：目标已被删除或不在当前设置里；弹窗保持打开可重试（不自动重拉 targets）                                          |
+| `409 settings_conflict`          | 「配置已在别处更新」+ 保留草稿 + 自动重拉 + 可重试                                                                                  |
+| `409` 其他（状态冲突）           | 按 `code` 显示当前状态不允许，并重拉详情                                                                                            |
+| `503 channel_unavailable`        | 「钉钉通道尚未接入」                                                                                                                |
+| `GET channel` 失败（任意原因）   | 目标表只显示「订阅状态不可用」的提示条，**不**替换表格、不清空草稿、不拦编辑/保存/发现/校验/归档；刷新或等运行时就绪后再看          |
+| `503` 其他 / `state_unavailable` | 「宿主尚未就绪，请稍后重试」（归档弹窗内为归档专用文案）                                                                            |
+| `400 invalid_query`              | 审核列表的分页参数非法/游标损坏或排序版本不匹配；面板不自行拼造游标，提示输入不合法/加载失败，不清空已有可恢复信息                  |
+| `404 unknownDecision`            | 审核动作目标不存在：先提示正在刷新，重载成功后提示该项已被处理或不存在，不自动重试                                                  |
+| `409 notReviewable`              | 审核项非 `drafted`、重复/并发失败方或批准时已有 Outbound 冲突（fail-closed）：按已处理刷新列表；不自动重试 POST，不把失败显示成成功 |
+| `409 reviewContextMissing`       | 批准缺少可证明的原消息/线程/可发送目标：提示上下文缺失并刷新，草稿保留可驳回，批准不推进                                            |
+| `503 reviews_unavailable`        | 审核服务未装配：提示审核服务暂不可用，确认弹窗内保留错误可手动重试或点「刷新列表」清旧错；不自动重试                                |
+| 审核动作超时/网络失败            | 先标为未确认并禁用该卡、重载并只读跨页核对完整列表（`limit=100` + `nextCursor`），核对结束或失败分别提示；绝不自动重发 POST         |
+| 空列表                           | 本地化空态（会话/任务筛选/目标/审计/消息/最近活动）                                                                                 |
 
 所有失败都只显示稳定错误码与本地化文案，不回显宿主内部路径或堆栈。
 
 ## 5. i18n
 
-- 全部 UI 文案来自 `ctx.locale` 的 `dshWhaleChan` 命名空间；`locale/zh.json` 与 `locale/en.json` 各 **705 个顶层 key**（含 `meta`；按「`meta` 除外」口径为 **704**），key 集合由测试强制一致。WS14 新增 25 个 key（21 个 `targets.archive.*`、`targets.workspace.actions`、3 个 `errors.archive*`）；WS15 再新增 17 个（9 个 `targets.health.*`、`targets.discover.queryPlaceholderDm`、`settings.rows.idPlaceholder.*` 2 个、`settings.rows.idHint.*` 2 个、`settings.rows.mentionOnly.*` 3 个）；WS16 再新增 2 个（`settings.reply.autoRetry.label` / `.hint`），并把 `settings.persona.maxReplyChars.hint` 从“超过后截断或重新生成”改为“只约束正文，末尾引用链接不计入”；WS17 再新增 **117 个**：111 个 `knowledge.*`（服务器卡片、状态徽标、错误文案、检索结果、帮助卡片）、`settings.block.knowledge.label`、`settings.knowledge.enabled.label/hint`、`settings.knowledge.servers.label/hint` 与 `tabs.knowledge`；WS18 再新增 **6 个**：`targets.approvalMode.manual` / `.auto-approve` / `.auto-reject`、`settings.rows.approvalMode`、`settings.rows.approvalModeApproveWarning`、`settings.rows.approvalModeRejectWarning`；WS19 再新增 **56 个**：`settings.block.delivery.label`、4 个 `settings.delivery.*` 字段的 label/hint（8 个）、`settings.unit.bytes`，以及 46 个 `tasks.delivery.*`（投递区块标题/状态/提示/计数/表头/逐项状态与 19 个稳定原因文案）。
+- 全部 UI 文案来自 `ctx.locale` 的 `dshWhaleChan` 命名空间；`locale/zh.json` 与 `locale/en.json` 各 **778 个顶层 key**（含 `meta`；按「`meta` 除外」口径为 **777**；WS23 新增 69 个 `reviews.*` 键），key 集合由测试强制一致。WS14 新增 25 个 key（21 个 `targets.archive.*`、`targets.workspace.actions`、3 个 `errors.archive*`）；WS15 再新增 17 个（9 个 `targets.health.*`、`targets.discover.queryPlaceholderDm`、`settings.rows.idPlaceholder.*` 2 个、`settings.rows.idHint.*` 2 个、`settings.rows.mentionOnly.*` 3 个）；WS16 再新增 2 个（`settings.reply.autoRetry.label` / `.hint`），并把 `settings.persona.maxReplyChars.hint` 从“超过后截断或重新生成”改为“只约束正文，末尾引用链接不计入”；WS17 再新增 **117 个**：111 个 `knowledge.*`（服务器卡片、状态徽标、错误文案、检索结果、帮助卡片）、`settings.block.knowledge.label`、`settings.knowledge.enabled.label/hint`、`settings.knowledge.servers.label/hint` 与 `tabs.knowledge`；WS18 再新增 **6 个**：`targets.approvalMode.manual` / `.auto-approve` / `.auto-reject`、`settings.rows.approvalMode`、`settings.rows.approvalModeApproveWarning`、`settings.rows.approvalModeRejectWarning`；WS19 再新增 **56 个**：`settings.block.delivery.label`、4 个 `settings.delivery.*` 字段的 label/hint（8 个）、`settings.unit.bytes`，以及 46 个 `tasks.delivery.*`（投递区块标题/状态/提示/计数/表头/逐项状态与 19 个稳定原因文案）。
 - 覆盖页签、按钮、字段 label/hint、空态、错误、确认、成功/失败提示、危险项说明、无障碍标签；`src/client/**` 不含中文字面量（测试扫描），英文词典不含中文。
 - 插值沿用 DSH locale 的 `{name}` 语法（如 `{status}`、`{count}`、`{block}`、`{root}`）。
 - 宿主返回的检查详情、事件类型、目标 ID 是数据而非文案，按原样显示；事件类型使用等宽字体，避免伪装成翻译。
@@ -174,16 +197,17 @@ main(whale-chan)
 - 页签：`role=tablist` / `role=tab` / `role=tabpanel`，`aria-selected`、`aria-controls`、roving `tabIndex`；←/→/Home/End 移动并聚焦。
 - 焦点环统一使用 `:focus-visible` 描边（按钮、页签、输入、开关、目标行按钮）。
 - 开关是 `role=switch` + `aria-checked`；刷新、暂停、打开会话、加载更多均有 `aria-label`；健康徽标 `aria-live=polite`。
-- 弹窗：`role=dialog`、`aria-modal`、标题 `aria-labelledby`；打开后聚焦第一个输入，Esc 关闭，关闭后焦点回到触发按钮；点击遮罩关闭。
+- 弹窗：`role=dialog`、`aria-modal`、标题 `aria-labelledby`；打开后优先聚焦 `initialFocusRef`（审核确认弹窗为「取消」）或首个可用输入/按钮，Tab/Shift+Tab 焦点圈定在弹窗内；Esc/遮罩/关闭按钮在非 pending 时关闭，关闭后焦点回到触发按钮；`closeDisabled` 为真（审核 pending）时 Esc、遮罩、关闭按钮均无效。归档等其它弹窗沿用原有语义。
 - 键盘可完成批准/保存/取消/页签切换：Tab 可达全部控件，Enter/Space 激活按钮；审批弹窗内可从工作区输入 Tab 到「确认批准」回车提交（测试覆盖）。
 - 字段错误 `role=alert`，控件带 `aria-invalid`；骨架动画尊重 `prefers-reduced-motion`。
 - 归档弹窗沿用同一套 `role=dialog` 语义；结果区 `role=status aria-live=polite`，读屏会播报分区计数、截断提示与是否轮换；「归档会话」按钮的 `aria-label` 含目标名；pending 时 Esc 不关闭，避免误关掉正在进行的请求。
+- **审核页可达性（WS23）**：live region 常驻（空时视觉隐藏而非 `display:none`）、`seq` key 支持重复同文案播报、错误用 `role=alert`；批准/驳回按钮带含目标与决策 id 的 `aria-label` 与禁用原因 `title`/`aria-describedby`；确认弹窗标题清晰、只读原文/目标可读、pending 时 Esc/遮罩/关闭与按钮全部禁用；状态区可程序性聚焦。上述仅由 jsdom 组件/查询/静态 CSS 断言覆盖，**未做真实浏览器、真机或读屏软件验证**。
 - 主题只使用 `--dsw-alias-*` token 与 `color-mix`，无新增图标库；页面在深色主题下使用层级背景 + 语义色，对比度满足正文可读。
 
 ## 7. 已知限制（v1）
 
 1. **无收件箱会话**：会话页是只读视图，不能新建/回复/标记已读；宿主 `ThreadsPage` 的 `unreadCount` 目前恒为 0。任务失败或投递结果 `unknown` 只写审计通知，不创建 DSH 收件箱会话，因此这类事件在审计/概览中查看。
-2. **review 模式草稿没有面板入口**：闸门降级为 `review` 时后端只生成草稿、不自动发送；24 条冻结路由中没有 `decisions/*` 或发送动作，`GET threads/:key` 也只返回收到的消息。因此面板无法展示或确认草稿，主人需在钉钉中手动处理；扩展该能力需要新增路由与共享视图（v0.2 backlog）。
+2. **审核页是有界的二元人工审核入口（v0.12.0 / WS23），不是草稿编辑器**：只能在「审核」页对 `drafted` 草稿原样批准进入既有发送队列或驳回；不提供编辑/改写正文、换目标、重新生成、批量处理、驳回理由、撤回已入队发送或重发，也没有实时推送（手动刷新 + `nextCursor` 加载更多）。每张卡只展示最近 5 条历史，且只纳入同 `thread_key` 入站（排除 echo 回流）与 `status='sent'` 且 `sent_at` 非空的出站；历史不可用时批准禁用（驳回仍可），目标/上下文缺失时批准禁用（驳回仍可），旧无 `thread_key` 归属的 Outbound 保持 NULL、不进入历史。批准成功只承诺 `sending` 已入队，不承诺送达；`sent` 才表示通道确认，`unknown` 不自动重发；批准后不撤销已入队发送。schema v3 为单向迁移，回退旧版须恢复升级前 `state.db` 备份。**没有真实钉钉账号发送、真实浏览器/真机面板 E2E 或真实读屏软件验证**；极少数损坏/不可解码草稿行的接口映射不一致（如不可解码 draft 的驳回 500）为既有非阻断 Minor，正常数据不可达。
 3. **无实时推送**：概览与健康每 5s 轮询，其余页签手动刷新；没有 WebSocket 或 SSE。轮询在卸载时取消，不泄漏。
 4. **会话详情字段有限**：`MessageView` 没有「是否 @」与决策/草稿状态，v1 只展示发送者、方向、时间、正文；接口扩展后才能补齐。
 5. **任务详情字段有限**：`TaskDetail` 有 task/approval/messages 与只读 `delivery`（WS19），仍没有派工、结果与会话 ID；面板对可选的 `assignment`/`sessionId` 做前向兼容读取，缺失时明确提示。
@@ -196,7 +220,7 @@ main(whale-chan)
 12. **审批模式看不到“自动还是人工”**：目标页只负责编辑 `approvalMode`；任务详情与审计页的 `decidedBy`/actor 仍按既有映射显示 `owner`，自动批准与人工批准在 UI 上不可区分。机器可读信号只在 `approvals.decided_by`，面板尚未展示它。
 13. **投递区块只能看、不能操作**：没有逐文件重发、删除记录或“标记已处理”的入口；`unknown`/`failed`/`gone` 都不会自动重试，投递失败后需要重新发起任务。记录没有 TTL，旧任务的区块会一直保留。
 14. **投递状态不能证明送达**：`unknown` 只表示通道无法证明，面板不会把它显示成成功或失败；收件人只给名字时，只有唯一精确匹配才发送，同名/昵称差异会显示为解析失败。
-15. **全部会话只显示一条聚合健康（WS22）**：`GET channel` 的 wire 形状未改，`all` 行的两个物理子流（`group_all` / `o2o_all`）在宿主聚合为一个 `TargetHealth`；面板不分开显示各子流的重启次数/订阅 id，排障需看 `lastError` 的流前缀与 supervisor 日志中的流名/event key。`all` 行只是备注的 `label` 不会被当作会话标题，也不是草稿的发送入口——`review` 草稿仍没有面板发送路由。
+15. **全部会话只显示一条聚合健康（WS22）**：`GET channel` 的 wire 形状未改，`all` 行的两个物理子流（`group_all` / `o2o_all`）在宿主聚合为一个 `TargetHealth`；面板不分开显示各子流的重启次数/订阅 id，排障需看 `lastError` 的流前缀与 supervisor 日志中的流名/event key。`all` 行只是备注的 `label` 不会被当作会话标题，也不是草稿的发送入口——v0.12.0 起 `review` 草稿由「审核」页原样批准或驳回（见 §3.9）。
 
 ## 8. 相关文档
 
@@ -204,6 +228,8 @@ main(whale-chan)
 - [011 设置合约](011-settings-contract.md)
 - [013 安全](013-security.md)
 - [015 本地知识库 MCP](015-knowledge-mcp.md)
+- [WS23 设计](pr/WS23-review-inbox.md)
+- [WS23 测试报告](test-reports/WS23.md)
 - [WS6 PR](pr/WS6-panel.md)
 - [WS6 测试报告](test-reports/WS6.md)
 - [WS14 PR](pr/WS14-archive-sessions.md)

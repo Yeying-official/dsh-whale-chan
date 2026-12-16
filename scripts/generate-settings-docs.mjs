@@ -30,7 +30,7 @@ const rows = FIELDS.map(
 
 const doc = `# 011 设置合约
 
-> 状态：WS0 冻结字段，WS5a 起持久化（schema v2）；WS14（v0.4.0）把管理 API 增至 20 条，WS15（v0.5.0）增至 21 条，WS16（v0.6.0）新增 \`reply.autoRetry\`；WS17（v0.7.0）新增 \`knowledge\` block 与 3 条知识库路由，管理 API 增至 **24 条**，设置字段增至 **60 / 10**；WS18（v0.8.0）新增目标行 \`targets.rows[].approvalMode\`（\`manual\` / \`auto-approve\` / \`auto-reject\`，默认 \`manual\`），它是行内字段、不计入叶子字段，因此设置仍为 **60 / 10**、管理 API 仍 **24 条**；WS19（v0.9.0）新增 \`delivery\` block（4 个字段：enabled / maxRecipients / maxFiles / maxFileBytes），设置增至 **64 / 11**，管理 API 仍 **24 条**，schema 仍 2、无迁移；WS22（v0.11.0）让目标行 \`kind\` 增加第四个允许值 \`all\`（全部会话逻辑目标，固定 id \`@all\`、\`rows\` 中至多一条；缺省 \`replyMode\` 仅对 \`all\` 行默认 \`review\`，旧行仍 \`auto\`），它同样是行内字段值、不增加叶子字段，因此设置仍为 **64 / 11**、管理 API 仍 **24 条**、schema 仍 2、无迁移。生成来源：\`src/shared/fields.ts\`；默认值来源：\`src/shared/settings.ts\`（persona 的默认值与预设定义在 \`src/shared/persona-defaults.ts\`）；持久化实现：\`src/app/settings.ts\`。
+> 状态：WS0 冻结字段，WS5a 起持久化（schema v2）；WS14（v0.4.0）把管理 API 增至 20 条，WS15（v0.5.0）增至 21 条，WS16（v0.6.0）新增 \`reply.autoRetry\`；WS17（v0.7.0）新增 \`knowledge\` block 与 3 条知识库路由，管理 API 增至 **24 条**，设置字段增至 **60 / 10**；WS18（v0.8.0）新增目标行 \`targets.rows[].approvalMode\`（\`manual\` / \`auto-approve\` / \`auto-reject\`，默认 \`manual\`），它是行内字段、不计入叶子字段，因此设置仍为 **60 / 10**、管理 API 仍 **24 条**；WS19（v0.9.0）新增 \`delivery\` block（4 个字段：enabled / maxRecipients / maxFiles / maxFileBytes），设置增至 **64 / 11**，管理 API 仍 **24 条**，schema 仍 2、无迁移；WS22（v0.11.0）让目标行 \`kind\` 增加第四个允许值 \`all\`（全部会话逻辑目标，固定 id \`@all\`、\`rows\` 中至多一条；缺省 \`replyMode\` 仅对 \`all\` 行默认 \`review\`，旧行仍 \`auto\`），它同样是行内字段值、不增加叶子字段，因此设置仍为 **64 / 11**、管理 API 仍 **24 条**、schema 仍 2、无迁移。**当前 WS23（v0.12.0）新增消息审核收件箱：管理 API 由 24 → 27 条（\`GET reviews\`、\`POST reviews/:id/approve\`、\`POST reviews/:id/reject\`）；不新增设置字段/block，设置仍为 64 叶子字段 / 11 block；\`state.db\` schema 由 v2 → v3（单向迁移：\`outbound.thread_key\` 可空列、\`outbound_thread_sent(thread_key,status,sent_at)\` 与额外实现索引 \`decisions_status_updated(status,updated_at,id)\`，只按可证明归属回填旧 Outbound），设置表与设置行格式不变，升级前须备份 \`state.db\`，旧程序不能打开 v3。**生成来源：\`src/shared/fields.ts\`；默认值来源：\`src/shared/settings.ts\`（persona 的默认值与预设定义在 \`src/shared/persona-defaults.ts\`）；持久化实现：\`src/app/settings.ts\`。
 
 本文件是设置字段的唯一人读表格，由 \`scripts/generate-settings-docs.mjs\` 生成。机器可读的唯一真源是：
 
@@ -82,11 +82,14 @@ ${rows.join('\n')}
 - \`GET knowledge\`（WS17，第 22 条路由）：返回 \`KnowledgeView\`（\`enabled\`、\`servers[]\`、\`checkedAt\`）。每台服务器带 \`id\`、\`name\`、\`enabled\`、\`url\`、\`auth\`、\`tool\`、\`state\`（\`unknown\`/\`ready\`/\`error\`/\`unconfigured\`/\`disabled\`）与可选的 \`latencyMs\`、\`checkedAt\`、\`tools[]\`、\`lastError\`（单行、≤300 字符；可能是稳定失败词，也可能含服务器返回的脱敏 RPC 消息，但不含 API key、请求/响应体、请求头或 URL）。它**永远不含 \`apiKey\`**，不发起探测（探测只由 test/search 或启动时的后台预热触发）；知识库网关未装配为 \`503 knowledge_unavailable\`。
 - \`POST knowledge/test\`（WS17，第 23 条路由）：body 可选 \`{ serverId?: string }\`；给定时只探测该服务器（即使它是 \`enabled=false\`），未给定时探测所有启用且已配置的服务器。返回 \`KnowledgeTestResult\`（\`results[]\`，每项含 \`id\`、\`ok\`、\`latencyMs\`、\`tools[]\`、\`toolFound\`、\`checkedAt\` 与可选脱敏 \`error\`）；\`serverId\` 不在设置里为 \`404 unknown_server\`。
 - \`POST knowledge/search\`（WS17，第 24 条路由）：body \`{ query: string }\`，去空白后长度必须为 1–2000，否则 \`400 invalid_body\`；返回 \`KnowledgeSearchResult\`（\`query\`、\`degraded\`、可选 \`reason\`、\`facts[]\`、\`documents[]\`、\`servers[]\`）。它使用**已保存的**配置，不读请求里的服务器参数；知识库网关未装配为 \`503 knowledge_unavailable\`。
+- \`GET reviews\`（WS23，第 25 条路由）：可选查询 \`cursor\`（不透明键集游标）与 \`limit\`（默认 20，整数 1..100），按 \`updatedAt DESC, id DESC\` 返回 \`ReviewPage { items, nextCursor }\`；只列 \`status='drafted'\` 且草稿可读的项。每项只读投影草稿原文（\`text\`/\`researched\`/\`sources\`）、由持久化原消息与线程推导的目标（缺失为 \`null\`）及同线程最近 5 条双方历史（时间升序；不可用为 \`{status:'unavailable', items:[]}\`）。非法/越界 \`limit\` 或损坏/伪造/版本不符的游标为 \`400 invalid_query\`；列表为只读，不改变任何状态、不入队发送。服务未装配为 \`503 reviews_unavailable\`。
+- \`POST reviews/:id/approve\`（WS23，第 26 条路由）：路径中的决策 id 是唯一输入，请求体（含 \`text\`/\`target\`/\`threadKey\`/\`status\`/\`outboundId\` 等）不被读取。\`ReplyReviewService\` 同步校验决策仍为 \`drafted\`、草稿可读、原消息与线程存在且归属该线程，并由既有 \`threadTarget(thread,message)\` 推导目标；只取库内 \`decision.draft.text\` 原文调用 \`Engine.queueReply\`（可选人工审核来源，追加 \`reply.approved\` 并保留 \`reply.queued\`），随后在同一个同步片段内 \`effects.enqueue('send', outboundId, …)\`，中间无 \`await\`。成功返回 \`ReviewAction { decisionId, action:'approved', status:'sending', outboundId }\`，仅表示已入队，不表示送达；不重跑模型、不重查目标政策、不撤回已入队的发送。未知 id 为 \`404 unknownDecision\`；非 \`drafted\`、重复/并发失败方或已有 Outbound 状态/归属不一致（fail-closed）为 \`409 notReviewable\`；上下文/目标不足以为批准证明目标为 \`409 reviewContextMissing\`（不推进状态，仍可驳回）。
+- \`POST reviews/:id/reject\`（WS23，第 27 条路由）：路径 id 是唯一输入；\`Engine.rejectDraftReply\` 只允许 \`drafted → rejected\`，追加 \`reply.rejected { decisionId }\`，不创建 Outbound、不 enqueue 发送；不需要可发送目标（上下文缺失仍可驳回）。成功返回 \`ReviewAction { decisionId, action:'rejected', status:'rejected', outboundId:null }\`；未知 id 为 \`404 unknownDecision\`，非 \`drafted\` 为 \`409 notReviewable\`。
 - 所有管理请求要求 \`x-whale-chan-request: 1\`，缺失为 403 且不回传 \`stateDir\`。
 
 ## 持久化、revision 与 history（WS5a）
 
-设置自 schema v2 起持久化在 \`<stateDir>/state.db\`，不再是内存 canary。表结构：
+设置自 schema v2 起持久化在 \`<stateDir>/state.db\`，不再是内存 canary（WS23 起当前 \`SCHEMA_VERSION = 3\`；v2→v3 只给 \`outbound\` 增可空列 \`thread_key\`、建立索引并做有证据的回填，不改设置三表的数据形状）。设置表结构：
 
 | 表                | 列                                                                          | 说明                                        |
 | ----------------- | --------------------------------------------------------------------------- | ------------------------------------------- |
@@ -122,6 +125,11 @@ ${rows.join('\n')}
 | 400  | \`channel_error\`               | 通道一次性调用失败（消息已脱敏）                                          |
 | 404  | \`unknown_target\`              | 归档目标在 \`targets.rows\` 中不存在（按首行匹配）                          |
 | 404  | \`unknown_server\`              | \`knowledge/test\` 的 \`serverId\` 不在 \`knowledge.servers\` 中               |
+| 400  | \`invalid_query\`               | \`GET reviews\` 的 \`limit\` 越界/非整数，或 \`cursor\` 无法解码、校验失败或排序版本不符（WS23） |
+| 404  | \`unknownDecision\`             | \`POST reviews/:id/approve\` 或 \`reject\` 的决策 id 不存在（WS23） |
+| 409  | \`notReviewable\`               | 审核决策非 \`drafted\`、重复/并发失败方，或批准时已有 Outbound 的状态/归属不一致而 fail-closed（WS23） |
+| 409  | \`reviewContextMissing\`        | 批准缺少可证明的原消息/线程/可发送目标；不推进状态、不建 Outbound，仍可驳回（WS23） |
+| 503  | \`reviews_unavailable\`         | 审核服务 \`ReplyReviewService\` 未装配（手工构造的测试路由器）；三条审核路由统一返回（WS23） |
 | 503  | \`knowledge_unavailable\`       | 知识库网关未装配（手工构造的测试路由器）；三条知识库路由统一返回            |
 | 503  | \`channel_unavailable\`         | WS5a 未接入通道时的 \`targets/discover\` / \`targets/validate\`               |
 | 503  | \`state_unavailable\`           | 运行时尚未就绪或启动失败                                                  |
@@ -136,7 +144,7 @@ ${rows.join('\n')}
 1. schema 的全部叶子路径与 field registry 一一对应，没有遗漏或多余字段；
 2. 每个字段声明的默认值与 \`SettingsSchema.parse({})\` 的结果一致；
 3. 每个 block 至少有一个字段，且不存在未知 block；
-4. 24 个管理 API 端点唯一，方法/路径符合冻结前缀，URL 编码和必填路径参数正确；
+4. 27 个管理 API 端点唯一，方法/路径符合冻结前缀，URL 编码和必填路径参数正确；
 5. 所有 labelKey/hintKey 在中文和英文字典中都存在且非空，两个字典 key 集合一致；
 6. package 版本、engines、manifest、files 白名单与共享常量一致；
 7. 本文档包含每一个字段路径；
@@ -152,7 +160,7 @@ ${rows.join('\n')}
 
 \`tests/settings-service.spec.ts\` 证明持久化语义：默认值、重开数据库后不丢、block/全局 revision、409 冲突、深合并与数组替换、损坏行降级、v1→v2 迁移幂等、history 与变更通知。
 
-\`tests/api-routes.spec.ts\` 与 \`tests/task-actions.spec.ts\` 证明 24 条路由、分页边界、错误码、审批/拒绝/取消/重试与 launch effect；其中归档路由的 200/400/404/405/403/503、\`stopActivity\` 透传、分区与轮换由同一 spec 的归档用例覆盖，\`GET channel\` 的 200/503 由同一 spec 的通道用例覆盖，\`GET knowledge\` 的状态视图与「永不序列化 API key」、\`POST knowledge/test\` 的全量/单台探测与 \`404 unknown_server\`、\`POST knowledge/search\` 的 200/400 与查询长度边界由同一 spec 的知识库用例覆盖。
+\`tests/api-routes.spec.ts\` 与 \`tests/task-actions.spec.ts\` 证明 27 条路由、分页边界、错误码、审批/拒绝/取消/重试与 launch effect；其中归档路由的 200/400/404/405/403/503、\`stopActivity\` 透传、分区与轮换由同一 spec 的归档用例覆盖，\`GET channel\` 的 200/503 由同一 spec 的通道用例覆盖，\`GET knowledge\` 的状态视图与「永不序列化 API key」、\`POST knowledge/test\` 的全量/单台探测与 \`404 unknown_server\`、\`POST knowledge/search\` 的 200/400 与查询长度边界由同一 spec 的知识库用例覆盖。WS23 的三条审核路由（列表 200/400/503、批准/驳回 200/403/404/409/503 等，正文与目标语义）由 \`tests/reply-review.spec.ts\`、\`tests/review-read.spec.ts\`、\`tests/pipeline-review.spec.ts\`、\`tests/review-migration.spec.ts\` 与 \`tests/client-reviews.spec.tsx\` 覆盖，详见 [WS23 测试报告](test-reports/WS23.md)。
 
 \`tests/knowledge-*.spec.ts\` 与 \`tests/client-knowledge.spec.tsx\` 证明知识库通道：\`knowledge-mcp-client\`（JSON-RPC/SSE 解码、仅 \`-32002\` 触发一次 initialize 回退、拒绝 3xx 重定向、超时/中止/401/too_large/HTTP 错误/非法响应映射、密钥脱敏）、\`knowledge-normalize\`（三种返回形状、裸字符串标题、嵌套解包上限、事实/文档名清洗与去重）、\`knowledge-reader\`（URL 校验、auth 头、\`extraArguments\`、合并与降级、缓存键含 \`authHeader\`）、\`knowledge-service\`（状态缓存与签名失效、\`cacheKey\` 委托实时配置、单台/全量探测、面板检索、dispose）、\`knowledge-research\`（与 web 检索并行、失败互不牵连、空配置 no-op、80% 软预算）与面板知识库页（保存/revision/409、3 台上限、密码字段、探测与检索）。\`tests/knowledge-live.spec.ts\` 是默认跳过的真机验收用例（\`WHALE_KNOWLEDGE_LIVE=1\`）。
 

@@ -66,7 +66,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 3. `src/app/http.ts`：实现 handler，统一错误码映射（`missing` 404、`invalid` 400、`refused` 409、未就绪 503）。
 4. `src/app/store-read.ts`：只读查询加分页与行映射；写操作必须走 `Engine` 命令，不在 handler 里直接写库。
 5. `tests/api-routes.spec.ts` / `tests/task-actions.spec.ts`：覆盖成功、分页、错误码与同源守卫。
-6. 更新 `docs/011` 的“管理 API 变更”与 `docs/005` 的页签路由表。24 条是当前冻结数量（WS14 新增 `POST targets/:id/archive-sessions`，WS15 新增只读 `GET channel`，WS17 新增 `GET knowledge` / `POST knowledge/test` / `POST knowledge/search`；WS18 与 WS19 都不新增路由，WS19 只在 `GET tasks/:id` 增加只读 `delivery` 字段），可对照 [WS17 PR](pr/WS17-knowledge-mcp.md)；新增端点属于合约变更，需要评审。
+6. 更新 `docs/011` 的“管理 API 变更”与 `docs/005` 的页签路由表。**27 条**是当前冻结数量（WS14 新增 `POST targets/:id/archive-sessions`，WS15 新增只读 `GET channel`，WS17 新增 `GET knowledge` / `POST knowledge/test` / `POST knowledge/search`，WS23 新增 `GET reviews` / `POST reviews/:id/approve` / `POST reviews/:id/reject`；WS18 与 WS19 都不新增路由，WS19 只在 `GET tasks/:id` 增加只读 `delivery` 字段）。写操作走领域 `Engine` 命令；审核路由只调 app 层 `ReplyReviewService`，不信任请求体，列表/历史只读投影在 `src/app/review-read.ts`（细则见 [007 架构](007-architecture.md) §6.15 与 [005 面板](005-panel.md) §3.9），可对照 [WS17 PR](pr/WS17-knowledge-mcp.md)；新增端点属于合约变更，需要评审。
 
 ### 6.0 改动宿主兼容声明（WS20）
 
@@ -115,11 +115,11 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 - **brain**：stub `ModelPort` / `ResearchPort`；覆盖分类失败、低置信、回复清洗、限流、防环、静默。
 - **执行器**：fake `SessionHost`；覆盖批准门、工作区、模型路由、超时/取消、重试、回调次数、清单解析与 `summary` 剥离。
 - **投递**：`delivery-manifest`（纯解析，不需要宿主）、`effects-delivery`（fake channel + 临时 KV/Store）、`channel-file-send`（fake `dws` 夹具），覆盖工作区越界、大小/数量上限、名字歧义、`unknown` 不重发与崩溃槽位。真实 `dws` 文件发送不在自动化范围内，见 [WS19 报告](test-reports/WS19.md)。
-- **API**：真实 handler + 临时 Store；覆盖 24 条路由、错误码、分页、同源头；知识库三条路由用 fake `KnowledgeGateway` 覆盖 200/400/404/503/405 与“永不序列化 API key”。
+- **API**：真实 handler + 临时 Store；覆盖 27 条路由、错误码、分页、同源头；知识库三条路由用 fake `KnowledgeGateway` 覆盖 200/400/404/503/405 与“永不序列化 API key”；审核三条路由另由 `tests/reply-review.spec.ts`、`tests/review-read.spec.ts`、`tests/pipeline-review.spec.ts`、`tests/review-migration.spec.ts`、`tests/client-reviews.spec.tsx` 覆盖（受限列表/历史、确认与原样批准、并发与 fail-closed、schema v3 迁移与跨页超时核对，详见 [WS23 验收报告](test-reports/WS23.md)）。
 - **宿主接缝**：`tests/host-route.spec.ts` 用记录型 fake `webServer` 捕获 `registerHttp` 挂载的 route，直接调用 handler 的 stub 请求/响应，钉住 `kind`/`path`/`auth: 'anonymous'` 与“缺 `x-whale-chan-request` 即 403”。它不开 socket、不构造 `Runtime`，因此在没有宿主的环境里也能回归装载契约。
 - **知识库**：`tests/fixtures/mcp-server.ts` 起一个真实的本地 HTTP JSON-RPC 服务器（不是 mock `fetch`），覆盖 tools/list、tools/call、SSE、401、超大响应与超时；`knowledge-*.spec.ts` 不访问外网，`knowledge-live.spec.ts` 默认跳过，只有显式 `WHALE_KNOWLEDGE_LIVE=1` 才连真实 OntoRAG。
 - **会话身份/归档**：`tests/session-recovery.spec.ts` 与 `tests/session-archive.spec.ts` 用 fake registry、persistence 与 `SessionHost` 覆盖 generation、工作区重建、候选并集与轮换；归档的破坏性边界（不删目录、不 unarchive）由这些 spec 钉住，不要改成真实文件系统删除。
-- **客户端**：真实组件 + mock fetch；覆盖八页签、批准流、409 恢复、知识库保存/探测/检索、i18n、无障碍。
+- **客户端**：真实组件 + mock fetch；覆盖九页签（含审核页）、批准流、409 恢复、知识库保存/探测/检索、审核确认/焦点/常驻 live region/超时只读跨页核对与不自动重发、i18n、无障碍。
 - 不把真实账号、群 ID、消息正文写进夹具或快照；测试产物不进 git。
 
 ## 9. 打包与发布

@@ -1,6 +1,6 @@
 # WS23 · 消息审核收件箱设计及实施计划
 
-> 状态：**设计已评审，待实现**。本文件只记录已接受的设计与实施边界，不代表功能已实现或测试已通过；最终状态、实现偏差与实测证据由后续文档切片补充。
+> 状态：**实现/独立审核完成，待最终验证与合并**。§1–§12 保留 2026-12-16 设计评审时的原始设计正文（其中 §12“未完成后端/前端/测试/版本”是设计阶段当时状态，不随后事改写）；实施偏差、独立审核发现与修复、实测证据见文末 **§13 实施与审核记录**。
 > 目标版本：`0.12.0`。工作树：`dsh-4a7cc911-900c`。
 > 关联：[001 领域模型](../001-domain.md)、[002 授权与回复策略](../002-authorization.md)、[005 面板](../005-panel.md)、[007 架构](../007-architecture.md)、[011 设置合约](../011-settings-contract.md)、[013 安全](../013-security.md)、[WS22 全部会话](WS22-all-conversations.md)。
 
@@ -34,13 +34,13 @@
 
 ### 2.1 分层职责
 
-| 层 | 职责 | 明确禁止 / 边界 |
-| --- | --- | --- |
-| 管理 HTTP | 解析路径参数、查询游标与 `limit`，调用 app 层的 `ReplyReviewService`，将结果或稳定错误映射为 HTTP 响应。审批/驳回只从路径取决策 id。 | 不拼发送目标、不读取请求体中的正文/目标、不写 SQL、不直接调用通道或 `effects.enqueue`。 |
-| app：`ReplyReviewService` | 同步校验决策状态与上下文；读取持久化的决策、原消息和线程；以既有 `threadTarget(thread, message)` 求发送目标；正文只取 `decision.draft.text`；调用领域命令并 enqueue。另负责收件箱分页、目标投影与历史查询。 | 不调用通道、不写 SQL、不重新运行模型、不重新读取目标政策来决定是否撤销批准。 |
-| 领域：`Engine` | 持久化的状态迁移、Outbound 归属、幂等与审计事件：`queueReply`、新增 `rejectDraftReply`。 | 不感知 HTTP、UI、历史投影；不发送消息。 |
-| Outbox / effects / 发送层 | 既有 `send` effect、待发送状态、通道回执、失败处理与 `resumeOutbox`。 | 审核功能不新增 effect 类型、不直接调用发送层、不在回执未确认时声称送达。 |
-| 客户端 | 只读展示收件箱，提交决策 id，在确认弹窗中重复展示不可编辑的原文与目标，并处理 pending、错误和刷新。 | 不提交正文/目标作为发送依据；不自动重试 mutation；不从客户端计算结果决定收件人或正文。 |
+| 层                        | 职责                                                                                                                                                                                                        | 明确禁止 / 边界                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| 管理 HTTP                 | 解析路径参数、查询游标与 `limit`，调用 app 层的 `ReplyReviewService`，将结果或稳定错误映射为 HTTP 响应。审批/驳回只从路径取决策 id。                                                                        | 不拼发送目标、不读取请求体中的正文/目标、不写 SQL、不直接调用通道或 `effects.enqueue`。 |
+| app：`ReplyReviewService` | 同步校验决策状态与上下文；读取持久化的决策、原消息和线程；以既有 `threadTarget(thread, message)` 求发送目标；正文只取 `decision.draft.text`；调用领域命令并 enqueue。另负责收件箱分页、目标投影与历史查询。 | 不调用通道、不写 SQL、不重新运行模型、不重新读取目标政策来决定是否撤销批准。            |
+| 领域：`Engine`            | 持久化的状态迁移、Outbound 归属、幂等与审计事件：`queueReply`、新增 `rejectDraftReply`。                                                                                                                    | 不感知 HTTP、UI、历史投影；不发送消息。                                                 |
+| Outbox / effects / 发送层 | 既有 `send` effect、待发送状态、通道回执、失败处理与 `resumeOutbox`。                                                                                                                                       | 审核功能不新增 effect 类型、不直接调用发送层、不在回执未确认时声称送达。                |
+| 客户端                    | 只读展示收件箱，提交决策 id，在确认弹窗中重复展示不可编辑的原文与目标，并处理 pending、错误和刷新。                                                                                                         | 不提交正文/目标作为发送依据；不自动重试 mutation；不从客户端计算结果决定收件人或正文。  |
 
 新功能的管理面只有三个编排入口：列出待审核项、批准、驳回。批准和驳回沿同一条服务校验与领域命令边界完成；页面不直接复用自动回复的触发入口。
 
@@ -95,11 +95,11 @@ drafted ──rejectDraftReply───────> rejected
 
 ### 3.2 领域操作与事件
 
-| 操作 / 事件 | 约束与数据 |
-| --- | --- |
-| `Engine.queueReply` 的人工审核来源（可选） | 仅人工批准传入。在既有命令内追加 `reply.approved { decisionId, outboundId, idempotencyKey }`，既有 `reply.queued` 保持不变；两个事件都不含正文。自动回复不传该来源，事件集合不变。 |
-| `Engine.rejectDraftReply(decisionId)` | 仅允许 `drafted → rejected`；写入决策并把 `updatedAt` 推进到当前命令时间；追加 `reply.rejected { decisionId }`，不产生 Outbound。不得把 `rejected` 用于其他状态或让其他命令复活它。 |
-| 既有 `reply.sent` / `reply.unknown` / `reply.failed` | 人工批准与自动回复共用，回执仍由既有通道/Outbox 流程驱动；语义不改。 |
+| 操作 / 事件                                          | 约束与数据                                                                                                                                                                          |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Engine.queueReply` 的人工审核来源（可选）           | 仅人工批准传入。在既有命令内追加 `reply.approved { decisionId, outboundId, idempotencyKey }`，既有 `reply.queued` 保持不变；两个事件都不含正文。自动回复不传该来源，事件集合不变。  |
+| `Engine.rejectDraftReply(decisionId)`                | 仅允许 `drafted → rejected`；写入决策并把 `updatedAt` 推进到当前命令时间；追加 `reply.rejected { decisionId }`，不产生 Outbound。不得把 `rejected` 用于其他状态或让其他命令复活它。 |
+| 既有 `reply.sent` / `reply.unknown` / `reply.failed` | 人工批准与自动回复共用，回执仍由既有通道/Outbox 流程驱动；语义不改。                                                                                                                |
 
 事件数据只含决策、Outbound、幂等键等标识，不含草稿正文、历史正文、昵称或凭证。审计与领域事件不因审核新增正文落盘。
 
@@ -159,9 +159,9 @@ type ReviewHistoryItem = {
 
 审核历史是对同一线程的只读摘要，不是新的消息账本；只组合既有持久化数据，不写回消息、不改变 Outbound 状态。
 
-| 方向 | 数据来源 | 纳入条件 |
-| --- | --- | --- |
-| 入站 `incoming` | `messages` 中该线程的原始消息投影 | `authorId`、`authorName` 取持久化发送者信息，正文取原文，`at` 取 `messages.at`。排除对应决策 `reason='echo'` 的入站回流，避免它和真正的出站记录重复出现。相同正文的不同入站消息是不同事实，不按文本去重。 |
+| 方向            | 数据来源                          | 纳入条件                                                                                                                                                                                                                                                      |
+| --------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 入站 `incoming` | `messages` 中该线程的原始消息投影 | `authorId`、`authorName` 取持久化发送者信息，正文取原文，`at` 取 `messages.at`。排除对应决策 `reason='echo'` 的入站回流，避免它和真正的出站记录重复出现。相同正文的不同入站消息是不同事实，不按文本去重。                                                     |
 | 出站 `outgoing` | `outbound` 中精确属于该线程的记录 | 必须同时满足 `thread_key = 该线程`、`status = 'sent'`、`sent_at IS NOT NULL`；`at` 取 `sent_at`，正文取 Outbound 持久化文本，作者取该出站记录的发送者投影。`pending`、`unknown`、`failed`、`dropped` 均不算作已发送历史，包括有尝试记录但没有确认送达的情况。 |
 
 - 仅纳入按 `thread_key` 精确归属的消息；不从相似联系人、标题或正文推断跨线程消息。不同线程即使文本完全相同也互不混入。
@@ -180,11 +180,11 @@ type ReviewHistoryItem = {
 
 基地址沿用现有管理 API 前缀。新增 3 条路由，管理 API 总数由 **24 → 27**；设置字段仍 **64 字段 / 11 block**，不新增设置项。
 
-| 方法与路径 | 用途 | 请求 |
-| --- | --- | --- |
-| `GET reviews?cursor=<opaque>&limit=<n>` | 读取待审核页 | `limit` 默认 20，整数范围 1..100；`cursor` 为不透明键集游标。坏游标或非法 `limit` 返回 `400`。 |
-| `POST reviews/:id/approve` | 原样批准决策 `id` 并进入发送队列 | 无请求体业务字段；决策 id 只来自路径。 |
-| `POST reviews/:id/reject` | 驳回决策 `id`，不发送 | 无请求体业务字段；决策 id 只来自路径。 |
+| 方法与路径                              | 用途                             | 请求                                                                                           |
+| --------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `GET reviews?cursor=<opaque>&limit=<n>` | 读取待审核页                     | `limit` 默认 20，整数范围 1..100；`cursor` 为不透明键集游标。坏游标或非法 `limit` 返回 `400`。 |
+| `POST reviews/:id/approve`              | 原样批准决策 `id` 并进入发送队列 | 无请求体业务字段；决策 id 只来自路径。                                                         |
+| `POST reviews/:id/reject`               | 驳回决策 `id`，不发送            | 无请求体业务字段；决策 id 只来自路径。                                                         |
 
 ### 5.1 列表
 
@@ -199,6 +199,7 @@ type ReviewHistoryItem = {
   ```
 
   `nextCursor` 在还有下一页时为不透明字符串，末页为 `null`。客户端不解析、不自行拼造游标。`limit` 为 0、负数、超过 100、非整数或无法解析，以及伪造/损坏/不适用于当前排序的游标，都返回 `400`，不得静默改回默认值。
+
 - 查询失败不得用空页伪装成功；历史局部的降级见 §4。
 
 ### 5.2 动作响应
@@ -218,16 +219,16 @@ type ReviewAction = {
 
 ### 5.3 状态码与稳定错误
 
-| HTTP | 条件 | 结果 / 客户端应理解 |
-| --- | --- | --- |
-| `200` | 列表成功、批准成功或驳回成功 | 分别返回 `ReviewPage` 或 `ReviewAction`。 |
-| `400` | 列表 `limit` 越界/非法，或 `cursor` 无法解码/校验失败 | 拒绝请求，不返回猜测页。 |
-| `403` | 既有管理面准入失败（如缺少同源请求守卫头） | 沿用既有鉴权结果，不泄露审核正文。 |
-| `404 unknownDecision` | 动作路径的决策 id 不存在 | 客户端说明该项已不存在/已被处理并重载列表。 |
-| `405` | 对新路由使用非约定 HTTP 方法 | 方法不允许，不产生状态变化。 |
-| `409 notReviewable` | 决策非 `drafted`（包括已 `sending`、`sent`、`send_unknown`、`send_failed`、`rejected` 等）；重复/并发失败方；或人工批准遇到已有 Outbound 但状态/归属不一致的 fail-closed 情况 | 不产生第二份 Outbound/发送或错误绑定；客户端说明该项已处理或当前不可审核并重载。 |
-| `409 reviewContextMissing` | 草稿可读，但批准所需的持久上下文或可发送目标无法证明/已缺失 | 批准不推进决策、不创建 Outbound；草稿保留供驳回。客户端禁用批准并显示上下文缺失，不可把它显示成已发送。 |
-| `503` | 新路由所需 `ReplyReviewService` 尚未装配 | 新功能暂不可用；旧路由行为不变。 |
+| HTTP                       | 条件                                                                                                                                                                          | 结果 / 客户端应理解                                                                                     |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `200`                      | 列表成功、批准成功或驳回成功                                                                                                                                                  | 分别返回 `ReviewPage` 或 `ReviewAction`。                                                               |
+| `400`                      | 列表 `limit` 越界/非法，或 `cursor` 无法解码/校验失败                                                                                                                         | 拒绝请求，不返回猜测页。                                                                                |
+| `403`                      | 既有管理面准入失败（如缺少同源请求守卫头）                                                                                                                                    | 沿用既有鉴权结果，不泄露审核正文。                                                                      |
+| `404 unknownDecision`      | 动作路径的决策 id 不存在                                                                                                                                                      | 客户端说明该项已不存在/已被处理并重载列表。                                                             |
+| `405`                      | 对新路由使用非约定 HTTP 方法                                                                                                                                                  | 方法不允许，不产生状态变化。                                                                            |
+| `409 notReviewable`        | 决策非 `drafted`（包括已 `sending`、`sent`、`send_unknown`、`send_failed`、`rejected` 等）；重复/并发失败方；或人工批准遇到已有 Outbound 但状态/归属不一致的 fail-closed 情况 | 不产生第二份 Outbound/发送或错误绑定；客户端说明该项已处理或当前不可审核并重载。                        |
+| `409 reviewContextMissing` | 草稿可读，但批准所需的持久上下文或可发送目标无法证明/已缺失                                                                                                                   | 批准不推进决策、不创建 Outbound；草稿保留供驳回。客户端禁用批准并显示上下文缺失，不可把它显示成已发送。 |
+| `503`                      | 新路由所需 `ReplyReviewService` 尚未装配                                                                                                                                      | 新功能暂不可用；旧路由行为不变。                                                                        |
 
 上表稳定错误码是客户端分支依据，不靠匹配人类文案。未列出的传输失败、超时或未知 5xx 不得推断批准/驳回成功。
 
@@ -251,10 +252,10 @@ type ReviewAction = {
 
 ### 6.2 历史回填只做有证据的归属
 
-| 来源 | 可证明的归属规则 |
-| --- | --- |
-| 历史人工/自动回复的 Outbound | 只按 `decisions.outbound_id` 指向该 Outbound 的精确关联，回填对应 `decisions.thread_key`。 |
-| 历史任务成果回帖的 Outbound | 只按既有幂等键前缀 `task-finish:<taskId>:` 识别任务回帖，再以该 `taskId` 对应 `tasks.thread_key` 回填。前缀匹配须能唯一解析任务；不是任意以 `task-finish:` 开头的字符串都当作可证明。 |
+| 来源                         | 可证明的归属规则                                                                                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 历史人工/自动回复的 Outbound | 只按 `decisions.outbound_id` 指向该 Outbound 的精确关联，回填对应 `decisions.thread_key`。                                                                                            |
+| 历史任务成果回帖的 Outbound  | 只按既有幂等键前缀 `task-finish:<taskId>:` 识别任务回帖，再以该 `taskId` 对应 `tasks.thread_key` 回填。前缀匹配须能唯一解析任务；不是任意以 `task-finish:` 开头的字符串都当作可证明。 |
 
 同一旧行若两类规则都不能证明归属，`thread_key` 保持 **NULL**，不猜、不使用正文相似度、不按时间或联系人补。NULL 是旧数据的合法未知归属，不参与 §4 的精确历史查询。新写入的两类 Outbound 按 §3.3 直接写入归属，不依赖回填。
 
@@ -294,6 +295,7 @@ type ReviewAction = {
   - 驳回成功：**“已驳回且不会发送”**。
 
   不把批准成功说成“已发送/已送达/对方已收到”；真实送达不在该动作响应中，历史也只显示 `sent`。
+
 - 成功后关闭弹窗、更新状态区并重载列表，使已不再 `drafted` 的卡片消失。失败时保留卡片的可恢复信息，不把失败显示成成功。
 - `409 notReviewable` 或 `404 unknownDecision`：说明该项已被其他请求处理或已不存在，立即重载列表纠正视图；不自动再次提交。`409 reviewContextMissing`：明确说明当前无法批准，保持草稿和驳回路径可用，不当作已处理或已发送；不得再次启用批准直到重载后服务端投影允许。
 - `503`、其它服务端失败：显示本地化的暂不可用/失败状态，可刷新后按当前真实状态重试；不得自动重试 mutation。
@@ -309,15 +311,15 @@ type ReviewAction = {
 
 ## 8. 版本与契约口径
 
-| 项目 | WS23 口径 |
-| --- | --- |
-| 发布版本 | 新功能升 **`0.12.0`**；同步 `package.json`、`PLUGIN_VERSION` 与 `scripts/check-pack.mjs` 的版本断言。 |
-| 管理 API | **24 → 27**：新增列表、批准、驳回三条；旧路由路径、方法和行为不变。 |
-| 设置合约 | 仍 **64 字段 / 11 block**；默认值与既有字段语义不变，`docs/011-settings-contract.md` 重生成不应出现设置字段变化。 |
-| 面板 | 新增审核页签后共 **9 个页签**，对应 `#reviews`。 |
-| 数据库 | `state.db` schema **v3**；`outbound.thread_key` 可空，新增 `(thread_key, status, sent_at)` 索引；v2→v3 单向迁移。 |
-| 兼容性 | 自动回复路径默认不改；新版本可迁移 v2；旧程序不能打开 v3；回退需升级前备份。 |
-| 依赖与权限 | 不新增 npm 依赖、通道命令、通道权限、发送者权限或管理面越权入口。 |
+| 项目       | WS23 口径                                                                                                         |
+| ---------- | ----------------------------------------------------------------------------------------------------------------- |
+| 发布版本   | 新功能升 **`0.12.0`**；同步 `package.json`、`PLUGIN_VERSION` 与 `scripts/check-pack.mjs` 的版本断言。             |
+| 管理 API   | **24 → 27**：新增列表、批准、驳回三条；旧路由路径、方法和行为不变。                                               |
+| 设置合约   | 仍 **64 字段 / 11 block**；默认值与既有字段语义不变，`docs/011-settings-contract.md` 重生成不应出现设置字段变化。 |
+| 面板       | 新增审核页签后共 **9 个页签**，对应 `#reviews`。                                                                  |
+| 数据库     | `state.db` schema **v3**；`outbound.thread_key` 可空，新增 `(thread_key, status, sent_at)` 索引；v2→v3 单向迁移。 |
+| 兼容性     | 自动回复路径默认不改；新版本可迁移 v2；旧程序不能打开 v3；回退需升级前备份。                                      |
+| 依赖与权限 | 不新增 npm 依赖、通道命令、通道权限、发送者权限或管理面越权入口。                                                 |
 
 契约测试应在最终实现同步断言版本、路由数、设置字段/块数、页签数、schema 版本与新导出类型；不得通过删除旧用例或放宽旧行为断言来让新测试通过。
 
@@ -358,50 +360,114 @@ type ReviewAction = {
 
 以下为**实现必须覆盖**的验收矩阵。当前仅为计划，未执行、未得出通过结论；实现报告须以真实运行结果填写。
 
-| 范畴 | 必须证明的行为 |
-| --- | --- |
-| 草稿不发送 | 经 `review` 闸门生成的 `drafted` 草稿可被列出，但 `outbound` 无对应记录、发送 spy/通道 fake 为 0 次 `send`；仅查看列表、刷新、读取历史也不改变任何状态或入队。 |
-| 批准原文与目标 | 批准后 Outbound 正文与 `decision.draft.text` 一致，包含前导/尾随空白、换行、连续空格与 emoji 也不被 trim/改写；目标来自持久化 `threadTarget(thread, message)`，不是请求体或 UI 提交值；只产生一个 Outbound、一个 `send` effect。 |
-| 批准状态与事件 | 人工批准仅走 `drafted → sending`，响应 `approved/sending` 且有 `outboundId`；同一命令带 `reply.approved` 与既有 `reply.queued`，数据仅含标识；`reply.approved` 不声称送达。自动回复不新增人工批准事件。 |
-| 驳回 | 驳回仅 `drafted → rejected`，发 `reply.rejected {decisionId}`，Outbound/发送 effect 为 0；终态不再列出；对已 `rejected` 或任何非 `drafted` 状态再驳回为 409。 |
-| 发送恢复 | 通道停止时批准只得到 `sending` + `pending` Outbound、外部未发送；恢复通道后 `resumeOutbox` 只发送一次。批准并持久化后在 enqueue/发送前崩溃并重开同一 SQLite 库，恢复仍只发送一次；已 `sent` 后重开不重复发送。`unknown` 不自动重发。 |
-| 历史规则 | 只纳入入站消息与 `thread_key` 精确匹配且 `status='sent' AND sent_at IS NOT NULL` 的出站；`pending`/`unknown`/`failed`/`dropped` 与 `sent_at` 为空的记录不展示为历史。入站时间取 `messages.at`，出站取 `sent_at`。 |
-| 历史数量与顺序 | 多于 5 条时取该线程最新 5 条，再按时间升序返回；不返回全局最新 5 条，不颠倒为降序。可构造同文不同消息验证不按正文去重。 |
-| 回声与隔离 | `reason='echo'` 的入站回流被排除，真实发出的一条只在出站方向显示一次；同文独立真实消息不丢。两个线程含相同文本、相似联系人名称或交叉时间时历史互不混入；无法证明 `thread_key` 的历史 NULL 行不进入任何线程历史。 |
-| 历史/上下文降级 | 历史查询失败只让该卡 `history.unavailable/[]`，整页仍 200 且其他卡正常，该卡禁用批准但可驳回；目标/上下文缺失时草稿可读并可驳回，批准 API 为 409 `reviewContextMissing`、Outbound 与发送为 0；UI 禁用批准。 |
-| 列表契约 | 默认限制 20、边界 1/100 可用，0/负数/101/非整数/坏游标/坏 limit 为 400；仅 `drafted`，按 `updatedAt DESC,id DESC` 键集分页；同时间用 id 稳定破平；翻页无重复/漏项到已见位置；末页 `nextCursor=null`。批准/驳回后的项离开列表。 |
-| 状态码与幂等 | 未知 id 为 404 `unknownDecision`；非 `drafted`（含 `sending`/`sent`/`send_unknown`/`send_failed`/`rejected`）、重复批准/驳回、并发失败方为 409 `notReviewable`。已有 Outbound 但决策状态/归属不一致时 fail-closed，不绑定旧 Outbox、不新增发送。 |
-| 并发竞争 | 同一决策同时发出批准与驳回时在领域命令串行化下恰一胜，恰有一个终态结果；批准胜时只一个 Outbound/一个 send，驳回胜时零 Outbound/零 send，失败方 409。两个并发批准不能各入队一次。 |
-| 请求体不信任 | 向批准/驳回发送恶意或自拟的 `text`、`target`、`threadKey`、`status`、`outboundId` 等字段，数据库仍取 `decision.draft.text` 与持久上下文，请求体字段不生效；列表仅返回约定字段，不返回额外敏感数据。 |
-| 管理面边界 | 新路由缺同源守卫头为 403，错误方法为 405，非法列表参数为 400，服务未装配为 503；旧路由不回归。错误与日志不回显凭证或发送堆栈。 |
-| 审计不含正文 | `reply.approved`、`reply.rejected` 及既有 `reply.queued` 事件不含正文、历史正文或昵称；新管理面审计摘要/日志无草稿正文，正文只存在于必需的决策/Outbound 持久数据与 GET 响应/界面展示。 |
-| 自动回复无回归 | 无人工来源的自动回复仍从既有 `queueReply` 路径只建一个 Outbound、只 `send` 一次，不出现 `reply.approved`/`reply.rejected`；回执/重试语义不变。 |
-| v2→v3 迁移 | 从真实 v2 测试库升级：全部表行/正文/状态/回执与既有数据保留；新列存在且旧行初始可空，索引存在；只按 `decisions.outbound_id` 回填回复、按 `task-finish:<taskId>:` 加任务 `thread_key` 回填任务回帖；无证据/冲突不清的行保持 NULL。新 `queueReply`/`queueFollowup` 正确写 `thread_key`。 |
-| 新库与重开 | 全新库直接为 v3；已迁移库再次打开不重复迁移/回填、不改变记录；旧版本程序对 v3 库拒绝打开而非冒险读写。备份恢复路径有文档并在迁移验证中演练可恢复性（仅测试副本）。 |
-| 面板结构与 i18n | shell 为 9 页签，新页签 hash `#reviews` 可深链/刷新进入；中英 key 集合一致且值非空，client 无新增中文硬编码；卡片无编辑控件、无宽表，移动视口可读、长文换行。 |
-| UI 正常流 | 首次加载/骨架、空态、错误重试、加载更多与刷新可用；只读显示草稿原文与目标、最近 5 条升序历史；历史 unavailable 有明确降级提示且不伪造“无历史”，同时禁用批准、保留驳回。 |
-| UI 确认与等待 | 批准、驳回都弹确认且重复显示同份原文/目标且不可改；确认只发一个请求，pending 两按钮禁用、无自动重试；成功 aria-live 分别准确播报“已批准并进入发送队列”“已驳回且不会发送”，随后重载，不宣称送达。 |
-| UI 失败恢复 | 409 `notReviewable`/404 显示已处理并重载；`reviewContextMissing` 禁用批准、保留驳回；503/其它失败可恢复；超时/网络失败不立即允许重试，先重载确认服务端已处理状态后再决定。 |
-| UI 无障碍 | 弹窗焦点进入后圈定且关闭恢复；pending 时 Esc 不能关；Tab 可达、Enter/Space 可操作；正确 status/alert/aria-live 与禁用状态，不只依赖颜色。 |
-| 版本/契约收口 | `package.json`、`PLUGIN_VERSION`、`check-pack` 为 `0.12.0`；API 27、设置 64/11、面板 9、schema v3；类型检查、构建、格式、pack/契约与完整回归按实际门禁执行并记录真实结果。 |
+| 范畴            | 必须证明的行为                                                                                                                                                                                                                                                                         |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 草稿不发送      | 经 `review` 闸门生成的 `drafted` 草稿可被列出，但 `outbound` 无对应记录、发送 spy/通道 fake 为 0 次 `send`；仅查看列表、刷新、读取历史也不改变任何状态或入队。                                                                                                                         |
+| 批准原文与目标  | 批准后 Outbound 正文与 `decision.draft.text` 一致，包含前导/尾随空白、换行、连续空格与 emoji 也不被 trim/改写；目标来自持久化 `threadTarget(thread, message)`，不是请求体或 UI 提交值；只产生一个 Outbound、一个 `send` effect。                                                       |
+| 批准状态与事件  | 人工批准仅走 `drafted → sending`，响应 `approved/sending` 且有 `outboundId`；同一命令带 `reply.approved` 与既有 `reply.queued`，数据仅含标识；`reply.approved` 不声称送达。自动回复不新增人工批准事件。                                                                                |
+| 驳回            | 驳回仅 `drafted → rejected`，发 `reply.rejected {decisionId}`，Outbound/发送 effect 为 0；终态不再列出；对已 `rejected` 或任何非 `drafted` 状态再驳回为 409。                                                                                                                          |
+| 发送恢复        | 通道停止时批准只得到 `sending` + `pending` Outbound、外部未发送；恢复通道后 `resumeOutbox` 只发送一次。批准并持久化后在 enqueue/发送前崩溃并重开同一 SQLite 库，恢复仍只发送一次；已 `sent` 后重开不重复发送。`unknown` 不自动重发。                                                   |
+| 历史规则        | 只纳入入站消息与 `thread_key` 精确匹配且 `status='sent' AND sent_at IS NOT NULL` 的出站；`pending`/`unknown`/`failed`/`dropped` 与 `sent_at` 为空的记录不展示为历史。入站时间取 `messages.at`，出站取 `sent_at`。                                                                      |
+| 历史数量与顺序  | 多于 5 条时取该线程最新 5 条，再按时间升序返回；不返回全局最新 5 条，不颠倒为降序。可构造同文不同消息验证不按正文去重。                                                                                                                                                                |
+| 回声与隔离      | `reason='echo'` 的入站回流被排除，真实发出的一条只在出站方向显示一次；同文独立真实消息不丢。两个线程含相同文本、相似联系人名称或交叉时间时历史互不混入；无法证明 `thread_key` 的历史 NULL 行不进入任何线程历史。                                                                       |
+| 历史/上下文降级 | 历史查询失败只让该卡 `history.unavailable/[]`，整页仍 200 且其他卡正常，该卡禁用批准但可驳回；目标/上下文缺失时草稿可读并可驳回，批准 API 为 409 `reviewContextMissing`、Outbound 与发送为 0；UI 禁用批准。                                                                            |
+| 列表契约        | 默认限制 20、边界 1/100 可用，0/负数/101/非整数/坏游标/坏 limit 为 400；仅 `drafted`，按 `updatedAt DESC,id DESC` 键集分页；同时间用 id 稳定破平；翻页无重复/漏项到已见位置；末页 `nextCursor=null`。批准/驳回后的项离开列表。                                                         |
+| 状态码与幂等    | 未知 id 为 404 `unknownDecision`；非 `drafted`（含 `sending`/`sent`/`send_unknown`/`send_failed`/`rejected`）、重复批准/驳回、并发失败方为 409 `notReviewable`。已有 Outbound 但决策状态/归属不一致时 fail-closed，不绑定旧 Outbox、不新增发送。                                       |
+| 并发竞争        | 同一决策同时发出批准与驳回时在领域命令串行化下恰一胜，恰有一个终态结果；批准胜时只一个 Outbound/一个 send，驳回胜时零 Outbound/零 send，失败方 409。两个并发批准不能各入队一次。                                                                                                       |
+| 请求体不信任    | 向批准/驳回发送恶意或自拟的 `text`、`target`、`threadKey`、`status`、`outboundId` 等字段，数据库仍取 `decision.draft.text` 与持久上下文，请求体字段不生效；列表仅返回约定字段，不返回额外敏感数据。                                                                                    |
+| 管理面边界      | 新路由缺同源守卫头为 403，错误方法为 405，非法列表参数为 400，服务未装配为 503；旧路由不回归。错误与日志不回显凭证或发送堆栈。                                                                                                                                                         |
+| 审计不含正文    | `reply.approved`、`reply.rejected` 及既有 `reply.queued` 事件不含正文、历史正文或昵称；新管理面审计摘要/日志无草稿正文，正文只存在于必需的决策/Outbound 持久数据与 GET 响应/界面展示。                                                                                                 |
+| 自动回复无回归  | 无人工来源的自动回复仍从既有 `queueReply` 路径只建一个 Outbound、只 `send` 一次，不出现 `reply.approved`/`reply.rejected`；回执/重试语义不变。                                                                                                                                         |
+| v2→v3 迁移      | 从真实 v2 测试库升级：全部表行/正文/状态/回执与既有数据保留；新列存在且旧行初始可空，索引存在；只按 `decisions.outbound_id` 回填回复、按 `task-finish:<taskId>:` 加任务 `thread_key` 回填任务回帖；无证据/冲突不清的行保持 NULL。新 `queueReply`/`queueFollowup` 正确写 `thread_key`。 |
+| 新库与重开      | 全新库直接为 v3；已迁移库再次打开不重复迁移/回填、不改变记录；旧版本程序对 v3 库拒绝打开而非冒险读写。备份恢复路径有文档并在迁移验证中演练可恢复性（仅测试副本）。                                                                                                                     |
+| 面板结构与 i18n | shell 为 9 页签，新页签 hash `#reviews` 可深链/刷新进入；中英 key 集合一致且值非空，client 无新增中文硬编码；卡片无编辑控件、无宽表，移动视口可读、长文换行。                                                                                                                          |
+| UI 正常流       | 首次加载/骨架、空态、错误重试、加载更多与刷新可用；只读显示草稿原文与目标、最近 5 条升序历史；历史 unavailable 有明确降级提示且不伪造“无历史”，同时禁用批准、保留驳回。                                                                                                                |
+| UI 确认与等待   | 批准、驳回都弹确认且重复显示同份原文/目标且不可改；确认只发一个请求，pending 两按钮禁用、无自动重试；成功 aria-live 分别准确播报“已批准并进入发送队列”“已驳回且不会发送”，随后重载，不宣称送达。                                                                                       |
+| UI 失败恢复     | 409 `notReviewable`/404 显示已处理并重载；`reviewContextMissing` 禁用批准、保留驳回；503/其它失败可恢复；超时/网络失败不立即允许重试，先重载确认服务端已处理状态后再决定。                                                                                                             |
+| UI 无障碍       | 弹窗焦点进入后圈定且关闭恢复；pending 时 Esc 不能关；Tab 可达、Enter/Space 可操作；正确 status/alert/aria-live 与禁用状态，不只依赖颜色。                                                                                                                                              |
+| 版本/契约收口   | `package.json`、`PLUGIN_VERSION`、`check-pack` 为 `0.12.0`；API 27、设置 64/11、面板 9、schema v3；类型检查、构建、格式、pack/契约与完整回归按实际门禁执行并记录真实结果。                                                                                                             |
 
 验收遵循“行为证据优先”：单元测试只能证明其覆盖的层级，跨层验收须同时证明 API/持久化/发送 fake 的实际行为与 UI 可观察状态。所有发送验证使用受控 fake 通道/发送器；不得把合成测试写成真实钉钉已送达。若某项环境未运行或证据不足，在最终文档中列为未验证，不预填数字或结论。
 
 ## 11. 风险、取舍与已知限制
 
-| 风险 / 取舍 | 接受的行为 | 边界与说明 |
-| --- | --- | --- |
-| 批准 ≠ 送达 | 批准后只保证已入队，后续由既有 Outbound 状态与 `resumeOutbox` 驱动；界面成功文案只到“进入发送队列”。 | `pending` 依赖既有通道恢复；`sent` 才确认送达；`unknown` 不重发，需人工核对通道。不新增实时送达推送。 |
-| 人工决定不可撤回 | 人工批准的原文/目标一旦落成 Outbound，之后停用目标行、删除行或改回复/审批模式都不撤销。 | 这是保留人工授权意图的明确取舍；本页不提供取消/撤回已批准发送。用户在确认弹窗应看到原文和目标。 |
-| 历史有界且旧数据可能不全 | 每线程最多 5 条；历史不可用只降级该卡并禁用批准；无法证明归属的旧 Outbound 保持 NULL。 | 不猜旧数据、不按正文回填；迁移不会让所有历史瞬间可追溯，但不会伪造上下文或破坏现有发送。 |
-| 迁移不可逆 | v2→v3 后旧程序不能打开；回退依赖升级前 `state.db` 备份恢复。 | 升级前一致备份是操作前提；不能用删列/忽略版本的方式原地回退。 |
-| 无实时推送 | 无 SSE/WebSocket、无后台自动轮询；用户通过进入/刷新/加载更多/动作后重载查看。 | 并发另一窗口已处理时，本窗口可能先显示旧卡片，提交由服务端 404/409 纠正并重载。 |
-| 功能有意收窄 | 不提供编辑、换目标、批量、重跑模型、驳回理由或撤销。 | 让审核只能对既有草稿作原样二元决定，降低误改正文/误送错人的风险；如需这些能力应另立设计与权限边界。 |
-| 单进程同步片段依赖 | 并发恰一胜依赖领域命令串行化及命令到 `enqueue` 之间不让出事件循环。 | 实现不得在这两步中间插入 `await` 或异步查库；集成测试必须包含并发批准/驳回与批准后崩溃恢复。 |
-| 目标与上下文缺失 | 宁可禁用批准并保留草稿供驳回，也不以猜测目标尝试发送。 | 批准 API 同样拒绝；目标行后续正常停用不等同于已入队批准的撤销。 |
+| 风险 / 取舍              | 接受的行为                                                                                           | 边界与说明                                                                                            |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| 批准 ≠ 送达              | 批准后只保证已入队，后续由既有 Outbound 状态与 `resumeOutbox` 驱动；界面成功文案只到“进入发送队列”。 | `pending` 依赖既有通道恢复；`sent` 才确认送达；`unknown` 不重发，需人工核对通道。不新增实时送达推送。 |
+| 人工决定不可撤回         | 人工批准的原文/目标一旦落成 Outbound，之后停用目标行、删除行或改回复/审批模式都不撤销。              | 这是保留人工授权意图的明确取舍；本页不提供取消/撤回已批准发送。用户在确认弹窗应看到原文和目标。       |
+| 历史有界且旧数据可能不全 | 每线程最多 5 条；历史不可用只降级该卡并禁用批准；无法证明归属的旧 Outbound 保持 NULL。               | 不猜旧数据、不按正文回填；迁移不会让所有历史瞬间可追溯，但不会伪造上下文或破坏现有发送。              |
+| 迁移不可逆               | v2→v3 后旧程序不能打开；回退依赖升级前 `state.db` 备份恢复。                                         | 升级前一致备份是操作前提；不能用删列/忽略版本的方式原地回退。                                         |
+| 无实时推送               | 无 SSE/WebSocket、无后台自动轮询；用户通过进入/刷新/加载更多/动作后重载查看。                        | 并发另一窗口已处理时，本窗口可能先显示旧卡片，提交由服务端 404/409 纠正并重载。                       |
+| 功能有意收窄             | 不提供编辑、换目标、批量、重跑模型、驳回理由或撤销。                                                 | 让审核只能对既有草稿作原样二元决定，降低误改正文/误送错人的风险；如需这些能力应另立设计与权限边界。   |
+| 单进程同步片段依赖       | 并发恰一胜依赖领域命令串行化及命令到 `enqueue` 之间不让出事件循环。                                  | 实现不得在这两步中间插入 `await` 或异步查库；集成测试必须包含并发批准/驳回与批准后崩溃恢复。          |
+| 目标与上下文缺失         | 宁可禁用批准并保留草稿供驳回，也不以猜测目标尝试发送。                                               | 批准 API 同样拒绝；目标行后续正常停用不等同于已入队批准的撤销。                                       |
 
 ## 12. 当前交付状态
 
 - 已完成：经 lead 评审接受的设计口径整理为本文件。
 - 未完成：后端实现、前端实现、迁移、测试执行、版本修改及其它文档同步。
 - 本文不记录任何“已通过/已发送/已合并”结论；这些只能由后续实现切片、独立测试与 PR 审核的真实证据补充。
+
+## 13. 实施与审核记录（2026-12-16）
+
+> 本节为实施/审核完成后追加，不回写 §1–§12 的原始设计正文与验收口径。
+
+### 13.1 状态与提交坐标
+
+- **分支**：`feat/ws23-review-inbox`，工作树 `E:\DSHWork\dsh-Whale-chan-Assistant\.agents\worktrees\dsh-4a7cc911-900c`；基线 `main` = `1d2702b`（v0.11.1 合并提交，annotated tag `v0.11.1`）。
+- **当前提交**：`d470747 docs(ws23): outline review inbox design`（本设计正文 407 行）；`cab2d86 feat(ws23): add reply review backend`；`4286157 feat(ws23): add message review inbox page`。其后的文档/版本切片位于工作树（未提交，由 lead 收口）。
+- **状态**：**实现/独立审核完成，待 lead 最终验证、PR 与合并**。未合并 `main`、未创建 PR、未打 tag、未发布 npm/GitHub Release；未修改用户运行态 `state.db`/设置。目标版本 `0.12.0`；下一步由 lead 做最终验证、PR/合并。
+
+### 13.2 实际文件变化
+
+- **设计**（`d470747`）：仅 `docs/pr/WS23-review-inbox.md`（407 行新增）。
+- **后端**（`cab2d86`，23 files changed, 4126 insertions(+), 10 deletions(-)）：
+  - 新增 `src/app/reply-review.ts`（`ReplyReviewService`，125 行）、`src/app/review-read.ts`（只读投影/分页/历史，519 行）。
+  - 装配/HTTP/数据：`src/app/http.ts`（3 条路由薄适配，68 行）、`src/app/runtime.ts`、`src/app/store.ts`、`src/app/store-read.ts`、`src/app/views.ts`（owner 动作白名单）、`src/app/migration.ts`（v2→v3，68 行）。
+  - 领域/共享：`src/core/model.ts`、`src/core/engine.ts`（`queueReply` 人工来源与 `threadKey`、`rejectDraftReply`、`queueFollowup` 归属）、`src/core/errors.ts`、`src/core/ports.ts`（`reply.approved`/`reply.rejected`）、`src/shared/api.ts`（路由 27）、`src/shared/models.ts`（审核 wire 类型）。
+  - 测试：新增 `tests/reply-review.spec.ts`（35 tests）、`tests/review-read.spec.ts`（19）、`tests/pipeline-review.spec.ts`（11）、`tests/review-migration.spec.ts`（5）；更新 `tests/api-routes.spec.ts`、`tests/contract.spec.ts`（27 条路由）、`tests/core-invariants.spec.ts`、`tests/settings-service.spec.ts`、`tests/store.spec.ts`。
+- **前端**（`4286157`，13 files changed, 2472 insertions(+), 23 deletions(-)）：
+  - 新增 `src/client/pages/reviews.tsx`（712 行）、`tests/client-reviews.spec.tsx`（25 tests）；`src/client/client.css`（审核样式与 live region 视觉隐藏）、`src/client/tabs.ts`（9 页签）、`src/client/app.tsx`、`src/client/provider.tsx`。
+  - 通用控件/错误：`src/client/controls.tsx`（`Modal` Tab 焦点圈定、`initialFocusRef`、`closeDisabled`、`Button ref`）、`src/client/errors.ts`（`unknownDecision`/`notReviewable`/`reviewContextMissing`/`reviews_unavailable`）。
+  - `locale/zh.json`、`locale/en.json` 各 **+69** 个 `tabs.reviews`/`reviews.*` key（各 778 顶层 key，含 `meta`）；`tests/client-harness.tsx`、`tests/client-i18n.spec.ts`、`tests/client-shell.spec.tsx` 随之更新。
+- **版本/文档切片**（本轮未提交）：`package.json`、`src/shared/limits.ts`、`scripts/check-pack.mjs` 三处版本 `0.11.1 → 0.12.0`；`scripts/generate-settings-docs.mjs` 当前状态/API 清单/错误码/测试指引更新并重新生成 `docs/011-settings-contract.md`（字段表 64 字段/11 block 未手改）；同步 `CHANGELOG.md`、`README.md`、`docs/001-domain.md`、`002-authorization.md`、`005-panel.md`、`006-deployment.md`、`007-architecture.md`、`010-design.md`、`012-release.md`、`013-security.md`、`PROGRESS.md`、`compatibility.md`、本文件与新增 `docs/test-reports/WS23.md`。`engines.dsh`、`dsh.compatibility`、依赖、`cordis.patch.yml` 与测试源码的断言逻辑未改。
+
+### 13.3 实现偏差与落地细节（相对原设计）
+
+1. **额外实现索引**：除设计要求的 `outbound_thread_sent(thread_key,status,sent_at)` 外，schema v3 额外建立 `decisions_status_updated(status,updated_at,id)`，支撑审核列表按 `status='drafted' ORDER BY updated_at DESC, id DESC` 的键集分页（质量审查要求把全量 JS 载入改为有界 SQL 后补的索引）。
+2. **分页扫描与可读性单一真源**：列表按批（`LIMIT max(limit+1, 32)`）扫描 `drafted` 行，只让 `readableDraft`（`text:string`、`researched:boolean`、`sources:string[]`）通过的项占分页名额；畸形/不可读草稿被跳过且不消耗窗口。`nextCursor` 对应**最后一个返回的可读项**，仅当确实观察到下一可读项且其 `updatedAt` 为规范 UTC ISO 时才发出；批准复用同一个 `readableDraft` 并在改状态前按 `notReviewable` 拒绝（首轮 I1 修复口径）。
+3. **历史 SQL Top5**：实际实现不是把整线程历史载入 JS 再切 5 条，而是每方向一条 CTE/`ROW_NUMBER() OVER (PARTITION BY thread_key ORDER BY at DESC, id DESC)` 取 Top5，并在截断前以窗口 `SUM(...) OVER (PARTITION BY thread_key)` 预先计算畸形标记；JS 合并每线程至多 10 行、按时间升序（同时间入站先于出站）取最新 5 条。批量历史查询失败时逐线程降级，仅受影响卡 `history.status='unavailable'`。
+4. **跨页未确认核对**：超时/网络失败（status 0）先重载第一页，再以只读 `GET reviews`（`limit=100`）跟随 `nextCursor` 扫描完整待审核列表核对未确认 id；核对前/失败保持禁用，任何情况不自动重发 POST。409/404/`reviewContextMissing` 先 pending 再 reload 成功 resolved；503 保留弹窗可人工重试，刷新清旧错。
+5. **常驻 live region**：状态区始终挂载，空时用 `.wc-review-live:empty` 的 clip/absolute 视觉隐藏（非 `display:none`）；`seq` 作为子节点 key，重复同文案也更新并播报；成功提示后焦点移到状态区。
+6. **Modal 通用增强**：`controls.tsx#Modal` 增加 Tab/Shift+Tab 焦点圈定、`initialFocusRef`（审核确认弹窗初始聚焦「取消」）、`closeDisabled`（pending 时 Esc/遮罩/关闭按钮无效）与关闭后焦点恢复；其它页面默认参数保持原行为。
+7. **错误码补充**：`GET reviews` 的非法 `limit`/损坏、篡改或版本不符游标为 `400 invalid_query`（`ReviewQueryError`）；批准/驳回路径 id 经 `decodeParam` 解码，非法编码为 400 `invalid_path`。
+
+### 13.4 独立审查发现与修复
+
+| 审核         | 轮次/结论                                                                              | 发现                                                                                                                     | 修复与复核                                                                                                                                                                                 |
+| ------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 后端规格审查 | 首轮 I1 → 复审 **PASS**                                                                | 畸形/不可读草稿占分页窗口导致丢项；`approve` 校验与列表可读性不一致                                                      | `readableDraft` 单一真源；批扫描只计可读项；游标对应最后返回项；`approve` 统一稳定 `409 notReviewable`（上下文不足仍 `reviewContextMissing`）。复审 PASS                                   |
+| 后端质量审查 | 首轮 Important → 复审 **Ready Yes**                                                    | 历史全量载入 JS 无界                                                                                                     | SQL CTE/`ROW_NUMBER` 每线程每方向 Top5 + 截断前畸形标记 + 索引/常量/同步护栏；`tests/review-read.spec.ts` 增窗口/超 Top5 畸形行/无 N+1 证据。复审 Ready Yes                                |
+| 前端规格审查 | **PASS**                                                                               | 无阻断                                                                                                                   | —                                                                                                                                                                                          |
+| 前端质量审查 | 首轮 Important + 未提前宣称刷新 → 第二轮 **无 Critical/Important，Ready to merge Yes** | 超时只核对第一页可能误清未确认项；空 live region 用 `display:none` 导致后续播报不可靠；刷新/核对状态提示被提前写成已完成 | 跨页完整核对（`limit=100` 跟随 `nextCursor`）、live region 改为常驻视觉隐藏、按核对找到/耗尽/失败与刷新 pending/success 分阶段文案和状态；`tests/client-reviews.spec.tsx` 覆盖。第二轮通过 |
+
+### 13.5 真实自动化与构建结果（本轮实际运行）
+
+所有命令在 `E:\DSHWork\dsh-Whale-chan-Assistant\.agents\worktrees\dsh-4a7cc911-900c`、Node `v24.15.0`、pnpm `11.4.0` 下运行；原始终端输出与完整逐层说明见 [WS23 测试报告](../test-reports/WS23.md)。
+
+- `pnpm docs:settings`：exit 0，两次运行均 `wrote docs/011-settings-contract.md with 64 fields`，产物 SHA-256 `685bbe474b56e924ce05059333e6578d228913f18a9a3f44a94dc6627318af89`（28,290 bytes，两次一致）。
+- `pnpm typecheck`：exit 0（`tsc --noEmit`，0 错误）。
+- `pnpm test`：exit 0，**80 passed | 1 skipped 文件（81）**，**1424 passed | 3 skipped（1427）**，Duration `52.27s`；唯一 skip 为既有 `tests/knowledge-live.spec.ts`（3 tests）。新增 spec：`reply-review` 35、`review-read` 19、`pipeline-review` 11、`review-migration` 5、`client-reviews` 25。此次独立运行出现一次 `[vitest-pool]: Timeout terminating forks worker ... tests/review-read.spec.ts` 退出清理告警，但该文件 19/19 通过、整体 exit 0；`pnpm check` 内跑未出现该告警。
+- `pnpm check`（typecheck + test + build）：exit 0，**80 passed | 1 skipped 文件（81）**、**1424 passed | 3 skipped（1427）**，Duration `33.44s`；`lib/client.js` 377.46 kB（gzip 78.36 kB，与前端审查时一致），`lib/index.js` 537.30 kB（gzip 152.29 kB），`lib/index.d.ts` 0.90 kB（gzip 0.43 kB）。
+- `pnpm build`：exit 0，`lib/client.js` 377.46 kB / gzip 78.36 kB；`lib/index.js` 537.30 kB / gzip 152.29 kB；`lib/index.d.ts` 0.90 kB / gzip 0.43 kB。
+- `pnpm pack:check`：exit 0，`pack check passed: 16 artifacts, icon 711 bytes`（版本断言 `0.12.0`）。
+- `pnpm format:check`：修改文档经 Prettier 格式化后 exit 0（`prettier --check .`：`All matched files use Prettier code style!`）。
+- 收尾最终复跑 `pnpm check` exit 0（80 passed + 1 skipped 文件 / 1424 passed + 3 skipped tests，Duration `32.00s`）；首次 `pnpm check` exit 0（Duration `33.44s`）。**一次性抖动如实记录**：收尾前一次中段 `pnpm check` exit 1，失败为既有 WS22 `tests/channel-supervisor.spec.ts` 的 `spawns two single-key processes and reports one aggregated ready entry`（期望 ready trace 2 行实际 1 行；1 failed / 1423 passed / 3 skipped；Duration `44.28s`）；未改任何测试/产品代码，立即原样重跑恢复 exit 0 且产物哈希不变，详见 [WS23 测试报告](../test-reports/WS23.md) §7.4。收尾 `pnpm docs:settings` 仍输出 `wrote docs/011-settings-contract.md with 64 fields`（哈希不变），`pnpm pack:check` 再跑 exit 0（16 artifacts, icon 711 bytes）。
+
+### 13.6 未验证项与已知限制
+
+- 没有真实钉钉账号发送/订阅/回执验收（审核批准只验证到入队与 fake/本地 effects；真实 `dws` 人工批准后的 `sent`/`unknown`/恢复沿用历史未活验状态）；没有真实浏览器或真机面板 E2E；没有真实读屏软件验证（仅 jsdom 组件测试、DOM 查询与静态 CSS）。
+- 旧无 `thread_key` 归属的 Outbound 保持 NULL、不进入审核历史；历史只取同 `thread_key` 入站（排除 `deferred/echo`）与 `status='sent'` 且 `sent_at` 非空的出站；每线程最多 5 条；历史不可用或目标缺失时禁用批准、保留驳回；无实时推送（手动刷新+分页）；无编辑正文、换目标、批量、撤回、重发；批准后不撤销已入队发送。
+- schema v3 单向迁移不可逆：升级前必须备份 `state.db`，旧程序不能打开 v3，回退必须恢复升级前备份；迁移失败事务回滚。
+- 极少数损坏行接口映射不一致为既有非阻断 Minor（如不可解码 `draft` 的 `reject` 可能 500，正常数据不可达）；畸形/不可读草稿不影响审核列表分页与批准。
+- 合并待办：lead 最终验证（含最终 `pnpm check`/`format:check`/`pack:check` 与 diff 审核）→ 提交文档/版本切片 → 创建 PR → 合并且仅由有权限者处理 tag/发布；本次未 merge/tag/PR。

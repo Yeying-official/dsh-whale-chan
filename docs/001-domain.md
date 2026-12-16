@@ -1,6 +1,6 @@
 # 001 领域模型
 
-> 当前状态：WS1 已实现。领域类型在 `src/core/model.ts`，规则在 `src/core/engine.ts`。本文与实现不一致时，以本文的语义为准并修正实现。WS15 补了 §5：线程键的推导与“权威目标”为什么在策略层而不是 `Thread.targetId` 上解析。WS22（v0.11.0）补了 §7：`all`（全部会话）只是持久化目标行的一种逻辑类型，消息、线程、任务与工作区仍按具体的 `group`/`dm` 会话成立。
+> 当前状态：WS1 已实现。领域类型在 `src/core/model.ts`，规则在 `src/core/engine.ts`。本文与实现不一致时，以本文的语义为准并修正实现。WS15 补了 §5：线程键的推导与“权威目标”为什么在策略层而不是 `Thread.targetId` 上解析。WS22（v0.11.0）补了 §7：`all`（全部会话）只是持久化目标行的一种逻辑类型，消息、线程、任务与工作区仍按具体的 `group`/`dm` 会话成立。**WS23（v0.12.0，分支 `feat/ws23-review-inbox`，实现与独立审核完成、待合并）补了 §8：人工审核允许将 `drafted` 经既有 `queueReply` 推进到 `sending`，或经 `rejectDraftReply` 进入终态 `rejected`；`Outbound` 增加可选 `threadKey` 供审核历史精确归属；`state.db` schema 升至 v3。**
 
 ## 1. 概念
 
@@ -10,12 +10,12 @@
 | ---------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
 | Message    | 通道接受的一条入站消息，带稳定事件 ID | 按 `id` 幂等：同一 id 最多产生一条 Decision；保存发送者、正文、会话与时间，不做内容改写                                                                                                                                                     | `InboundMessage` |
 | Thread     | 一个可追踪会话                        | 键由目标与会话推导，由调用方给出；`counts.inbound/replied/tasks` 各只在对应事件上加一次；`lastMessageAt` 只前进不后退；标题来自 `InboundMessage.title`（WS2 提供），缺失时群聊回退 `targetId`、私聊回退 `sender.nick`，后续非空新标题会更新 | `Thread`         |
-| Decision   | 对一条消息的判断与其后续动作          | `queued` 是唯一入口；`task_created` 与回复链路互斥；同一消息只有一条                                                                                                                                                                        | `Decision`       |
+| Decision   | 对一条消息的判断与其后续动作          | `queued` 是唯一入口；`task_created` 与回复链路互斥；同一消息只有一条；审核驳回落终态 `rejected`（不建 Outbound），人工批准仍走既有 `draft → sending`，不新增 `approved` 状态                                                                | `Decision`       |
 | Draft      | 待发送的回复草稿                      | 只由 `draft` 命令写入；`sources` 保留检索引用                                                                                                                                                                                               | `Draft`          |
 | Task       | 从消息捕获、需要人批准的可执行单元    | 只能由 `classify(task)` 创建，创建时必须同时有 Approval；终态不可复活                                                                                                                                                                       | `Task`           |
 | Approval   | 人对一个任务的明确授权                | 每个任务至多一条；`pending` 才可被批准或拒绝；过期后迟到批准无效                                                                                                                                                                            | `Approval`       |
 | Assignment | 已批准任务到执行器的派工              | 每个任务同一时刻最多一个未结束派工；只有匹配的 `assignmentId` 与 `running` 状态能结束任务；`sessionId` 在 `assignmentStarted` 时可选绑定，未绑定为 `null`，结束/取消后保留                                                                  | `Assignment`     |
-| Outbound   | 已排队的对外消息                      | `idempotencyKey` 唯一，同一键最多产生一条外部消息；状态由通道回执推进                                                                                                                                                                       | `Outbound`       |
+| Outbound   | 已排队的对外消息                      | `idempotencyKey` 唯一，同一键最多产生一条外部消息；状态由通道回执推进；`threadKey` 可空，仅记录可证明的线程归属（新回复/回帖写入；旧库迁移仅按精确证据回填，否则保持缺省/NULL，不参与跨线程历史）                                           | `Outbound`       |
 
 `Decision.confidence` 与 `Task.reason` 是 WS1 为可解释性补充的字段：前者记录分类置信度，后者记录人工取消的原因；它们不引入新的状态。`InboundMessage.title` 是通道提供的会话标题，只影响 Thread 展示，不参与任何判断。
 
@@ -28,6 +28,7 @@ queued ──classify(chat|question)──> classified ──draft──> drafte
                                                                                    ├─ replySent ────> sent
                                                                                    ├─ replyUnknown ─> send_unknown
                                                                                    └─ replyFailed ──> send_failed
+drafted ──rejectDraftReply（仅人工审核驳回）──> rejected
 queued ──classify(ignore)──> ignored
 queued|classified ──defer──> deferred
 queued ──classify(task)──> task_created
@@ -37,6 +38,7 @@ queued ──classify(task)──> task_created
 - `sending → *` 只由通道回执推进；`sent` 之后不再改变。
 - `send_unknown` 是终态：不自动重发，需主人核对通道；后续只能由显式的 retry 命令（WS4/WS5 实现）重新发起。
 - `deferred` 与终态都不能再被分类或排队。
+- `rejected` 是 WS23 新增的终态：只能由 `drafted` 经 `Engine.rejectDraftReply(decisionId)` 产生（追加 `reply.rejected { decisionId }`，写入决策并把 `updatedAt` 推进到命令时间）；不创建 Outbound、不触发发送，其他命令也不能复活它。人工批准复用 `queueReply` 的 `drafted → sending`，不新增 `approved` 状态。
 - `task_created` 只表示任务已捕获，回复要等任务执行结束后由新的 Decision 产生（WS2 起）。
 
 ### 2.2 Task
@@ -84,6 +86,7 @@ awaiting-approval ──expire──> expired
 
 - **消息**：`decisions.message_id` 唯一，`receive` 先按消息 id 查 Decision，再写入。
 - **回复**：`outbound.idempotency_key` 唯一；`queueReply` 命中既有键时复用该 Outbound，不新建、不重复计数。
+- **人工审核批准（WS23）**：每个审核批准的幂等键固定为 `reply:<decisionId>`；只有人工批准传入可选审核来源 `{ by: 'owner' }`。命中既有 Outbound 时仅当决策已离开 `drafted` 且 `decision.outboundId` / `outbound.threadKey` 归属一致才复用；否则 fail-closed（`notReviewable`），不重绑旧行、不新建第二条。默认自动回复不传该来源，保持原有幂等/事件行为。`effects.enqueue('send', ...)` 与命令在 app 服务的同一同步片段内完成，没有 `await` 插槽。
 - **批准**：`approvals.task_id` 唯一，一个任务至多一条授权记录。
 - **ID 来源**：`Ids.next(prefix)` 由调用方注入；测试用确定性序列，生产用随机 ID。聚合之间不共享计数器。
 - **时间**：`Clock.now()` 由调用方注入；领域层不读系统时间，测试可断言每个 `updatedAt`。
@@ -103,20 +106,22 @@ awaiting-approval ──expire──> expired
 
 ## 6. 领域事件
 
-| 事件                                            | 数据                                               |
-| ----------------------------------------------- | -------------------------------------------------- |
-| `message.received`                              | `messageId`、`threadKey`                           |
-| `decision.queued`                               | `decisionId`、`threadKey`                          |
-| `decision.classified`                           | `decisionId`、`intent`                             |
-| `reply.drafted`                                 | `decisionId`                                       |
-| `reply.queued`                                  | `decisionId`、`outboundId`、`idempotencyKey`       |
-| `reply.sent` / `reply.unknown` / `reply.failed` | `decisionId`、`outboundId`（失败事件另带 `error`） |
-| `task.created`                                  | `taskId`、`decisionId`、`threadKey`                |
-| `task.approved`                                 | `taskId`、`approvalId`、`assignmentId`             |
-| `task.rejected` / `task.expired`                | `taskId`、`approvalId`                             |
-| `task.cancelled`                                | `taskId`、`reason`                                 |
-| `assignment.started`                            | `taskId`、`assignmentId`                           |
-| `assignment.ended`                              | `taskId`、`assignmentId`、`outcome`                |
+| 事件                                            | 数据                                                                                                 |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `message.received`                              | `messageId`、`threadKey`                                                                             |
+| `decision.queued`                               | `decisionId`、`threadKey`                                                                            |
+| `decision.classified`                           | `decisionId`、`intent`                                                                               |
+| `reply.drafted`                                 | `decisionId`                                                                                         |
+| `reply.queued`                                  | `decisionId`、`outboundId`、`idempotencyKey`                                                         |
+| `reply.approved`（WS23）                        | `decisionId`、`outboundId`、`idempotencyKey`；仅人工审核批准追加（在 `reply.queued` 之后），不含正文 |
+| `reply.rejected`（WS23）                        | `decisionId`；仅审核驳回追加，不含正文                                                               |
+| `reply.sent` / `reply.unknown` / `reply.failed` | `decisionId`、`outboundId`（失败事件另带 `error`）                                                   |
+| `task.created`                                  | `taskId`、`decisionId`、`threadKey`                                                                  |
+| `task.approved`                                 | `taskId`、`approvalId`、`assignmentId`                                                               |
+| `task.rejected` / `task.expired`                | `taskId`、`approvalId`                                                                               |
+| `task.cancelled`                                | `taskId`、`reason`                                                                                   |
+| `assignment.started`                            | `taskId`、`assignmentId`                                                                             |
+| `assignment.ended`                              | `taskId`、`assignmentId`、`outcome`                                                                  |
 
 事件数据只放 ID 与必要状态，不放消息正文、昵称或凭证。审计落盘由 app 层决定（`Store.appendEvent`），领域层不写事件表。
 
@@ -127,7 +132,26 @@ awaiting-approval ──expire──> expired
 - **线程创建与标题。** `Engine.receive` 首次见到一个线程时用 `newThread` 建行：有 `message.title` 就用它；否则单聊用 `sender.nick`；群聊若 `targetId === '@all'` 用通用占位 `@全部`（常量 `ALL_CONVERSATION_TITLE`），显式群仍回退 `targetId`。因此两个不同的无标题全量群都叫 `@全部`，彼此只靠 `threadKey` 区分；后续只有带真实标题的消息会更新标题。`all` 行的 `label` 只是目标页备注，不是任何会话的名字。
 - **策略读取的是消息来源，不是创建线程的行。** 一个会话可能先后由全量流、`at-me`、显式群/单聊流写入；`findTargetRow` 依据 `message.kind`、`sourceTargetId`、`threadKey`、`addressed` 与发送者标识选行，规则见 [002 授权与回复策略](002-authorization.md) §11。回复闸门、任务 `approvalMode` 与分类前早停都从 `targetLookupOf` 这同一个纯函数取输入，域模型本身不做策略判定。
 - **工作区仍按会话。** 插件不会为 `all` 行建一个聚合目录，也不预先创建任何全量会话目录：`targetThreadKey(all)=undefined`，`provisionTargets` 跳过它，首条消息到达后由具体的 `threadKey` 惰性创建 `conversation-<digest>`。回复器、任务、HTTP 批准与任务成果投递继续复用既有 `threadKey → workspace` 解析，所以同一会话从不同流到达共享一个目录，不同会话路径不同。无标题全量群的 DSH 工作区标题是 `钉钉 · @全部 · <sha256(threadKey) 前 8 位>`（`conversationWorkspaceTitle` 只对 `@我` 与 `@全部` 前缀加摘要，路径本身不受标题影响）；任务工作区解析遇到 `kind='all'` 的创建行时忽略其 `label`，回退到线程自身标题。`archiveTarget('@all')` 因没有单一目录返回 `per_conversation_workspace`，不删除任何东西。
-- **不改变领域状态机。** 新能力只扩大“哪些会话的消息可以进入 `Engine.receive`”；`message_id` 去重、Decision/Task/Approval/Assignment/Outbound 的状态与事件、schema v2 的表结构全部不变。也没有新增全量会话专用表或持久水位：停止/重新开启只影响订阅进程，历史消息、会话、任务、审批、工作区与注册表都保留。
+- **不改变领域状态机（WS22 当时口径）。** 新能力只扩大“哪些会话的消息可以进入 `Engine.receive`”；`message_id` 去重、Decision/Task/Approval/Assignment/Outbound 的状态与事件、schema v2 的表结构全部不变。也没有新增全量会话专用表或持久水位：停止/重新开启只影响订阅进程，历史消息、会话、任务、审批、工作区与注册表都保留。**WS23（v0.12.0）随后新增 `rejected` 终态、`Outbound.threadKey` 与 schema v3，见 §8。**
+
+## 8. 消息审核（WS23 / v0.12.0）
+
+### 8.1 状态、事件与唯一真源
+
+- **审核对象**：只有 `Decision.status === 'drafted'` 且草稿对象可读（`text` 为字符串、`researched` 为布尔、`sources` 为字符串数组；由 `review-read.ts#readableDraft` 单一真源判定）的回复决策进入审核收件箱。列表按 `updatedAt DESC, id DESC` 键集分页，只返回 `drafted` 且可读草稿；畸形/不可读草稿行不占分页名额。
+- **人工批准**：`app` 层 `ReplyReviewService.approve(decisionId)` 是唯一编排入口；它同步校验决策仍为 `drafted`、草稿可读、原消息与线程存在且 `message.threadKey === thread.key === decision.threadKey`，用既有 `threadTarget(thread, message)` 推导目标，否则在改状态前抛 `reviewContextMissing`。正文只取库内 `decision.draft.text`（不 trim、不改写），目标只取持久化消息/线程，**不信任请求体**、不重跑模型/分类/闸门、不读后续设置来决定是否撤销。随后调用 `Engine.queueReply(decisionId, { outboundId, idempotencyKey: 'reply:' + decisionId, text, target }, { by: 'owner' })`：同一命令内写决策 `draft → sending` 与唯一 `pending` Outbound（`threadKey = decision.threadKey`），追加 `reply.approved` 并保留 `reply.queued`；命令提交后服务立即在同一同步片段内 `effects.enqueue('send', outboundId, …)`，期间无 `await`。成功响应 `{ decisionId, action: 'approved', status: 'sending', outboundId }` 仅承诺已入队，**不表示送达**。
+- **人工驳回**：`ReplyReviewService.reject(decisionId)` → `Engine.rejectDraftReply(decisionId)`；只允许 `drafted → rejected`，追加 `reply.rejected { decisionId }`，不创建 Outbound、不写 `threadKey` 新值、不入队 `send`。驳回不要求可发送目标，因此上下文/目标缺失时仍可驳回。
+- **送达真源仍是 Outbound**：`sent` 只在发送层确认回执后由 `replySent` 推进；`replyUnknown` → `send_unknown` 是终态、不自动重发；`replyFailed` → `send_failed`。既有 `effects` 的 `send` handler 与 `resumeOutbox` 是命令后恢复未执行发送的唯一路径（命令提交后、enqueue 前崩溃时由 `pending` Outbox 恢复补建发送，不再次批准、不产生第二个 Outbound）。
+- **并发与冲突**：领域命令同步串行执行，并发批准/驳回恰一胜出，失败方看到非 `drafted` 得 `notReviewable`；重复批准不产生第二个 Outbound/`send`。批准遇到已有 Outbound（`decision.outboundId !== null` 或 `byIdempotencyKey('reply:'+id)` 已存在）而状态/归属不一致时必须 fail-closed（`notReviewable`），不复用、不误绑、不发送；未知决策 `unknownDecision`。
+- **审计与隐私**：`reply.approved`、`reply.rejected` 与既有 `reply.queued` 事件只含决策/Outbound/幂等键等标识，不含草稿或历史正文；审核页的列表与历史是只读投影，不写回消息、不改变 Outbound 状态。
+
+### 8.2 Outbound 线程归属与审核历史
+
+- `Outbound.threadKey?: string` 对应 `outbound.thread_key` 可空列（schema v3）。新写入：`queueReply` 写 `decision.threadKey`，`queueFollowup` 写调用方传入的 `threadKey`；旧 v2 库升级时只按 `decisions.outbound_id` 精确关联（引用决策的 `thread_key` 非空且唯一）或唯一 `task-finish:<taskId>:` 前缀对应的 `tasks.thread_key` 回填；无法证明归属的旧行保持 NULL，不按正文相似/联系人/时间猜测。
+- **历史选取**：对每张审核卡，取同一 `thread_key` 的入站消息（排除对应决策为 `deferred` 且 `reason='echo'` 的回流；同文的不同入站消息是独立事实，不去重）与出站 Outbound（必须 `thread_key` 精确相等、`status='sent'`、`sent_at` 非空；`pending`/`unknown`/`failed`/`dropped` 或 `sent_at` 为空不算已发送）。`pending/unknown/failed/dropped` 都不进入历史，出站作者投影为 `assistant`。
+- **有界查询**：SQL 用 CTE + `ROW_NUMBER() OVER (PARTITION BY thread_key ORDER BY at DESC, id DESC)` 对每个方向先取 Top5（`REVIEW_HISTORY_LIMIT = 5`），并在截断前按分区统计可解码性/时间有效性标记；随后 JS 合并两方向（≤5+≤5）、按时间升序（同时间入站先于出站、再按 id）取该线程最新 5 条输出。查询数不随卡片数增长（每页固定批量查询；批量历史查询失败时逐线程重试仅降级失败的线程）。
+- **降级**：某线程历史读取失败或存在畸形/不可解析行时，仅该卡 `history = { status: 'unavailable', items: [] }`，页面其他卡仍正常；该卡批准禁用、驳回仍可用。目标或上下文不能证明时 `target = null`、草稿仍可读并可驳回，批准被 UI 禁用且 API 返回 `409 reviewContextMissing`。空历史（`status:'ok', items:[]`）不等于不可用。
+- **schema v3**：`SCHEMA_VERSION = 3`，只增量迁移 `outbound`：加可空列 `thread_key`、索引 `outbound_thread_sent(thread_key, status, sent_at)`，并额外建立实现索引 `decisions_status_updated(status, updated_at, id)` 支撑审核页键集查询；旧 v2 数据与其他表不变，已是 v3 重开不改写。旧程序不能打开 v3，迁移不可逆，回退必须恢复升级前备份的 `state.db`（见 [006 部署](006-deployment.md) §9.4/§10.8、[013 安全](013-security.md) §17）。
 
 ## 相关文档
 

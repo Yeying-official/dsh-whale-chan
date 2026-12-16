@@ -1,6 +1,6 @@
 # 006 部署
 
-> 当前状态：WS0 冻结 `cordis.patch.yml` 的宿主机行；WS2 补充本机 `dws` 个人授权的检查、登录、验证与停止说明；WS4 增加两套 agent preset、插件工作区与会话创建排障；WS18 补充 v0.8.0 的升级/回退注意事项；WS19 把升级说明更新到 v0.9.0（无迁移、需重载、回退注意）；WS20 把 §10.5 更新到 v0.10.0（DSH `0.3.0-rc.1` 要求、重载生效、路由 `auth` 语义、回退注意）；**WS21 新增 §10.6 升级到 0.10.1（已通过 PR #2 合并到 `main` 并打 annotated tag `v0.10.1`，未发布 npm、未创建 GitHub Release；文本正文改经 stdin、Windows `.cmd` 不再传正文 argv、无迁移）**。§10.5 保留为 v0.10.0 历史说明。完整的 bundle 安装、升级、卸载与 profile 隔离见 [012 发布](012-release.md) 与根 README；本文不指导修改 `~/.dsh`。
+> 当前状态：**WS22 新增 §10.7 升级到 0.11.0（分支 `feat/ws22-all-conversations` 实现候选，未合并 main、未打 tag、未发布 npm；新增 `all` 全部会话目标与两条全量订阅、无迁移）**。历史：WS0 冻结 `cordis.patch.yml` 的宿主机行；WS2 补充本机 `dws` 个人授权的检查、登录、验证与停止说明；WS4 增加两套 agent preset、插件工作区与会话创建排障；WS18 补充 v0.8.0 的升级/回退注意事项；WS19 把升级说明更新到 v0.9.0（无迁移、需重载、回退注意）；WS20 把 §10.5 更新到 v0.10.0（DSH `0.3.0-rc.1` 要求、重载生效、路由 `auth` 语义、回退注意）；**WS21 新增 §10.6 升级到 0.10.1（已通过 PR #2 合并到 `main` 并打 annotated tag `v0.10.1`，未发布 npm、未创建 GitHub Release；文本正文改经 stdin、Windows `.cmd` 不再传正文 argv、无迁移）**。§10.5 保留为 v0.10.0 历史说明。完整的 bundle 安装、升级、卸载与 profile 隔离见 [012 发布](012-release.md) 与根 README；本文不指导修改 `~/.dsh`。
 
 ## 1. 前置条件
 
@@ -393,6 +393,16 @@ v0.7.0 增加一个可选的本地知识库通道：面板「知识库」页配�
 | 重启后状态显示「未知」 | 状态是进程内缓存；点一次「测试连接」或等后台预热。                             |
 
 > 知识库不对 `GET health` 贡献检查项：它是否可用只影响检索结果，不影响插件启动、通道或任务。真实 key 只存在于本机 `state.db` 与面板输入框，不要写进日志、截图或工单。
+
+### 10.7 升级到 0.11.0（WS22 全部会话 · 分支 `feat/ws22-all-conversations` 实现候选）
+
+- **状态**：0.11.0 当前只在分支 `feat/ws22-all-conversations`（worktree `dsh-b90ea7bd-a7df`，基线 `88b9162`）完成实现、测试与文档收口，**未合并 `main`、未打 tag、未发布 npm**；合并、tag 与真机验收由 lead 审核后另行决定。`engines.dsh` 与 `dsh.compatibility` 不变（仍声明 DSH `0.2.1-rc.5` / `0.3.0-rc.1`），依赖与 `cordis.patch.yml` 不变。
+- **生效方式**：本分支 `pnpm install --frozen-lockfile && pnpm build` 后让宿主重新求值 bundle（桌面端安装/重载步骤同 §1/发布文档；直接替换 profile 的 `lib/` 时停用→启用一次）。宿主重新装载后 `GET state` 应报告 `0.11.0`，健康检查全绿；未在本轮做真实账号订阅或发送。
+- **新增什么**：目标页可「添加全部会话」（`kind='all'`、固定 id `@all`、至多一条，新行默认 `replyMode='review'`、`mentionOnly=true`、`approvalMode='manual'`）。启用后 `DingTalkChannel` 启动两条独立的物理单键订阅（`user_im_message_receive_group_all` 与 `user_im_message_receive_o2o_all`，各一个子进程、独立 ready/重启/清理），`health()` 把两流聚合为一个逻辑目标 `@all` 的 `TargetHealth`。目标页可关闭/删除该行，订阅随之停止；历史消息、会话、任务、审批、工作区与注册表**不删除**。目标发现/校验/保存/设置字段（64 字段 / 11 block）、API 路由（24 条）、schema（v2）与面板页签（8 个）数量均不变。
+- **行为要点**：沿用目标策略。无启用 `at-me`/显式群行时，新 `all` 行的群 @ 与单聊都按默认 `review` 生成草稿；有**启用**的 `at-me` 行时群 @（不论来自哪条流）统一取该 `at-me` 行；禁用的 `at-me` 行不覆盖，回落显式群行 → `all` 行。显式群/单聊行照旧优先；`open:<openDingTalkId>` 显式单聊行可精确覆盖全量单聊，而裸 `userId` 行在 open-id-only 全量单聊首条先到时因无法证明身份回落地为 `all` 行策略（第一版已知限制，不引入别名映射）。分类前早停只发生在治理行是**启用的 `all` 行**且未 @ 的群消息且 `(all.mentionOnly || reply.requireMentionInGroups)` 为真时（模型前 `defer(not_addressed)`，消息/线程/决策仍落库）；显式群行（含禁用）、`all` 行禁用或删除、已 @ 消息、单聊与普通 `at-me` 不早停，仍走原分类/任务捕获/闸门。消息仍归一化为具体 `group`/`dm`，`targetId='@all'`；`all` 不继承自聊 `dm` 例外；无标题全量群线程标题为 `@全部`，工作区仍按会话语义“一个会话一个目录”惰性创建（`conversation-<digest>`，标题 `钉钉 · @全部 · <8 位线程摘要>`），`all` 行不预建、不归档（`per_conversation_workspace`），任务/回复/HTTP 批准共用目录，`all` 行备注不当作会话名。
+- **升级/配置建议**：`all` 行默认不自动存在，需用户在目标页显式「添加全部会话」并保存；首次开启前确认 `advanced.dryRun`、`all.replyMode`（默认 `review`）、`approvalMode`（默认 `manual`）与测试目标，避免把 TTL 内补收的旧消息当实时新消息。第一版**不做开启时间水位**：关闭只停订阅；重开可能补收 `dws.eventTtlHours`（默认 24，范围 1–720）内从未记录过的新消息，受当前策略约束，靠 `message_id` 去重；要严格“只处理开启之后”需后续独立契约。真实账号订阅注册、两路并发订阅的权限/限流、真实收发/停止/`--ttl` 回放与真实发送/任务执行**未活体验证**；两个事件键只有本机 dws 1.0.71 的 `event list --category im` / `event schema --flatten` / 各自单键 `--dry-run` 离线证据（见 [009](009-dws-protocol.md) §2、§3 与 §9 第 19 条）。
+- **回退注意（重要）**：`state.db` schema 仍 2，无须迁移，历史数据可被 0.10.1 打开。但 v0.10.1 及更早版本的 strict 目标行 schema 不识别 `kind='all'`：带 `all` 行回退时旧版读 `settings` 会把整个 `targets` 块回读为默认 `rows=[]` 并记录 warning（未重新保存时库中原始行保留，重新升级到 0.11.0 可恢复；回退期间不要保存目标块）。**建议先停用/移除 `all` 行再回退**；升级本身无数据迁移，单聊/群/@我 旧行缺省 `replyMode` 仍为 `auto`，默认设置快照不变。
+- **本版实际验证摘要（自动化/假 `dws`，完整命令与输出见 [WS22 报告](test-reports/WS22.md)）**：`pnpm typecheck` 通过；`pnpm test` 75 passed + 1 skipped（76 files）/ 1317 passed + 3 skipped；聚焦 16 个 spec 421 passed；`pnpm build` 成功；`pnpm pack:check` 16 artifacts / icon 711 bytes；`pnpm format:check` 全绿；`pnpm docs:settings` 后 `docs/011-settings-contract.md` 无差异（生成器写入 64 字段）；管理 API 仍 24 条、设置 64 字段 / 11 block、schema v2、8 页签。**独立审核（ws22-reviewer，无 blocker）后已追加修复提交 `fix(ws22): address independent review findings`**：N-3 全量 DM 绑定只认 dm 行、N-4 已有 all 行时其它行下拉 all 选项禁用；SF-1/SF-2 只更新文档与现状回归测试（发送者名单按通道交付的 `senderId` 精确匹配：按通讯录 userId 填写的条目不命中 open-id-only 全量发送者，屏蔽不生效、允许名单 fail-closed；本地自消息过滤依赖 `ownerUserId` 等值或 `ownerNick` 昵称严格相等的兜底，真实 auth/事件字段对应未活体验证，不能宣称必然过滤）；最终计数为 1317 passed + 3 skipped（75 passed + 1 skipped files）、聚焦 16 spec 421 passed。**未在本轮做真实账号订阅/收发/任务执行，也未做 bundle 重载/真机验收**；交付状态以分支提交与 lead 审核为准。
 
 ## 相关文档
 

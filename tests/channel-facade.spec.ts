@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,6 +7,7 @@ import type { InboundMessage } from '../src/core/model.ts'
 import type { Outbound } from '../src/core/model.ts'
 import { SettingsSchema, type Settings } from '../src/shared/settings.ts'
 import { DingTalkChannel } from '../src/channel/index.ts'
+import { DingTalkChannelRuntime } from '../src/app/dingtalk-channel.ts'
 import type { ChannelLogger, DwsTarget } from '../src/channel/types.ts'
 
 const fakeDws = fileURLToPath(new URL('./fixtures/fake-dws.mjs', import.meta.url))
@@ -198,5 +199,113 @@ describe('DingTalkChannel lifecycle and operations', () => {
     await expect(instance.validateTarget(atMe)).resolves.toEqual({ valid: true })
     await expect(instance.probeAuth()).resolves.toMatchObject({ available: true, authenticated: true })
     expect(instance.ownerUserId()).toBe('u-owner')
+  })
+})
+
+describe('WS22 DingTalkChannel all-conversations facade', () => {
+  const allRow = { kind: 'all', id: '@all', label: '全部会话', mentionOnly: true, enabled: true }
+
+  it('starts both all streams from the persisted row and aggregates one health entry', async () => {
+    const directory = tempDir()
+    const eventsFile = writeJson(directory, 'events.json', [
+      {
+        type: 'user_im_message_receive_group_all',
+        event_id: 'evt-g',
+        message_id: 'm-g',
+        conversation_id: 'cid-all-1',
+        sender: 'Bob',
+        sender_open_dingtalk_id: 'od-bob',
+        content: '群消息不点名',
+      },
+      {
+        type: 'user_im_message_receive_o2o_all',
+        event_id: 'evt-d',
+        message_id: 'm-d',
+        sender: 'Alice',
+        sender_open_dingtalk_id: 'od-alice',
+        content: '单聊消息',
+      },
+    ])
+    const trace = join(directory, 'trace.jsonl')
+    const received: InboundMessage[] = []
+    let providerSettings = settings({ targets: { rows: [allRow] } })
+    const instance = channel(() => providerSettings, { FAKE_DWS_EVENTS: eventsFile, FAKE_DWS_TRACE: trace })
+    const health = await instance.start(undefined, (message) => {
+      received.push(message)
+    })
+    expect(health.targets).toHaveLength(1)
+    expect(health.targets[0]).toMatchObject({ targetId: '@all', kind: 'all', label: '全部会话' })
+    await waitFor(() => instance.health().state === 'ready')
+    await waitFor(() => received.length === 2)
+    expect(new Set(received.map((message) => message.id))).toEqual(new Set(['m-g', 'm-d']))
+    expect(received.find((message) => message.id === 'm-g')).toMatchObject({
+      kind: 'group',
+      targetId: '@all',
+      threadKey: 'group:cid-all-1',
+    })
+    expect(received.find((message) => message.id === 'm-d')).toMatchObject({
+      kind: 'dm',
+      targetId: '@all',
+      threadKey: 'dm:od-alice',
+    })
+    const starts = readFileSync(trace, 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line) as { phase: string; argv?: string[] })
+      .filter((row) => row.phase === 'start' && row.argv?.[0] === 'event')
+    expect(starts).toHaveLength(2)
+    expect(starts.map((row) => row.argv?.[2]).sort()).toEqual([
+      'user_im_message_receive_group_all',
+      'user_im_message_receive_o2o_all',
+    ])
+    // A disabled all row starts nothing at all.
+    await instance.stop()
+    providerSettings = settings({ targets: { rows: [{ ...allRow, enabled: false }] } })
+    await expect(instance.start(undefined, () => undefined)).resolves.toEqual({
+      state: 'stopped',
+      running: false,
+      targets: [],
+    })
+    await instance.stop()
+  })
+
+  it('discovers no candidates for all and validates a normalized @all id with two dry-runs', async () => {
+    const directory = tempDir()
+    const trace = join(directory, 'trace.jsonl')
+    const instance = channel(() => settings(), { FAKE_DWS_TRACE: trace })
+    const runtime = new DingTalkChannelRuntime(instance)
+    await expect(runtime.discover('all')).resolves.toEqual([])
+    await expect(runtime.discover('all', 'anything')).resolves.toEqual([])
+    await expect(runtime.validate({ kind: 'all', id: 'not-the-marker', label: '备注' })).resolves.toEqual({
+      target: { kind: 'all', id: '@all', label: '备注' },
+      valid: true,
+    })
+    const dryRuns = readFileSync(trace, 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line) as { argv?: string[] })
+      .map((row) => row.argv ?? [])
+      .filter((argv) => argv.includes('--dry-run'))
+    expect(dryRuns).toHaveLength(2)
+    expect(dryRuns.map((argv) => argv[2]).sort()).toEqual([
+      'user_im_message_receive_group_all',
+      'user_im_message_receive_o2o_all',
+    ])
+    for (const argv of dryRuns) {
+      expect(argv).not.toContain('not-the-marker')
+      expect(argv).not.toContain('--group')
+      expect(argv).not.toContain('--user')
+    }
+    // A refused dry-run surfaces as invalid with the failing stream prefix.
+    const refusedTrace = join(directory, 'refused.jsonl')
+    const refusing = channel(() => settings(), { FAKE_DWS_DRY_RUN_EXIT: '3', FAKE_DWS_TRACE: refusedTrace })
+    const outcome = await new DingTalkChannelRuntime(refusing).validate({ kind: 'all', id: '@all' })
+    expect(outcome.valid).toBe(false)
+    expect(outcome.error).toMatch(/^group_all: dws --dry-run exited 3/)
+    expect(
+      readFileSync(refusedTrace, 'utf8')
+        .split(/\r?\n/)
+        .filter((line) => line.includes('--dry-run')),
+    ).toHaveLength(2)
   })
 })

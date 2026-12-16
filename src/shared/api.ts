@@ -37,7 +37,7 @@ import type {
   ValidateTargetsRequest,
   ValidateTargetsResult,
 } from './models.ts'
-import type { TargetKind } from './limits.ts'
+import { TARGET_KINDS, type TargetKind } from './limits.ts'
 import type { SettingsBlock } from './settings.ts'
 
 export const API_PREFIX = '/whale-chan/api/' as const
@@ -283,10 +283,15 @@ export function apiUrl(route: ApiRoute, params: Readonly<Record<string, string>>
   return `${API_PREFIX}${path}`
 }
 
-/** Returns the declared targets for a route; used by the router and contract tests. */
+/**
+ * Returns the declared targets for a route; used by the router and contract tests.
+ *
+ * Every target-accepting route shares the one `TARGET_KINDS` list so the
+ * settings schema, the views and the routes cannot drift apart again.
+ */
 export function routeTargets(path: string): readonly TargetKind[] | undefined {
   if (path === 'targets' || path === 'targets/discover' || path === 'targets/validate') {
-    return ['at-me', 'group', 'dm']
+    return TARGET_KINDS
   }
   return undefined
 }

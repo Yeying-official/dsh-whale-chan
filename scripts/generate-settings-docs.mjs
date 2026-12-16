@@ -30,7 +30,7 @@ const rows = FIELDS.map(
 
 const doc = `# 011 设置合约
 
-> 状态：WS0 冻结字段，WS5a 起持久化（schema v2）；WS14（v0.4.0）把管理 API 增至 20 条，WS15（v0.5.0）增至 21 条，WS16（v0.6.0）新增 \`reply.autoRetry\`；WS17（v0.7.0）新增 \`knowledge\` block 与 3 条知识库路由，管理 API 增至 **24 条**，设置字段增至 **60 / 10**；WS18（v0.8.0）新增目标行 \`targets.rows[].approvalMode\`（\`manual\` / \`auto-approve\` / \`auto-reject\`，默认 \`manual\`），它是行内字段、不计入叶子字段，因此设置仍为 **60 / 10**、管理 API 仍 **24 条**；WS19（v0.9.0）新增 \`delivery\` block（4 个字段：enabled / maxRecipients / maxFiles / maxFileBytes），设置增至 **64 / 11**，管理 API 仍 **24 条**，schema 仍 2、无迁移。生成来源：\`src/shared/fields.ts\`；默认值来源：\`src/shared/settings.ts\`（persona 的默认值与预设定义在 \`src/shared/persona-defaults.ts\`）；持久化实现：\`src/app/settings.ts\`。
+> 状态：WS0 冻结字段，WS5a 起持久化（schema v2）；WS14（v0.4.0）把管理 API 增至 20 条，WS15（v0.5.0）增至 21 条，WS16（v0.6.0）新增 \`reply.autoRetry\`；WS17（v0.7.0）新增 \`knowledge\` block 与 3 条知识库路由，管理 API 增至 **24 条**，设置字段增至 **60 / 10**；WS18（v0.8.0）新增目标行 \`targets.rows[].approvalMode\`（\`manual\` / \`auto-approve\` / \`auto-reject\`，默认 \`manual\`），它是行内字段、不计入叶子字段，因此设置仍为 **60 / 10**、管理 API 仍 **24 条**；WS19（v0.9.0）新增 \`delivery\` block（4 个字段：enabled / maxRecipients / maxFiles / maxFileBytes），设置增至 **64 / 11**，管理 API 仍 **24 条**，schema 仍 2、无迁移；WS22（v0.11.0）让目标行 \`kind\` 增加第四个允许值 \`all\`（全部会话逻辑目标，固定 id \`@all\`、\`rows\` 中至多一条；缺省 \`replyMode\` 仅对 \`all\` 行默认 \`review\`，旧行仍 \`auto\`），它同样是行内字段值、不增加叶子字段，因此设置仍为 **64 / 11**、管理 API 仍 **24 条**、schema 仍 2、无迁移。生成来源：\`src/shared/fields.ts\`；默认值来源：\`src/shared/settings.ts\`（persona 的默认值与预设定义在 \`src/shared/persona-defaults.ts\`）；持久化实现：\`src/app/settings.ts\`。
 
 本文件是设置字段的唯一人读表格，由 \`scripts/generate-settings-docs.mjs\` 生成。机器可读的唯一真源是：
 
@@ -54,10 +54,14 @@ ${rows.join('\n')}
 
 ## 结构补充
 
-- \`targets.rows\` 的每个元素包含 \`kind\`（\`at-me\` / \`group\` / \`dm\`）、非空 \`id\`、\`label\`、\`mentionOnly\`、\`replyMode\`（\`auto\` / \`review\` / \`off\`）、\`approvalMode\`（\`manual\` / \`auto-approve\` / \`auto-reject\`，默认 \`manual\`，按目标在捕获后自动裁决任务）与 \`enabled\`；行对象同样拒绝未知字段。
-- \`targets.rows[].id\` 按 \`kind\` 取不同形态：\`group\` 用 \`openConversationId\`；\`dm\` 用对端 \`userId\`，或 \`open:<openDingtalkId>\` 表示 open id（订阅走 \`--open-dingtalk-id\`）；\`at-me\` 的 \`id\` 只是消息标记，不参与订阅参数。
+- \`targets.rows\` 的每个元素包含 \`kind\`（\`at-me\` / \`group\` / \`dm\` / \`all\`）、非空 \`id\`、\`label\`、\`mentionOnly\`、\`replyMode\`（\`auto\` / \`review\` / \`off\`）、\`approvalMode\`（\`manual\` / \`auto-approve\` / \`auto-reject\`，默认 \`manual\`，按目标在捕获后自动裁决任务）与 \`enabled\`；行对象同样拒绝未知字段。
+- \`targets.rows[].id\` 按 \`kind\` 取不同形态：\`group\` 用 \`openConversationId\`；\`dm\` 用对端 \`userId\`，或 \`open:<openDingtalkId>\` 表示 open id（订阅走 \`--open-dingtalk-id\`）；\`at-me\` 的 \`id\` 只是消息标记，不参与订阅参数；\`all\` 的 \`id\` 固定为保留标记 \`@all\`（面板只读，不参与订阅 argv，消息来源与健康聚合以它匹配）。
+- \`replyMode\` 的缺省值按 \`kind\` 区分：只有 \`kind===\"all\"\` 的行缺省为 \`review\`（先进草稿），旧的三类行缺省仍为 \`auto\`；显式写入的 \`auto\` / \`review\` / \`off\` 一律原样保留。\`all\` 新行其余字段沿用既有默认：\`mentionOnly=true\`、\`approvalMode=\"manual\"\`、\`enabled=true\`、\`label=\"\"\`；默认设置不含 \`all\` 行，旧默认快照不变。
+- \`kind===\"all\"\` 是 WS22 的**全部会话**逻辑目标（v0.11.0）：一个 \`all\` 目标在通道内展开为两条独立的物理单键订阅（\`user_im_message_receive_group_all\` 与 \`user_im_message_receive_o2o_all\`，各一个进程），而不是 dws 的目标参数；收到的消息仍归一化为具体的 \`group\` / \`dm\` 类型，只是 \`targetId\` 标记为 \`@all\`。\`rows\` 中至多允许一条 \`kind===\"all\"\` 的行（数组字段上的 refine，重复时 issue 指向第二条），且 \`all\` 行的 \`id\` 必须恰好是保留值 \`@all\`（空 id、别的 id、带别的字符都拒绝）。
 - \`dm\` 的 \`id\` 若形如 \`cid…=\`（会话 ID，含 \`open:cid…=\`）会被通道在本地拒绝为 \`invalid-target\`：会话 ID 指向聊天而不是人，服务端订阅会失败；请改填对端 \`userId\` 或 \`open:<openDingtalkId>\`。
-- \`mentionOnly\` 只在 \`group\` 目标上生效：群消息在 \`targets.rows[].mentionOnly\` **或** \`reply.requireMentionInGroups\` 任一为真时要求已 @ 助理，否则判 \`not_addressed\`；\`at-me\` 与 \`dm\` 恒视为已定向，该开关对它们无效（面板对非 \`group\` 行禁用开关并给出提示）。
+- \`mentionOnly\` 在 \`group\` 与 \`all\` 目标上可编辑：群消息在 \`targets.rows[].mentionOnly\` **或** \`reply.requireMentionInGroups\` 任一为真时要求已 @ 助理，否则判 \`not_addressed\`；对 \`all\` 行它只约束全量群聊流（单聊仍恒视为已定向）；\`at-me\` 与 \`dm\` 恒视为已定向，该开关对它们无效（面板对 \`at-me\`/\`dm\` 行禁用开关并给出提示，对 \`group\`/\`all\` 可切换）。
+- WS22 分类前早停（只读、不改设置形状）：仅当未 @ 的群消息经 \`findTargetRow\` 解析到的**治理行**是已启用的 \`all\` 行且 \`(all.mentionOnly || reply.requireMentionInGroups)\` 为真时，\`earlyGateForGroup\` 在模型调用前以 \`deferred / not_addressed\` 早停；治理行是显式 \`group\` 行（含禁用行）、\`all\` 行被禁用或不存在、群 @ 消息、单聊与普通 \`at-me\` 事件都不早停，仍走既有分类/捕获/闸门语义。全量生效且存在**已启用**的 \`at-me\` 行时，群 @ 消息（不论来自哪条流）统一取该 \`at-me\` 行；禁用的 \`at-me\` 行不覆盖，回落显式群行 → \`all\` 行。详见 \`docs/002-authorization.md\` 与 \`docs/pr/WS22-all-conversations.md\`。
+- 回退到 v0.10.1 或更早版本前先停用/移除 \`all\` 行：旧 strict schema 不识别 \`kind=\"all\"\`，会把整个 \`targets\` 块回读为默认 \`rows=[]\` 并记录 warning；未重新保存时旧库行不丢，重新升级可恢复，回退期间不要保存目标块。
 - \`tasks.workspaceRoot\` 是**回复器与任务共用的会话工作区根**：非空时使用它（\`~\` 展开，必须是绝对路径），为空时使用 \`<stateDir>/workspaces\`；每个会话在其下拥有 \`conversation-<sha256(threadKey) 前 16 位>\`。它不再表示「每个任务一个子目录」，字段名与默认值保持不变；相对路径会被记录 warning 并回退默认根。
 - \`delivery\` 是任务成果外发（WS19）的 4 字段开关：\`enabled\`（默认 \`true\`）、\`maxRecipients\`（1–10，默认 5）、\`maxFiles\`（1–10，默认 5）与 \`maxFileBytes\`（1 MiB–100 MiB，默认 20 MiB，即 \`20971520\`）。只有 worker 在最终汇报末尾输出 \`whale-delivery\` fenced JSON 清单时才生效：无清单的任务**零动作**，任务成功也不会向任何人发送。清单中的文件必须在任务工作区内，数量与单文件大小受上述上限约束；任务批准即视为对清单收件人与文件的授权，执行成功后由 \`deliver\` effect 自动经 dws 发送。发送失败、结果未确认或文件已不存在都会在任务详情里可见，但**不改变任务状态**；\`unknown\` 永不重发。WS19 不新增管理路由，\`GET tasks/:id\` 的 \`delivery\` 只是既有路由的响应字段。详见 \`docs/003-execution.md\` 与 \`docs/009-dws-protocol.md\`。
 - \`models.reply\` 与 \`models.worker\` 的 \`provider\`、\`model\`、\`effort\` 为空字符串时表示使用 DSH 默认值。
@@ -73,7 +77,7 @@ ${rows.join('\n')}
 - 块内 patch 采用递归深合并（仅当两侧都是普通对象）；数组、标量和 \`null\` 整体替换；未知键仍由 strict 拒绝。
 - 人设唯一写入口是 \`PUT settings/persona\`；\`GET persona\` 只读；原 \`PUT persona\` 已删除。
 - \`GET persona\` 还返回只读的 \`defaults\`（空人设）与 \`presets\`（当前含 \`whale-maid\` 蓝白鲸鱼女仆）；两者都是深拷贝，不参与持久化，详见 \`docs/014-persona-defaults.md\`。
-- \`POST targets/:id/archive-sessions\`（WS14，第 20 条路由）：body 可选 \`{ stopActivity?: boolean }\`，非布尔为 400 \`invalid_body\`；返回 \`ArchiveTargetSessionsResult\`（\`targetId\`、\`threadKey\`、\`workspace\`、\`archived\`/\`alreadyArchived\`/\`refused\`/\`missing\`/\`failed\`、\`replySessionRotated\`、\`nextReplySessionId\`、\`stopActivity\`、\`truncated\`、\`candidateCount\`）。它**不读写设置**，只按 \`targets.rows\` 解析目标工作区；目标不存在为 \`404 unknown_target\`，\`@我\`/\`open:\` 目标为 \`400 per_conversation_workspace\`，registry 未装配为 \`503 state_unavailable\`。
+- \`POST targets/:id/archive-sessions\`（WS14，第 20 条路由）：body 可选 \`{ stopActivity?: boolean }\`，非布尔为 400 \`invalid_body\`；返回 \`ArchiveTargetSessionsResult\`（\`targetId\`、\`threadKey\`、\`workspace\`、\`archived\`/\`alreadyArchived\`/\`refused\`/\`missing\`/\`failed\`、\`replySessionRotated\`、\`nextReplySessionId\`、\`stopActivity\`、\`truncated\`、\`candidateCount\`）。它**不读写设置**，只按 \`targets.rows\` 解析目标工作区；目标不存在为 \`404 unknown_target\`，\`@我\`/\`all\`/\`open:\` 目标为 \`400 per_conversation_workspace\`，registry 未装配为 \`503 state_unavailable\`。
 - \`GET channel\`（WS15，第 21 条路由）：返回 \`ChannelHealthView\`（\`state\` / \`running\` / \`targets[]\`）。每个目标带 \`targetId\`、\`kind\`、可选 \`label\`、\`state\`（\`starting\`/\`ready\`/\`stopped\`/\`failed\`/\`orphaned\`）、\`restarts\` 与可选的 \`readyAt\`、\`lastError\`（单行、已脱敏）。它**不读写设置**，只读运行时的订阅状态；运行时尚未就绪为 \`503 state_unavailable\`。目标页订阅列的编辑不依赖它——该路由失败时面板只显示「订阅状态不可用」。
 - \`GET knowledge\`（WS17，第 22 条路由）：返回 \`KnowledgeView\`（\`enabled\`、\`servers[]\`、\`checkedAt\`）。每台服务器带 \`id\`、\`name\`、\`enabled\`、\`url\`、\`auth\`、\`tool\`、\`state\`（\`unknown\`/\`ready\`/\`error\`/\`unconfigured\`/\`disabled\`）与可选的 \`latencyMs\`、\`checkedAt\`、\`tools[]\`、\`lastError\`（单行、≤300 字符；可能是稳定失败词，也可能含服务器返回的脱敏 RPC 消息，但不含 API key、请求/响应体、请求头或 URL）。它**永远不含 \`apiKey\`**，不发起探测（探测只由 test/search 或启动时的后台预热触发）；知识库网关未装配为 \`503 knowledge_unavailable\`。
 - \`POST knowledge/test\`（WS17，第 23 条路由）：body 可选 \`{ serverId?: string }\`；给定时只探测该服务器（即使它是 \`enabled=false\`），未给定时探测所有启用且已配置的服务器。返回 \`KnowledgeTestResult\`（\`results[]\`，每项含 \`id\`、\`ok\`、\`latencyMs\`、\`tools[]\`、\`toolFound\`、\`checkedAt\` 与可选脱敏 \`error\`）；\`serverId\` 不在设置里为 \`404 unknown_server\`。
@@ -112,7 +116,7 @@ ${rows.join('\n')}
 | 404  | \`unknown_task\` / \`unknown_thread\` | 记录不存在                                                              |
 | 404  | \`missing\` 类（如 \`unknownTask\`） | 记录不存在；响应带 \`code\` / \`values\`                                      |
 | 400  | \`invalid\` 类（如 \`invalidWorkspace\`、\`missingWorkspace\`、\`invalidTime\`） | 调用方可纠正的输入；响应带 \`code\` / \`values\` |
-| 400  | \`per_conversation_workspace\`  | 归档目标没有单一工作区（\`@我\` 或 \`open:\` 单聊）                          |
+| 400  | \`per_conversation_workspace\`  | 归档目标没有单一工作区（\`@我\`、\`all\`（全部会话）或 \`open:\` 单聊）                          |
 | 400  | \`invalid_body\`                | \`archive-sessions\` 的 \`stopActivity\` 出现但不是布尔值；或 \`knowledge/search\` 的 \`query\` 去空白后为空、超过 2000 字符或不是字符串 |
 | 409  | \`refused\` 类（如 \`notFailed\`、\`notAwaitingApproval\`、\`alreadyDecided\`） | 记录存在但当前状态不允许；响应带 \`code\` / \`values\` |
 | 400  | \`channel_error\`               | 通道一次性调用失败（消息已脱敏）                                          |
@@ -144,7 +148,7 @@ ${rows.join('\n')}
 2. 根级和 block 内未知字段被拒绝；
 3. 每个数值字段的 min/max 可解析、越界与小数被拒绝；
 4. 枚举只接受声明值，错误标量类型和非法时间格式被拒绝；
-5. 目标行缺少 ID、未知字段或非法枚举被拒绝。
+5. 目标行缺少 ID、未知字段或非法枚举被拒绝；WS22 另钉住 \`all\` 行缺省 \`replyMode=review\`、旧三类行缺省仍 \`auto\`、显式模式保留、\`all\` 固定 id \`@all\`、重复 \`all\` 行被拒，以及 \`SETTINGS_DEFAULTS\` 默认快照不变。
 
 \`tests/settings-service.spec.ts\` 证明持久化语义：默认值、重开数据库后不丢、block/全局 revision、409 冲突、深合并与数组替换、损坏行降级、v1→v2 迁移幂等、history 与变更通知。
 

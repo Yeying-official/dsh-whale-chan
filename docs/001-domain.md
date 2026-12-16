@@ -1,6 +1,6 @@
 # 001 领域模型
 
-> 当前状态：WS1 已实现。领域类型在 `src/core/model.ts`，规则在 `src/core/engine.ts`。本文与实现不一致时，以本文的语义为准并修正实现。WS15 补了 §5：线程键的推导与“权威目标”为什么在策略层而不是 `Thread.targetId` 上解析。
+> 当前状态：WS1 已实现。领域类型在 `src/core/model.ts`，规则在 `src/core/engine.ts`。本文与实现不一致时，以本文的语义为准并修正实现。WS15 补了 §5：线程键的推导与“权威目标”为什么在策略层而不是 `Thread.targetId` 上解析。WS22（v0.11.0）补了 §7：`all`（全部会话）只是持久化目标行的一种逻辑类型，消息、线程、任务与工作区仍按具体的 `group`/`dm` 会话成立。
 
 ## 1. 概念
 
@@ -119,6 +119,15 @@ awaiting-approval ──expire──> expired
 | `assignment.ended`                              | `taskId`、`assignmentId`、`outcome`                |
 
 事件数据只放 ID 与必要状态，不放消息正文、昵称或凭证。审计落盘由 app 层决定（`Store.appendEvent`），领域层不写事件表。
+
+## 7. 全部会话目标（WS22 / v0.11.0）
+
+- **`all` 是逻辑目标，不是第四种消息/线程类型。** `targets.rows[]` 可以有一条 `kind: 'all'` 的行：`id` 固定为保留标记 `@all`、至多一条、缺省 `replyMode='review'`（旧三类行缺省仍是 `auto`）、其余默认 `mentionOnly=true` / `approvalMode='manual'` / `enabled=true`。它不在 `Thread.kind`、`InboundMessage.kind`、`BrainMessage.kind` 里出现；领域模型的 `kind` 仍是 `group` 或 `dm`，`at-me` 事件的 `kind` 仍是 `at-me`。
+- **消息来源由 `targetId` 记录。** 全量群流带来的消息是 `kind='group'`，线程键 `group:<conversation_id>`；全量单聊流带来的是 `kind='dm'`，线程键 `dm:<senderUserId>`（对端标识只来自 payload 的 `sender_open_dingtalk_id` 等字段，没有 staff id 时它就是对端 id）。两者的 `targetId` 都是 `@all`，这是它们“来自全部会话行”的标记，不影响 `threadKey` 的推导；`normalizeEvent` 不会把 `all` 行的 `label` 当作会话标题。全量流不继承“id 等于主人 userId 的 dm 行”的自聊放行：主人自己账号发出的消息仍按 `self` 过滤，需要自聊请显式添加自聊 `dm` 行。
+- **线程创建与标题。** `Engine.receive` 首次见到一个线程时用 `newThread` 建行：有 `message.title` 就用它；否则单聊用 `sender.nick`；群聊若 `targetId === '@all'` 用通用占位 `@全部`（常量 `ALL_CONVERSATION_TITLE`），显式群仍回退 `targetId`。因此两个不同的无标题全量群都叫 `@全部`，彼此只靠 `threadKey` 区分；后续只有带真实标题的消息会更新标题。`all` 行的 `label` 只是目标页备注，不是任何会话的名字。
+- **策略读取的是消息来源，不是创建线程的行。** 一个会话可能先后由全量流、`at-me`、显式群/单聊流写入；`findTargetRow` 依据 `message.kind`、`sourceTargetId`、`threadKey`、`addressed` 与发送者标识选行，规则见 [002 授权与回复策略](002-authorization.md) §11。回复闸门、任务 `approvalMode` 与分类前早停都从 `targetLookupOf` 这同一个纯函数取输入，域模型本身不做策略判定。
+- **工作区仍按会话。** 插件不会为 `all` 行建一个聚合目录，也不预先创建任何全量会话目录：`targetThreadKey(all)=undefined`，`provisionTargets` 跳过它，首条消息到达后由具体的 `threadKey` 惰性创建 `conversation-<digest>`。回复器、任务、HTTP 批准与任务成果投递继续复用既有 `threadKey → workspace` 解析，所以同一会话从不同流到达共享一个目录，不同会话路径不同。无标题全量群的 DSH 工作区标题是 `钉钉 · @全部 · <sha256(threadKey) 前 8 位>`（`conversationWorkspaceTitle` 只对 `@我` 与 `@全部` 前缀加摘要，路径本身不受标题影响）；任务工作区解析遇到 `kind='all'` 的创建行时忽略其 `label`，回退到线程自身标题。`archiveTarget('@all')` 因没有单一目录返回 `per_conversation_workspace`，不删除任何东西。
+- **不改变领域状态机。** 新能力只扩大“哪些会话的消息可以进入 `Engine.receive`”；`message_id` 去重、Decision/Task/Approval/Assignment/Outbound 的状态与事件、schema v2 的表结构全部不变。也没有新增全量会话专用表或持久水位：停止/重新开启只影响订阅进程，历史消息、会话、任务、审批、工作区与注册表都保留。
 
 ## 相关文档
 

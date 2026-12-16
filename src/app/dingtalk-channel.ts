@@ -9,7 +9,7 @@
 import { DingTalkChannel, type DingTalkChannelOptions } from '../channel/index.ts'
 import type { Settings } from '../shared/settings.ts'
 import type { ChannelAuthState, ChannelHealthState, ChannelRuntime, ChannelSendDetail } from './channel-runtime.ts'
-import type { TargetKind } from '../shared/limits.ts'
+import { ALL_TARGET_ID, type TargetKind } from '../shared/limits.ts'
 import type { TargetCandidate, TargetDraft, TargetValidation } from '../shared/models.ts'
 
 /** A `DingTalkChannel` viewed through the runtime's narrow port. */
@@ -45,23 +45,30 @@ export class DingTalkChannelRuntime implements ChannelRuntime {
   }
 
   async discover(kind: TargetKind, query?: string): Promise<readonly TargetCandidate[]> {
-    // The at-me subscription is global; there is no conversation to discover.
-    if (kind === 'at-me') return []
+    // The at-me subscription is global and the all-conversations target covers
+    // every chat already; neither has a conversation to search for. Discovery
+    // is therefore only a source of group and dm candidates.
+    if (kind === 'at-me' || kind === 'all') return []
     if (kind === 'group') return await this.channel.discoverGroups(query ?? '')
     return await this.channel.discoverPeers(query)
   }
 
   async validate(target: TargetDraft): Promise<TargetValidation> {
+    // The all target's id is the reserved `@all` marker, never an address the
+    // owner typed: normalize it here so no other spelling can reach the
+    // subscription argv or the message source marker. Validation then runs the
+    // two dry-runs of its two physical stream specs.
+    const draft: TargetDraft = target.kind === 'all' ? { ...target, id: ALL_TARGET_ID } : target
     const result = await this.channel.validateTarget({
-      kind: target.kind,
-      id: target.id,
-      ...(target.label === undefined ? {} : { label: target.label }),
+      kind: draft.kind,
+      id: draft.id,
+      ...(draft.label === undefined ? {} : { label: draft.label }),
       mentionOnly: true,
       enabled: true,
     })
     return result.valid
-      ? { target, valid: true }
-      : { target, valid: false, ...(result.error === undefined ? {} : { error: result.error }) }
+      ? { target: draft, valid: true }
+      : { target: draft, valid: false, ...(result.error === undefined ? {} : { error: result.error }) }
   }
 }
 

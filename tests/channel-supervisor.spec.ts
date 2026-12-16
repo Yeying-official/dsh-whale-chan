@@ -428,3 +428,239 @@ describe('ChannelSupervisor recovery', () => {
     await supervisor.stop()
   })
 })
+
+/** Full trace rows (the older helper narrows to phase/reason only). */
+function readTraceRows(file: string): Array<Record<string, unknown>> {
+  if (!existsSync(file)) return []
+  return readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '')
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+}
+
+const allTarget: DwsTarget = { kind: 'all', id: '@all', label: '全部会话', mentionOnly: true, enabled: true }
+
+/** Two all-conversations events sharing the fake stream: each process reads both lines. */
+function allLine(kind: 'group' | 'dm', messageId: string, content: string) {
+  if (kind === 'group') {
+    return {
+      type: 'user_im_message_receive_group_all',
+      event_id: `evt-${messageId}`,
+      message_id: messageId,
+      conversation_id: 'cid-all-1',
+      sender: 'Bob',
+      sender_open_dingtalk_id: 'od-bob',
+      content,
+      event_time: 1793685857502,
+    }
+  }
+  return {
+    type: 'user_im_message_receive_o2o_all',
+    event_id: `evt-${messageId}`,
+    message_id: messageId,
+    sender: 'Alice',
+    sender_open_dingtalk_id: 'od-alice',
+    content,
+    event_time: 1793685857502,
+  }
+}
+
+describe('WS22 ChannelSupervisor: all-conversations logical target', () => {
+  it('spawns two single-key processes and reports one aggregated ready entry', async () => {
+    const { supervisor, traceFile } = createSupervisor([allTarget], () => undefined, {})
+    expect(await supervisor.whenReady(3_000)).toBe(true)
+    const health = supervisor.health()
+    expect(health.state).toBe('ready')
+    expect(health.targets).toHaveLength(1)
+    const entry = health.targets[0]
+    expect(entry).toMatchObject({ targetId: '@all', kind: 'all', label: '全部会话', state: 'ready' })
+    expect(entry?.restarts).toBe(0)
+    expect(entry?.pending).toBe(0)
+    expect(entry?.malformed).toBe(0)
+    expect(entry?.subscribeId).toBeUndefined()
+    expect(typeof entry?.readyAt).toBe('string')
+
+    const starts = readTraceRows(traceFile).filter((row) => row['phase'] === 'start')
+    const consumes = starts.map((row) => row['argv'] as string[]).filter((argv) => argv[0] === 'event')
+    expect(consumes).toHaveLength(2)
+    expect(consumes.map((argv) => argv[2]).sort()).toEqual([
+      'user_im_message_receive_group_all',
+      'user_im_message_receive_o2o_all',
+    ])
+    for (const argv of consumes) {
+      expect(argv).toEqual(expect.arrayContaining(['event', 'consume', '--flatten', '-f', 'ndjson', '--ttl', '24h']))
+      for (const flag of ['--group', '--user', '--open-dingtalk-id']) expect(argv).not.toContain(flag)
+      expect(argv).not.toContain('@all')
+    }
+    const ready = readTraceRows(traceFile).filter((row) => row['phase'] === 'ready')
+    expect(ready).toHaveLength(2)
+    expect(new Set(ready.map((row) => row['pid'])).size).toBe(2)
+    await supervisor.stop()
+    expect(supervisor.health()).toEqual({ state: 'stopped', running: false, targets: [] })
+  })
+
+  it('delivers concrete group and dm messages from the matching stream only', async () => {
+    const directory = tempDir()
+    const eventsFile = writeJson(directory, 'events.json', [
+      allLine('group', 'm-all-g', '群里随便聊聊'),
+      allLine('dm', 'm-all-d', '单聊问一下'),
+    ])
+    const received: InboundMessage[] = []
+    const { supervisor } = createSupervisor(
+      [allTarget],
+      (message) => {
+        received.push(message)
+      },
+      { FAKE_DWS_EVENTS: eventsFile },
+    )
+    expect(await supervisor.whenReady(3_000)).toBe(true)
+    await waitFor(() => received.length === 2)
+    const byId = new Map(received.map((message) => [message.id, message]))
+    expect(byId.get('m-all-g')).toMatchObject({
+      targetId: '@all',
+      kind: 'group',
+      conversationType: 'group',
+      threadKey: 'group:cid-all-1',
+      addressed: false,
+    })
+    expect(byId.get('m-all-d')).toMatchObject({
+      targetId: '@all',
+      kind: 'dm',
+      conversationType: 'direct',
+      threadKey: 'dm:od-alice',
+      addressed: true,
+    })
+    // Each process also reads the other stream's line; those cross-stream lines
+    // are rejected as malformed and never delivered.
+    await waitFor(() => (supervisor.health().targets[0]?.malformed ?? 0) === 2)
+    await supervisor.stop()
+  })
+
+  it('stops both children via the logical id and via a physical key without touching the other stream', async () => {
+    const first = createSupervisor([allTarget], () => undefined, {})
+    expect(await first.supervisor.whenReady(3_000)).toBe(true)
+    const readyBefore = readTraceRows(first.traceFile)
+      .filter((row) => row['phase'] === 'ready')
+      .map((row) => row['pid'] as number)
+    await first.supervisor.stopTarget('@all')
+    const afterLogical = first.supervisor.health()
+    expect(afterLogical.targets).toHaveLength(1)
+    expect(afterLogical.targets[0]?.state).toBe('stopped')
+    expect(afterLogical.targets[0]?.subscribeId).toBeUndefined()
+    const exitPids = new Set(
+      readTraceRows(first.traceFile)
+        .filter((row) => row['phase'] === 'exit' && row['reason'] === 'stdin-end')
+        .map((row) => row['pid'] as number),
+    )
+    for (const pid of readyBefore) expect(exitPids.has(pid)).toBe(true)
+    await first.supervisor.stop()
+    expect(first.supervisor.health().targets).toEqual([])
+
+    const second = createSupervisor([allTarget], () => undefined, {})
+    expect(await second.supervisor.whenReady(3_000)).toBe(true)
+    await second.supervisor.stopTarget('all:@all#dm')
+    // Only the dm stream stopped; the group stream stays ready internally, and
+    // the mixed ready+stopped aggregate is reported as stopped by the rule.
+    await waitFor(() => second.supervisor.health().targets[0]?.state === 'stopped')
+    const stillRunning = readTraceRows(second.traceFile).filter(
+      (row) => row['phase'] === 'ready' && row['eventKey'] === 'user_im_message_receive_group_all',
+    )
+    expect(stillRunning).toHaveLength(1)
+    // The dm child exits; the group child (a different pid) does not.
+    await waitFor(() => readTraceRows(second.traceFile).filter((row) => row['phase'] === 'exit').length === 1)
+    const exits = readTraceRows(second.traceFile).filter((row) => row['phase'] === 'exit')
+    expect(exits[0]?.pid).not.toBe(stillRunning[0]?.['pid'])
+    await second.supervisor.stop()
+  })
+
+  it('keeps one failing stream independent: the other stays ready and the aggregate carries a tagged error', async () => {
+    const { supervisor, traceFile, lines } = createSupervisor(
+      [allTarget],
+      () => undefined,
+      {
+        FAKE_DWS_FAIL_EVENT_KEY: 'user_im_message_receive_o2o_all',
+      },
+      { backoff: { baseMs: 60_000, maxMs: 60_000 } },
+    )
+    await waitFor(() => {
+      const health = supervisor.health().targets[0]
+      return health?.state === 'failed' && (health.restarts ?? 0) >= 1
+    })
+    const health = supervisor.health()
+    expect(health.state).toBe('degraded')
+    expect(health.targets).toHaveLength(1)
+    const entry = health.targets[0]
+    expect(entry?.state).toBe('failed')
+    expect(entry?.restarts).toBe(1)
+    expect(entry?.subscribeId).toBeUndefined()
+    expect(entry?.readyAt).toBeUndefined()
+    expect(entry?.lastError).toMatch(/^o2o_all: /)
+    expect(entry?.lastError).not.toContain('group_all:')
+    expect(await supervisor.whenReady(100)).toBe(false)
+
+    const rows = readTraceRows(traceFile)
+    // The group stream became ready once and was never restarted; only the dm
+    // stream failed and was scheduled for one retry.
+    expect(
+      rows.filter((row) => row['phase'] === 'ready' && row['eventKey'] === 'user_im_message_receive_group_all'),
+    ).toHaveLength(1)
+    expect(rows.filter((row) => row['phase'] === 'exit' && row['reason'] === 'forced-key')).toHaveLength(1)
+    expect(lines.some((line) => line.startsWith('warn:') && line.includes('all-dm subscription failed'))).toBe(true)
+    await supervisor.stop()
+    expect(supervisor.health().targets).toEqual([])
+  })
+
+  it('aggregates orphaned children and requests cleanup for each subscribe id', async () => {
+    const spawns: string[][] = []
+    const { logger } = captureLogger()
+    let nextPid = 500
+    const stubbornSpawn: SpawnFn = (_command, args) => {
+      spawns.push([...args])
+      const stdout = Object.assign(new EventEmitter(), { setEncoding: () => undefined })
+      const stderr = Object.assign(new EventEmitter(), { setEncoding: () => undefined })
+      const stdin = Object.assign(new EventEmitter(), { end: () => undefined, write: () => undefined })
+      const child = Object.assign(new EventEmitter(), {
+        pid: (nextPid += 1),
+        stdout,
+        stderr,
+        stdin,
+        kill: () => true,
+      }) as unknown as ChildProcess
+      if (args.includes('stop')) {
+        setImmediate(() => (child as unknown as EventEmitter).emit('close', 0, null))
+        return child
+      }
+      const key = args[2] ?? ''
+      const tag = key === 'user_im_message_receive_group_all' ? 'group' : 'o2o'
+      setImmediate(() =>
+        stderr.emit(
+          'data',
+          `[event] ready event_key=${key} bus_pid=1 subscribe_id=sub-${tag}${String.fromCharCode(10)}`,
+        ),
+      )
+      return child
+    }
+    const supervisor = new ChannelSupervisor({
+      settings: settings(),
+      logger,
+      ownerUserId,
+      command: 'unused',
+      spawn: stubbornSpawn,
+      graceMs: 20,
+      termMs: 20,
+    })
+    supervisor.start([allTarget], () => undefined)
+    await waitFor(() => supervisor.health().targets[0]?.state === 'ready')
+    await supervisor.stopTarget('@all')
+    const entry = supervisor.health().targets[0]
+    expect(entry?.state).toBe('orphaned')
+    expect(entry?.lastError).toMatch(/^group_all: .*SIGTERM \| o2o_all: .*SIGTERM$/)
+    await waitFor(() => spawns.filter((args) => args.includes('stop')).length === 2)
+    const cleanups = spawns.filter((args) => args.includes('stop')).map((args) => args.slice(0, 4))
+    expect(cleanups).toEqual([
+      ['event', 'stop', 'sub-group', '--yes'],
+      ['event', 'stop', 'sub-o2o', '--yes'],
+    ])
+    await supervisor.stop()
+  })
+})

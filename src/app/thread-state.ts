@@ -150,6 +150,7 @@ export function isBroadcast(message: InboundMessage): boolean {
 
 /** Map one domain message onto the brain's narrow message shape. */
 export function toBrainMessage(message: InboundMessage): BrainMessage {
+  const senderOpenDingTalkId = message.sender.openDingTalkId?.trim()
   return {
     id: message.id,
     text: message.text,
@@ -160,6 +161,10 @@ export function toBrainMessage(message: InboundMessage): BrainMessage {
     addressed: message.addressed,
     broadcast: isBroadcast(message),
     at: message.at,
+    // WS22 policy inputs: only `targetLookupOf` reads them. They are not added
+    // to any prompt, and they never reach a log through this projection.
+    sourceTargetId: message.targetId,
+    ...(senderOpenDingTalkId !== undefined && senderOpenDingTalkId !== '' ? { senderOpenDingTalkId } : {}),
   }
 }
 

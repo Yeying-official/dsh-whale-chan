@@ -1,14 +1,18 @@
 /**
- * Per-target subscription supervisor.
+ * Subscription supervisor.
  *
- * One long-lived `dws event consume` process per enabled target, with bounded
- * exponential restart backoff, no concurrency for the same target, and a
- * stop path that never leaves an unaccounted child behind.
+ * One long-lived `dws event consume` process per enabled physical subscription
+ * spec (`subscriptionSpecs`), with bounded exponential restart backoff, no
+ * concurrency for the same subscription, and a stop path that never leaves an
+ * unaccounted child behind. Plain targets have one spec; the WS22 `all` target
+ * has two (`all-group`, `all-dm`) and therefore two fully independent
+ * processes with their own readiness, failures, backoff, chains and cleanup.
+ * Health is aggregated back to one entry per logical target.
  *
  * Events are handed to the sink in arrival order without blocking the stdout
- * reader: each target owns a promise chain, so a slow sink delays later events
- * of the same target but never causes back-pressure on the child's pipe or
- * reorders messages.
+ * reader: each subscription owns a promise chain, so a slow sink delays later
+ * events of the same subscription but never causes back-pressure on the
+ * child's pipe or reorders messages.
  */
 import type { InboundMessage } from '../core/model.ts'
 import type { Settings } from '../shared/settings.ts'
@@ -17,8 +21,8 @@ import { ChannelError } from './errors.ts'
 import { describeError, describeExit, redact, truncate } from './log.ts'
 import { normalizeEvent, summarizeRawEvent } from './normalize.ts'
 import { DwsProcess, runOnce, type DwsExitInfo, type ReadyInfo, type SpawnFn } from './process.ts'
-import { consumeSpec, dedupeTargets, resolveOwnerUserId, targetKey, withProfile } from './targets.ts'
-import type { ChannelHealth, ChannelLogger, DwsTarget, ProcessState, TargetHealth } from './types.ts'
+import { dedupeTargets, resolveOwnerUserId, streamTag, subscriptionSpecs, targetKey, withProfile } from './targets.ts'
+import type { ChannelHealth, ChannelLogger, DwsTarget, ProcessState, SubscriptionSpec, TargetHealth } from './types.ts'
 
 /** Receives accepted events; may be async, and its failures never break the channel. */
 export type EventSink = (message: InboundMessage) => void | Promise<void>
@@ -62,6 +66,8 @@ function errorText(value: unknown): string | undefined {
 interface TargetRuntime {
   readonly target: DwsTarget
   readonly key: string
+  /** The physical spec launched here; undefined only for a target that failed spec building. */
+  readonly spec: SubscriptionSpec | undefined
   state: ProcessState
   process: DwsProcess | undefined
   timer: NodeJS.Timeout | undefined
@@ -151,27 +157,50 @@ export class ChannelSupervisor {
     this.#running = true
     this.#stopping = false
     for (const target of selected) {
-      const runtime: TargetRuntime = {
-        target,
-        key: targetKey(target),
-        state: 'starting',
-        process: undefined,
-        timer: undefined,
-        failures: 0,
-        restarts: 0,
-        readyAt: undefined,
-        subscribeId: undefined,
-        lastError: undefined,
-        serverFailures: 0,
-        retryAfterMs: undefined,
-        serverReason: undefined,
-        pending: 0,
-        malformed: 0,
-        chain: Promise.resolve(),
-        warnedBacklog: false,
+      let specs: SubscriptionSpec[]
+      try {
+        specs = subscriptionSpecs(target, this.#settings)
+      } catch (error) {
+        // A bad target id is a configuration error, not a transient failure; a
+        // restart would only repeat the same mistake. Keep one failed health
+        // entry for it, exactly as a single-stream target always did.
+        const message = describeError(error)
+        const runtime = this.#createRuntime(target, targetKey(target), undefined)
+        runtime.state = 'failed'
+        runtime.lastError = message
+        this.#runtimes.set(runtime.key, runtime)
+        this.#logger.error(`channel: ${target.kind} target is invalid: ${runtime.lastError}`)
+        continue
       }
-      this.#runtimes.set(runtime.key, runtime)
-      this.#launch(runtime)
+      for (const spec of specs) {
+        if (this.#runtimes.has(spec.key)) continue
+        const runtime = this.#createRuntime(spec.target, spec.key, spec)
+        this.#runtimes.set(runtime.key, runtime)
+        this.#launch(runtime)
+      }
+    }
+  }
+
+  #createRuntime(target: DwsTarget, key: string, spec: SubscriptionSpec | undefined): TargetRuntime {
+    return {
+      target,
+      key,
+      spec,
+      state: spec === undefined ? 'failed' : 'starting',
+      process: undefined,
+      timer: undefined,
+      failures: 0,
+      restarts: 0,
+      readyAt: undefined,
+      subscribeId: undefined,
+      lastError: undefined,
+      serverFailures: 0,
+      retryAfterMs: undefined,
+      serverReason: undefined,
+      pending: 0,
+      malformed: 0,
+      chain: Promise.resolve(),
+      warnedBacklog: false,
     }
   }
 
@@ -184,18 +213,42 @@ export class ChannelSupervisor {
     this.#runtimes.clear()
   }
 
-  /** Stop one target; accepts its id or its `kind:id` key. Keeps it visible in health. */
+  /**
+   * Stop one target; accepts a runtime key (plain `kind:id`, or the physical
+   * `all:@all#group` / `all:@all#dm` keys) or a logical target id. Stopping a
+   * logical id stops every subscription of that target and keeps it visible in
+   * health.
+   */
   async stopTarget(id: string): Promise<void> {
     const target = id.trim()
-    const runtime =
-      this.#runtimes.get(target) ?? [...this.#runtimes.values()].find((candidate) => candidate.target.id === target)
-    if (!runtime) return
-    await this.#stopRuntime(runtime)
+    const byKey = this.#runtimes.get(target)
+    if (byKey) {
+      await this.#stopRuntime(byKey)
+      return
+    }
+    const matches = [...this.#runtimes.values()].filter((candidate) => candidate.target.id === target)
+    if (matches.length === 0) return
+    await Promise.all(matches.map((runtime) => this.#stopRuntime(runtime)))
   }
 
-  /** Current health, safe for the panel: no ids beyond the configured target id. */
+  /**
+   * Current health, safe for the panel: no ids beyond the configured target id.
+   *
+   * Physical runtimes are grouped back by logical target, so the target page's
+   * existing `health.get(row.id)` renders one badge for `all` even though two
+   * independent children back it.
+   */
   health(): ChannelHealth {
-    const targets = [...this.#runtimes.values()].map((runtime) => this.#healthOf(runtime))
+    const groups = new Map<string, TargetRuntime[]>()
+    for (const runtime of this.#runtimes.values()) {
+      const logicalKey = targetKey(runtime.target)
+      const existing = groups.get(logicalKey)
+      if (existing) existing.push(runtime)
+      else groups.set(logicalKey, [runtime])
+    }
+    const targets = [...groups.values()].map((group) =>
+      group.length === 1 ? this.#healthOf(group[0]!) : this.#healthOfGroup(group),
+    )
     return {
       state: this.#aggregate(targets),
       running: this.#running,
@@ -225,17 +278,14 @@ export class ChannelSupervisor {
     // second launch, which is what keeps overlapping subscriptions impossible.
     if (runtime.process || runtime.timer) return
 
-    let args: readonly string[]
-    try {
-      args = consumeSpec(runtime.target, this.#settings).args
-    } catch (error) {
-      // A bad target id is a configuration error, not a transient failure; a
-      // restart would only repeat the same mistake.
-      runtime.state = 'failed'
-      runtime.lastError = describeError(error)
-      this.#logger.error(`channel: ${runtime.target.kind} target is invalid: ${runtime.lastError}`)
+    const spec = runtime.spec
+    if (spec === undefined) {
+      // The target could not be turned into a spec in `start`; it stays failed.
+      if (runtime.state !== 'failed') runtime.state = 'failed'
       return
     }
+    const args: readonly string[] = spec.args
+    const stream = spec.stream
 
     runtime.state = 'starting'
     // A rejection belongs to one attempt: a new process starts with no server
@@ -254,7 +304,7 @@ export class ChannelSupervisor {
       onLine: (line) => this.#handleLine(runtime, line),
       onStderrLine: (line) => {
         const text = line.trim()
-        if (text !== '') this.#logger.debug(`channel stderr: ${redact(text)}`)
+        if (text !== '') this.#logger.debug(`channel stderr[${stream}]: ${redact(text)}`)
       },
       onReady: (info) => this.#handleReady(runtime, info),
       onExit: (exit) => this.#handleExit(runtime, exit),
@@ -277,7 +327,7 @@ export class ChannelSupervisor {
     runtime.serverFailures = 0
     runtime.retryAfterMs = undefined
     runtime.serverReason = undefined
-    this.#logger.info(`channel: ${runtime.target.kind} subscription ready`)
+    this.#logger.info(`channel: ${runtime.spec?.stream ?? runtime.target.kind} subscription ready`)
   }
 
   #handleExit(runtime: TargetRuntime, exit: DwsExitInfo): void {
@@ -285,7 +335,7 @@ export class ChannelSupervisor {
     const detail = exit.error ?? describeExit(exit.code, exit.signal, exit.expected)
     if (this.#stopping || !this.#running || exit.expected) {
       runtime.state = 'stopped'
-      this.#logger.debug(`channel: ${runtime.target.kind} subscription stopped`)
+      this.#logger.debug(`channel: ${runtime.spec?.stream ?? runtime.target.kind} subscription stopped`)
       return
     }
     this.#fail(runtime, new Error(detail))
@@ -298,15 +348,14 @@ export class ChannelSupervisor {
     // A server-side rejection is the reason the operator has to see; the exit
     // that follows it adds nothing.
     runtime.lastError = rejection ?? describeError(error)
-    this.#logger.warn(`channel: ${runtime.target.kind} subscription failed: ${runtime.lastError}`)
+    const stream = runtime.spec?.stream ?? runtime.target.kind
+    this.#logger.warn(`channel: ${stream} subscription failed: ${runtime.lastError}`)
     if (!this.#running || this.#stopping || runtime.timer) return
     // Repeated rejections with no server-supplied retry hint mean the target
     // itself is wrong (a malformed id, a refused subscription): retrying would
     // only replace the real reason with more exit noise.
     if (rejection !== undefined && runtime.serverFailures >= 3 && runtime.retryAfterMs === undefined) {
-      this.#logger.error(
-        `channel: ${runtime.target.kind} subscription was rejected ${runtime.serverFailures} times; not restarting`,
-      )
+      this.#logger.error(`channel: ${stream} subscription was rejected ${runtime.serverFailures} times; not restarting`)
       return
     }
     runtime.failures += 1
@@ -316,7 +365,7 @@ export class ChannelSupervisor {
     // Honour the server's retry hint when it asks for longer than the local
     // backoff, but never exceed the configured cap.
     const delay = Math.min(this.#maxBackoffMs, Math.max(backoff, runtime.retryAfterMs ?? 0))
-    this.#logger.info(`channel: restarting ${runtime.target.kind} subscription in ${delay}ms`)
+    this.#logger.info(`channel: restarting ${stream} subscription in ${delay}ms`)
     runtime.timer = setTimeout(() => {
       runtime.timer = undefined
       this.#launch(runtime)
@@ -339,7 +388,7 @@ export class ChannelSupervisor {
     if (typeof retryAfter === 'number' && Number.isFinite(retryAfter) && retryAfter > 0) {
       runtime.retryAfterMs = retryAfter * 1_000
     }
-    this.#logger.warn(`channel: ${runtime.target.kind} subscription rejected: ${detail}`)
+    this.#logger.warn(`channel: ${runtime.spec?.stream ?? runtime.target.kind} subscription rejected: ${detail}`)
   }
 
   #handleLine(runtime: TargetRuntime, line: string): void {
@@ -371,6 +420,11 @@ export class ChannelSupervisor {
       ownerUserId: this.#ownerUserId,
       ...(this.#ownerNick ? { ownerNick: this.#ownerNick } : {}),
       target: runtime.target,
+      // Only an `all` runtime tells the normalizer which of its two streams
+      // produced a line; plain targets keep deciding by `target.kind` alone.
+      ...(runtime.target.kind === 'all' && runtime.spec !== undefined && runtime.spec.messageKind !== 'at-me'
+        ? { stream: runtime.spec.messageKind }
+        : {}),
       ignoreBroadcast: this.#settings.reply.ignoreBroadcast,
       now: this.#now,
     })
@@ -463,6 +517,67 @@ export class ChannelSupervisor {
       ...(runtime.lastError ? { lastError: runtime.lastError } : {}),
       pending: runtime.pending,
       malformed: runtime.malformed,
+      command: this.#resolvedCommand,
+    }
+  }
+
+  /**
+   * One logical health entry for a target backed by several physical runtimes.
+   *
+   * State precedence is fail-closed: any orphaned → orphaned; else any failed →
+   * failed; else any starting → starting; else all ready → ready; else stopped.
+   * Counters are sums. No representative `subscribeId` is exposed (each stream
+   * has its own and cleanup already ran per stream); `readyAt` is the latest
+   * child ready time only while the aggregate is ready; errors are joined with
+   * their stable stream tags, deduplicated and bounded.
+   */
+  #healthOfGroup(group: readonly TargetRuntime[]): TargetHealth {
+    const first = group[0]!
+    let state: ProcessState
+    if (group.some((runtime) => runtime.state === 'orphaned')) state = 'orphaned'
+    else if (group.some((runtime) => runtime.state === 'failed')) state = 'failed'
+    else if (group.some((runtime) => runtime.state === 'starting')) state = 'starting'
+    else if (group.every((runtime) => runtime.state === 'ready')) state = 'ready'
+    else state = 'stopped'
+
+    const restarts = group.reduce((sum, runtime) => sum + runtime.restarts, 0)
+    const pending = group.reduce((sum, runtime) => sum + runtime.pending, 0)
+    const malformed = group.reduce((sum, runtime) => sum + runtime.malformed, 0)
+
+    let readyAt: string | undefined
+    if (state === 'ready') {
+      for (const runtime of group) {
+        if (runtime.readyAt !== undefined && (readyAt === undefined || runtime.readyAt > readyAt)) {
+          readyAt = runtime.readyAt
+        }
+      }
+    }
+
+    let lastError: string | undefined
+    if (state === 'failed' || state === 'orphaned') {
+      const seen = new Set<string>()
+      const parts: string[] = []
+      for (const runtime of group) {
+        const message = runtime.lastError?.trim()
+        if (message === undefined || message === '') continue
+        const tagged = `${runtime.spec === undefined ? 'all' : streamTag(runtime.spec.stream)}: ${message}`
+        if (seen.has(tagged)) continue
+        seen.add(tagged)
+        parts.push(tagged)
+      }
+      if (parts.length > 0) lastError = truncate(redact(parts.join(' | ')), 480)
+    }
+
+    return {
+      targetId: first.target.id,
+      kind: first.target.kind,
+      ...(first.target.label ? { label: first.target.label } : {}),
+      state,
+      restarts,
+      ...(readyAt !== undefined ? { readyAt } : {}),
+      ...(lastError !== undefined ? { lastError } : {}),
+      pending,
+      malformed,
       command: this.#resolvedCommand,
     }
   }

@@ -387,6 +387,8 @@ describe('refusals', () => {
     for (const row of [
       { kind: 'at-me', id: 'global', label: '@我' },
       { kind: 'dm', id: 'open:user-1', label: 'Alice' },
+      // WS22: the all-conversations target owns no single directory to archive.
+      { kind: 'all', id: '@all', label: '全部会话' },
     ]) {
       const { service } = harness({ rows: [row] })
       await expect(service.archiveTarget(String(row['id']))).rejects.toMatchObject({

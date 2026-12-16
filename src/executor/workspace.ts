@@ -19,6 +19,7 @@
  */
 import { createHash } from 'node:crypto'
 import { join, relative, resolve } from 'node:path'
+import { ALL_CONVERSATION_TITLE } from '../shared/limits.ts'
 import { ExecutorError } from './errors.ts'
 
 /**
@@ -119,15 +120,18 @@ export function sanitizeWorkspaceTitle(value: string): string {
  * Display title of one conversation workspace.
  *
  * A named conversation keeps its own name (`钉钉 · <title>`). An unnamed or
- * generic `@我` conversation gets a short digest suffix: those titles are the
- * same for every conversation, so without it the DSH workspace list would show
- * several indistinguishable rows.
+ * generic `@我` / `@全部` conversation gets a short digest suffix: those titles
+ * are the same for every conversation, so without it the DSH workspace list
+ * would show several indistinguishable rows. The digest depends only on the
+ * thread key, so adding the suffix never moves an existing workspace.
  */
 export function conversationWorkspaceTitle(title: string, threadKey: string): string {
   const clean = sanitizeWorkspaceTitle(title)
   const suffix = threadHash(threadKey).slice(0, WORKSPACE_TITLE_DIGEST_LENGTH)
   if (clean.length === 0) return `${WORKSPACE_TITLE_PREFIX}${suffix}`
-  if (clean.startsWith('@我')) return `${WORKSPACE_TITLE_PREFIX}${clean} · ${suffix}`
+  if (clean.startsWith('@我') || clean.startsWith(ALL_CONVERSATION_TITLE)) {
+    return `${WORKSPACE_TITLE_PREFIX}${clean} · ${suffix}`
+  }
   return `${WORKSPACE_TITLE_PREFIX}${clean}`
 }
 

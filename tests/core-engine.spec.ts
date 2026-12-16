@@ -654,3 +654,116 @@ function capture(work: () => unknown): unknown {
     return error
   }
 }
+
+describe('WS22 all-conversations thread creation', () => {
+  it('titles an untitled all-group thread with the generic @全部 placeholder, never the @all row id', () => {
+    const harness = createHarness()
+    harness.receive({
+      id: 'all-g-1',
+      kind: 'group',
+      conversationType: 'group',
+      targetId: '@all',
+      threadKey: 'group:cid-all-1',
+      conversationId: 'cid-all-1',
+      addressed: false,
+      title: undefined,
+    })
+    const thread = harness.engine.thread('group:cid-all-1')
+    expect(thread).toMatchObject({ kind: 'group', targetId: '@all', title: '@全部', peer: null })
+  })
+
+  it('lets an explicit group keep its old target-id fallback and a direct thread its peer nick', () => {
+    const harness = createHarness()
+    harness.receive({
+      id: 'explicit-g-1',
+      kind: 'group',
+      conversationType: 'group',
+      targetId: 'cid-explicit-1',
+      threadKey: 'group:cid-explicit-1',
+      conversationId: 'cid-explicit-1',
+      title: undefined,
+    })
+    expect(harness.engine.thread('group:cid-explicit-1')?.title).toBe('cid-explicit-1')
+    harness.receive({
+      id: 'all-d-1',
+      kind: 'dm',
+      conversationType: 'direct',
+      targetId: '@all',
+      threadKey: 'dm:od-peer',
+      conversationId: 'od-peer',
+      sender: { userId: 'od-peer', openDingTalkId: 'od-peer', nick: 'Alice' },
+      addressed: true,
+      title: undefined,
+    })
+    expect(harness.engine.thread('dm:od-peer')).toMatchObject({ kind: 'dm', targetId: '@all', title: 'Alice' })
+  })
+
+  it('uses a real raw title when present and only updates the thread title on messages that carry one', () => {
+    const harness = createHarness()
+    harness.receive({
+      id: 'all-g-2',
+      kind: 'group',
+      conversationType: 'group',
+      targetId: '@all',
+      threadKey: 'group:cid-all-2',
+      conversationId: 'cid-all-2',
+      title: undefined,
+    })
+    expect(harness.engine.thread('group:cid-all-2')?.title).toBe('@全部')
+    harness.receive({
+      id: 'explicit-g-2',
+      kind: 'group',
+      conversationType: 'group',
+      targetId: 'cid-all-2',
+      threadKey: 'group:cid-all-2',
+      conversationId: 'cid-all-2',
+      title: '真实群名',
+    })
+    expect(harness.engine.thread('group:cid-all-2')?.title).toBe('真实群名')
+    // A later untitled all-group message never overwrites the learned title.
+    harness.receive({
+      id: 'all-g-3',
+      kind: 'group',
+      conversationType: 'group',
+      targetId: '@all',
+      threadKey: 'group:cid-all-2',
+      conversationId: 'cid-all-2',
+      title: undefined,
+    })
+    expect(harness.engine.thread('group:cid-all-2')?.title).toBe('真实群名')
+  })
+
+  it('dedupes one message_id redelivered from another source and keeps the first decision only', () => {
+    const harness = createHarness()
+    const first = harness.receive({
+      id: 'shared-msg',
+      kind: 'group',
+      conversationType: 'group',
+      targetId: '@all',
+      threadKey: 'group:cid-all-3',
+      conversationId: 'cid-all-3',
+      addressed: false,
+    })
+    const second = harness.engine.receive(
+      inboundMessage({
+        id: 'shared-msg',
+        kind: 'group',
+        conversationType: 'group',
+        targetId: 'cid-all-3',
+        threadKey: 'group:cid-all-3',
+        conversationId: 'cid-all-3',
+        addressed: true,
+      }),
+    )
+    expect(first.duplicate).toBe(false)
+    expect(second.duplicate).toBe(true)
+    expect(second.decision.id).toBe(first.decision.id)
+    expect(harness.repos.messages.get('shared-msg')?.targetId).toBe('@all')
+    expect(harness.engine.decision(first.decision.id)).toMatchObject({
+      id: first.decision.id,
+      messageId: 'shared-msg',
+      threadKey: 'group:cid-all-3',
+    })
+    expect(harness.repos.decisions.byMessageId('shared-msg')?.id).toBe(first.decision.id)
+  })
+})

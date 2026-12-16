@@ -293,3 +293,262 @@ describe('summarizeRawEvent', () => {
     expect((summary.fields.title ?? '').length).toBeLessThanOrEqual(40)
   })
 })
+
+describe('WS22 normalizeEvent: all-conversations streams', () => {
+  const allTarget: DwsTarget = { kind: 'all', id: '@all', label: '全部会话', mentionOnly: true, enabled: true }
+
+  /** The flattened shape documented for the all-group event key. */
+  const allGroupEvent = {
+    type: 'user_im_message_receive_group_all',
+    event_id: 'evt-all-g-1',
+    message_id: 'm-all-g-1',
+    conversation_id: 'cid-all-1',
+    sender_open_dingtalk_id: 'od-bob',
+    sender: 'Bob',
+    content: '大家好',
+    event_time: 1793685857502,
+    timestamp: 1793685857502,
+    subscribe_id: 'sub-1',
+  }
+
+  /** The flattened one-to-one shape: no conversation_id and no staff id. */
+  const allDmEvent = {
+    type: 'user_im_message_receive_o2o_all',
+    event_id: 'evt-all-d-1',
+    message_id: 'm-all-d-1',
+    sender_open_dingtalk_id: 'od-peer',
+    sender: 'Alice',
+    content: '在吗',
+    event_time: 1793685857502,
+    timestamp: 1793685857502,
+    subscribe_id: 'sub-2',
+  }
+
+  it('normalizes an all-group event to a concrete group message sourced from @all', () => {
+    const message = asMessage(normalize(allGroupEvent, allTarget, { ownerNick: '鲸鱼酱' }))
+    expect(message).toMatchObject({
+      id: 'm-all-g-1',
+      targetId: '@all',
+      kind: 'group',
+      conversationType: 'group',
+      conversationId: 'cid-all-1',
+      threadKey: 'group:cid-all-1',
+      text: '大家好',
+      addressed: false,
+    })
+    expect(message.sender).toEqual({ userId: 'od-bob', openDingTalkId: 'od-bob', nick: 'Bob' })
+    // The all row's label names the mode, never a conversation: no synthetic title.
+    expect(message.title).toBeUndefined()
+    expect(JSON.stringify(message)).not.toContain('全部会话')
+  })
+
+  it('normalizes an all-dm event to a concrete direct message keyed by its peer', () => {
+    const message = asMessage(normalize(allDmEvent, allTarget, { ownerNick: '鲸鱼酱' }))
+    expect(message).toMatchObject({
+      id: 'm-all-d-1',
+      targetId: '@all',
+      kind: 'dm',
+      conversationType: 'direct',
+      conversationId: 'od-peer',
+      threadKey: 'dm:od-peer',
+      addressed: true,
+      text: '在吗',
+    })
+    expect(message.sender).toEqual({ userId: 'od-peer', openDingTalkId: 'od-peer', nick: 'Alice' })
+    expect(message.title).toBeUndefined()
+  })
+
+  it('addresses all-group messages only by owner nick or @我 in the text', () => {
+    const nickEvent = { ...allGroupEvent, content: '@鲸鱼酱 请看下' }
+    expect(asMessage(normalize(nickEvent, allTarget, { ownerNick: '鲸鱼酱' })).addressed).toBe(true)
+    expect(asMessage(normalize(nickEvent, allTarget)).addressed).toBe(false)
+    expect(
+      asMessage(normalize({ ...allGroupEvent, content: '@我 看一下' }, allTarget, { ownerNick: '鲸鱼酱' })).addressed,
+    ).toBe(true)
+    // A literal @我 without a known owner nick is not proof of addressing.
+    expect(asMessage(normalize({ ...allGroupEvent, content: '@我 看一下' }, allTarget)).addressed).toBe(false)
+    expect(
+      asMessage(normalize({ ...allGroupEvent, content: '@其他人 看一下' }, allTarget, { ownerNick: '鲸鱼酱' }))
+        .addressed,
+    ).toBe(false)
+  })
+
+  it('keeps every all-dm message addressed regardless of its text', () => {
+    for (const content of ['在吗', '没有点名', '@所有人 通知']) {
+      const message = asMessage(normalize({ ...allDmEvent, content }, allTarget, { ownerNick: '鲸鱼酱' }))
+      expect(message.addressed, content).toBe(true)
+    }
+  })
+
+  it('does not extend the self conversation exception to the all target', () => {
+    const ownDm = { ...allDmEvent, sender_open_dingtalk_id: ownerUserId, sender: '鲸鱼酱', content: '我自己发的' }
+    expect(normalize(ownDm, allTarget, { ownerNick: '鲸鱼酱' })).toEqual({ skip: 'self', detail: 'sender-is-owner' })
+    const ownGroup = { ...allGroupEvent, sender_open_dingtalk_id: ownerUserId, sender: '鲸鱼酱', content: '@鲸鱼酱 hi' }
+    expect(normalize(ownGroup, allTarget, { ownerNick: '鲸鱼酱' })).toEqual({ skip: 'self', detail: 'sender-is-owner' })
+    // A different peer is an ordinary inbound message, never a self conversation.
+    const message = asMessage(normalize(allDmEvent, allTarget, { ownerNick: '鲸鱼酱' }))
+    expect(message.threadKey).toBe('dm:od-peer')
+  })
+
+  it('decodes the stream from the raw type alone, without a supervisor context', () => {
+    expect(asMessage(normalize({ ...allGroupEvent, type: 'user_im_message_receive_group_all' }, allTarget)).kind).toBe(
+      'group',
+    )
+    expect(asMessage(normalize({ ...allDmEvent, type: 'user_im_message_receive_o2o_all' }, allTarget)).kind).toBe('dm')
+    // The inverse cross-check: a raw dm-all event is a direct message even when it carries a conversation id.
+    const withCid = asMessage(
+      normalize({ ...allDmEvent, type: 'user_im_message_receive_o2o_all', conversation_id: 'cid-any' }, allTarget),
+    )
+    expect(withCid.kind).toBe('dm')
+    expect(withCid.threadKey.startsWith('dm:')).toBe(true)
+  })
+
+  it('falls back to the context stream when the raw line carries no recognized all type', () => {
+    const { type: _drop, ...untyped } = allGroupEvent
+    expect(asMessage(normalize(untyped, allTarget, { stream: 'group' }))).toMatchObject({
+      kind: 'group',
+      threadKey: 'group:cid-all-1',
+    })
+    const { type: _dropDm, ...untypedDm } = allDmEvent
+    expect(asMessage(normalize(untypedDm, allTarget, { stream: 'dm' }))).toMatchObject({
+      kind: 'dm',
+      threadKey: 'dm:od-peer',
+    })
+    // A matching stream hint and raw type agree.
+    expect(asMessage(normalize(allGroupEvent, allTarget, { stream: 'group' })).kind).toBe('group')
+    expect(asMessage(normalize(allDmEvent, allTarget, { stream: 'dm' })).kind).toBe('dm')
+  })
+
+  it('rejects a stream mismatch or an unknowable stream as malformed', () => {
+    expect(normalize(allGroupEvent, allTarget, { stream: 'dm' })).toEqual({
+      skip: 'malformed',
+      detail: 'stream-mismatch',
+    })
+    expect(normalize(allDmEvent, allTarget, { stream: 'group' })).toEqual({
+      skip: 'malformed',
+      detail: 'stream-mismatch',
+    })
+    const { type: _dropGroup, ...noType } = allGroupEvent
+    expect(normalize(noType, allTarget)).toEqual({ skip: 'malformed', detail: 'unknown-stream' })
+    const { type: _dropDm, ...noTypeDm } = allDmEvent
+    expect(normalize(noTypeDm, allTarget)).toEqual({ skip: 'malformed', detail: 'unknown-stream' })
+    expect(normalize({ ...allGroupEvent, type: 'something_else' }, allTarget)).toEqual({
+      skip: 'malformed',
+      detail: 'unknown-stream',
+    })
+  })
+
+  it('never interprets the raw type for a plain target', () => {
+    const plainGroup: DwsTarget = { kind: 'group', id: 'cid-plain', label: '普通群', mentionOnly: true, enabled: true }
+    const message = asMessage(
+      normalize(
+        {
+          type: 'user_im_message_receive_o2o_all',
+          message_id: 'plain-1',
+          conversation_id: 'cid-plain',
+          sender_staff_id: 'u-bob',
+          sender: 'Bob',
+          content: 'hello',
+        },
+        plainGroup,
+      ),
+    )
+    // Even with an all-dm type and a mismatched context hint, a plain target keeps its old path.
+    expect(message).toMatchObject({
+      kind: 'group',
+      targetId: 'cid-plain',
+      conversationType: 'group',
+      threadKey: 'group:cid-plain',
+      title: '普通群',
+    })
+  })
+
+  it('keeps raw titles for all events but never uses the all label as a fallback', () => {
+    const groupWithTitle = asMessage(normalize({ ...allGroupEvent, groupName: '真实群名' }, allTarget))
+    expect(groupWithTitle.title).toBe('真实群名')
+    const dmWithTitle = asMessage(normalize({ ...allDmEvent, title: '会话标题' }, allTarget))
+    expect(dmWithTitle.title).toBe('会话标题')
+    expect(asMessage(normalize(allDmEvent, allTarget)).title).toBeUndefined()
+  })
+
+  it('keeps broadcast, media, empty and unsupported rules on the all streams', () => {
+    expect(normalize({ ...allGroupEvent, content: '@所有人 十点开会' }, allTarget)).toEqual({
+      skip: 'broadcast',
+      detail: 'broadcast-mention',
+    })
+    expect(
+      asMessage(normalize({ ...allDmEvent, content: '@所有人 十点开会' }, allTarget, { ignoreBroadcast: false }))
+        .addressed,
+    ).toBe(true)
+    expect(normalize({ ...allGroupEvent, content: '   ' }, allTarget)).toEqual({ skip: 'empty', detail: 'empty-text' })
+    expect(normalize({ ...allGroupEvent, content: undefined, msgtype: 'picture' }, allTarget)).toEqual({
+      skip: 'unsupported',
+      detail: 'media-only',
+    })
+    expect(skipOf(normalize({ ...allGroupEvent, msgtype: 'revoke' }, allTarget))).toBe('unsupported')
+    expect(skipOf(normalize({ ...allGroupEvent, message_id: undefined, event_id: undefined }, allTarget))).toBe(
+      'malformed',
+    )
+  })
+})
+
+describe('WS22 normalizeEvent: self-filter depends on owner id equality or the nickname fallback', () => {
+  const allTarget: DwsTarget = { kind: 'all', id: '@all', mentionOnly: true, enabled: true }
+  const ownerStaff = 'u-owner-staff'
+  const ownerOpen = 'od-owner-open'
+  const ownerName = '主人昵称'
+  const ownDm = {
+    type: 'user_im_message_receive_o2o_all',
+    event_id: 'evt-self-open-1',
+    message_id: 'm-self-open-1',
+    sender_open_dingtalk_id: ownerOpen,
+    sender: ownerName,
+    content: '我自己发的单聊',
+    event_time: 1793685857502,
+  }
+  const ownGroup = {
+    type: 'user_im_message_receive_group_all',
+    event_id: 'evt-self-open-2',
+    message_id: 'm-self-open-2',
+    conversation_id: 'cid-self-1',
+    sender_open_dingtalk_id: ownerOpen,
+    sender: ownerName,
+    content: '我自己在群里发的',
+    event_time: 1793685857502,
+  }
+
+  it('does not filter by id when ownerUserId is a staff id and the event only carries a different open id (no ownerNick)', () => {
+    // This locks the namespace boundary: selfById compares ownerUserId with the
+    // event sender id / open id, so different namespaces do not match. The
+    // message enters normalization (here as an unaddressed all-group message).
+    const dm = asMessage(normalize(ownDm, allTarget, { ownerUserId: ownerStaff, stream: 'dm' }))
+    expect(dm.kind).toBe('dm')
+    expect(dm.sender.userId).toBe(ownerOpen)
+    expect(dm.sender.openDingTalkId).toBe(ownerOpen)
+    expect(dm.targetId).toBe('@all')
+    const group = asMessage(normalize(ownGroup, allTarget, { ownerUserId: ownerStaff, stream: 'group' }))
+    expect(group.kind).toBe('group')
+    expect(group.addressed).toBe(false)
+    expect(group.targetId).toBe('@all')
+  })
+
+  it('filters the same messages via the nickname fallback when ownerNick equals the event sender name', () => {
+    expect(normalize(ownDm, allTarget, { ownerUserId: ownerStaff, ownerNick: ownerName, stream: 'dm' })).toEqual({
+      skip: 'self',
+      detail: 'sender-is-owner',
+    })
+    expect(normalize(ownGroup, allTarget, { ownerUserId: ownerStaff, ownerNick: ownerName, stream: 'group' })).toEqual({
+      skip: 'self',
+      detail: 'sender-is-owner',
+    })
+    // A nickname that differs does not filter either: the fallback is a strict, trimmed equality.
+    expect(
+      asMessage(normalize(ownDm, allTarget, { ownerUserId: ownerStaff, ownerNick: '别的名字', stream: 'dm' })).id,
+    ).toBe('m-self-open-1')
+    // And equal ids still filter as before (the original selfById primary path).
+    expect(normalize(ownDm, allTarget, { ownerUserId: ownerOpen, stream: 'dm' })).toEqual({
+      skip: 'self',
+      detail: 'sender-is-owner',
+    })
+  })
+})

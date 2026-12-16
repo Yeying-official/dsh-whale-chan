@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { FIELDS } from '../src/shared/fields.ts'
-import { APPROVAL_MODES } from '../src/shared/limits.ts'
+import {
+  ALL_CONVERSATION_TITLE,
+  ALL_TARGET_ID,
+  APPROVAL_MODES,
+  REPLY_MODES,
+  TARGET_KINDS,
+} from '../src/shared/limits.ts'
 import { EMPTY_PERSONA, PERSONA_PRESETS, WHALE_MAID_PERSONA } from '../src/shared/persona-defaults.ts'
 import {
   SETTINGS_BLOCKS,
   SETTINGS_DEFAULTS,
   SettingsSchema,
   TargetRowSchema,
+  TargetsSchema,
   type Settings,
 } from '../src/shared/settings.ts'
 
@@ -381,5 +388,79 @@ describe('knowledge settings', () => {
       ]),
     )
     expect(JSON.stringify(result.error.issues)).not.toContain('secret-value')
+  })
+})
+
+describe('WS22 all-conversations target rows', () => {
+  it('publishes four target kinds and the shared all constants', () => {
+    expect(TARGET_KINDS).toEqual(['at-me', 'group', 'dm', 'all'])
+    expect(ALL_TARGET_ID).toBe('@all')
+    expect(ALL_CONVERSATION_TITLE).toBe('@全部')
+  })
+
+  it('keeps the old replyMode default for every pre-existing kind', () => {
+    for (const kind of ['at-me', 'group', 'dm'] as const) {
+      const parsed = TargetRowSchema.parse({ kind, id: `${kind}-1` })
+      expect(parsed.replyMode, kind).toBe('auto')
+    }
+    // Explicit values on old rows are still preserved untouched.
+    for (const replyMode of REPLY_MODES) {
+      expect(TargetRowSchema.parse({ kind: 'group', id: 'cid-1', replyMode }).replyMode).toBe(replyMode)
+    }
+  })
+
+  it('defaults only an all row with no replyMode to review, and keeps explicit modes', () => {
+    const defaults = TargetRowSchema.parse({ kind: 'all', id: ALL_TARGET_ID })
+    expect(defaults).toEqual({
+      kind: 'all',
+      id: '@all',
+      label: '',
+      mentionOnly: true,
+      replyMode: 'review',
+      approvalMode: 'manual',
+      enabled: true,
+    })
+    for (const replyMode of REPLY_MODES) {
+      expect(TargetRowSchema.parse({ kind: 'all', id: ALL_TARGET_ID, replyMode }).replyMode, replyMode).toBe(replyMode)
+    }
+    for (const approvalMode of ['manual', 'auto-approve', 'auto-reject'] as const) {
+      expect(TargetRowSchema.parse({ kind: 'all', id: ALL_TARGET_ID, approvalMode }).approvalMode).toBe(approvalMode)
+    }
+    expect(TargetRowSchema.parse({ kind: 'all', id: ALL_TARGET_ID, mentionOnly: false }).mentionOnly).toBe(false)
+    expect(TargetRowSchema.parse({ kind: 'all', id: ALL_TARGET_ID, enabled: false }).enabled).toBe(false)
+  })
+
+  it('requires the reserved @all id for an all row and rejects empty, other or padded ids', () => {
+    for (const id of ['', '   ', 'all', 'group-1', 'open:abc', '@allx', 'x@all']) {
+      const result = SettingsSchema.safeParse({ targets: { rows: [{ kind: 'all', id }] } })
+      expect(result.success, JSON.stringify(id)).toBe(false)
+    }
+    expect(TargetRowSchema.parse({ kind: 'all', id: ' @all ' }).id).toBe('@all')
+    // Other kinds never adopt the all-only restriction.
+    expect(TargetRowSchema.parse({ kind: 'at-me', id: 'anything' }).id).toBe('anything')
+    expect(TargetRowSchema.parse({ kind: 'dm', id: 'user-1' }).replyMode).toBe('auto')
+  })
+
+  it('allows at most one all row in targets.rows', () => {
+    const all = { kind: 'all', id: ALL_TARGET_ID }
+    expect(TargetsSchema.safeParse({ rows: [all] }).success).toBe(true)
+    expect(TargetsSchema.safeParse({ rows: [{ kind: 'group', id: 'cid-1' }, all] }).success).toBe(true)
+    const duplicate = TargetsSchema.safeParse({
+      rows: [all, { kind: 'group', id: 'cid-1' }, { kind: 'all', id: ALL_TARGET_ID, enabled: false }],
+    })
+    expect(duplicate.success).toBe(false)
+    if (!duplicate.success) {
+      expect(duplicate.error.issues).toEqual([expect.objectContaining({ path: ['rows', 2] })])
+    }
+    // A disabled duplicate is still a duplicate: the singleton is structural.
+    expect(TargetsSchema.safeParse({ rows: [{ ...all, enabled: false }, all] }).success).toBe(false)
+  })
+
+  it('keeps TargetsSchema a plain object and the default snapshot free of all rows', () => {
+    expect(typeof TargetsSchema.shape).toBe('object')
+    expect(SETTINGS_DEFAULTS.targets.rows).toEqual([])
+    expect(SettingsSchema.parse({}).targets).toEqual({ rows: [] })
+    const parsed = SettingsSchema.parse({ targets: { rows: [{ kind: 'all', id: ALL_TARGET_ID }] } })
+    expect(parsed.targets.rows[0]).toMatchObject({ kind: 'all', id: '@all', replyMode: 'review', enabled: true })
   })
 })

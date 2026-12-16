@@ -22,13 +22,14 @@
 
 ## 2. 事件键 **[H]**
 
-| 目标 kind | `event_key`                     | 适用场景           |
-| --------- | ------------------------------- | ------------------ |
-| `at-me`   | `user_im_message_receive_at`    | 群聊中 @ 本人      |
-| `dm`      | `user_im_message_receive_o2o`   | 指定单聊           |
-| `group`   | `user_im_message_receive_group` | 指定群（全部消息） |
+| 目标 kind              | `event_key`                                                                                                                                    | 适用场景                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `at-me`                | `user_im_message_receive_at`                                                                                                                   | 群聊中 @ 本人                                                                              |
+| `dm`                   | `user_im_message_receive_o2o`                                                                                                                  | 指定单聊                                                                                   |
+| `group`                | `user_im_message_receive_group`                                                                                                                | 指定群（全部消息）                                                                         |
+| `all`（WS22 逻辑目标） | `user_im_message_receive_group_all`（`ALL_EVENT_KEYS.group`）与 `user_im_message_receive_o2o_all`（`ALL_EVENT_KEYS.dm`），**两条独立单键订阅** | 全量群聊 / 全量单聊；证据 [D]（仅本机 dws 1.0.71 catalog/schema/单键 dry-run，未活体验证） |
 
-事件键由 `src/channel/targets.ts` 的 `EVENT_KEYS` 冻结；改键属于协议变更，不是配置变更。`at-me` 是全局订阅，同一时刻只允许一个（重复行会被 `dedupeTargets` 丢弃）。
+事件键由 `src/channel/targets.ts` 的 `EVENT_KEYS` 冻结；改键属于协议变更，不是配置变更。`at-me` 是全局订阅，同一时刻只允许一个（重复行会被 `dedupeTargets` 丢弃）。WS22 的两条全量键冻结在独立的 `ALL_EVENT_KEYS`（`EVENT_KEYS` 仍恰好三键）；`dedupeTargets` 对启用的 `all` 行同样只保留第一条，逻辑目标在 `subscriptionSpecs` 中展开成两条物理规格，不把 `all` 或 `@all` 传给 dws。证据等级 [D]：本机 dws 1.0.71 `event list --category im` 中两键存在且 enabled、`rule_type=all`、无 required params；两者各自单键 `event consume <key> --flatten --ttl … --dry-run` 通过；`event schema <key> --flatten` 字段集合相同（顶层 `type` 的值为固定事件键，可区分两种流；含 `conversation_id`、`sender_open_dingtalk_id`、`sender`、`content`、`message_id` 等；没有 `sender_staff_id`、`conversationType`、标题）。真实账号订阅/收发/停止/TTL 回放/权限均**未**活体验证。
 
 `at-me` 目标行的 `id` 只作为消息的 `targetId` 透传，不参与订阅参数；WS5 会把该行初始化为 `at-me`。
 
@@ -53,6 +54,7 @@ dws event consume <event_key> --flatten -f ndjson --ttl <hours>h
   缺少 `subscribe_id` 的行不视为就绪：没有 id 就无法清理订阅。
 - **`--dry-run`** 只打印计划并退出，不创建订阅。`validateTarget` 用它做非破坏校验；非零退出、超时、`not logged in`/`未登录` 之类的授权错误都判为无效。
 - **`group` 目标接收群内全部消息**，`mentionOnly` 与 `addressed` 由归一化/决策层处理，订阅参数不承担该过滤。
+- **WS22 全量订阅 [D]（两进程、两规格）**：一个 `all` 逻辑目标由 `subscriptionSpecs` 生成两条与 `ConsumeSpec` 等价的规格，参数分别是 `event consume user_im_message_receive_group_all --flatten -f ndjson --ttl <h>h [--profile p]` 与 `event consume user_im_message_receive_o2o_all --flatten -f ndjson --ttl <h>h [--profile p]`，两者都**不带** `--group/--user/--open-dingtalk-id`；`target.id`（`@all`）只用于 `targetKey` 与消息 `targetId`，不进入 argv；`--ttl` 仍取 `settings.dws.eventTtlHours`，`--profile` 位置与普通订阅相同。`validateTarget` 对普通目标保持一次 `--dry-run`，对 `all` 对两条规格分别 `--dry-run`、两条都 exit 0 且非认证失败才有效，错误带 `group_all:` / `o2o_all:` 前缀。真实服务端对两条并发订阅的注册、权限与停止行为未活体验证。
 
 ### 3.1 服务端拒绝、退避与冷却（WS15）
 
@@ -106,21 +108,28 @@ DSH 宿主进程不保证继承交互 shell 的 `PATH`。Windows 上 npm 全局�
 
 ### 4.1 字段别名与证据
 
-| 归一化字段     | 接受的别名（按优先级）                                                        | 证据   |
-| -------------- | ----------------------------------------------------------------------------- | ------ |
-| 消息 id        | `message_id`（首选）`msgId` `messageId` `msg_id`；`eventId`/`event_id` 仅兜底 | [F] T3 |
-| 会话 id        | `conversation_id` `conversationId` `openConversationId` `chatId` `chat_id`    | [F] T3 |
-| 会话类型       | `conversationType` `conversation_type` `chatType`；缺失时按目标 kind 推断     | [F] T3 |
-| 发送者 userId  | `sender_staff_id`/`senderStaffId` 优先，其次 `sender_open_dingtalk_id`        | [F] T3 |
-| 发送者昵称     | `senderNick` `senderName` `sender_name` `nick`；T3 群事件用 `sender`          | [F] T3 |
-| 发送者 open id | `sender_open_dingtalk_id` `senderOpenDingTalkId` `openDingTalkId`             | [F] T3 |
-| 正文           | `content`（字符串）`text` `messageText` `body` `msgContent`；支持嵌套         | [F] T3 |
-| 发送时间       | `event_time` → `timestamp`（epoch ms）→ `create_time`（本地字符串）           | [F] T3 |
-| 提及列表       | 从正文 `@([^\s@]{1,32})` 解析；兼容 `atUsers`/`mentions` 结构化字段           | [F] T3 |
-| 会话标题       | `conversation_title` 等；缺失时回退到 `context.target.label`                  | [P]    |
-| 消息类型       | `eventType` `msgtype` `msgType` `messageType` `event_type`                    | [P]    |
+| 归一化字段     | 接受的别名（按优先级）                                                                                                              | 证据              |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| 消息 id        | `message_id`（首选）`msgId` `messageId` `msg_id`；`eventId`/`event_id` 仅兜底                                                       | [F] T3            |
+| 会话 id        | `conversation_id` `conversationId` `openConversationId` `chatId` `chat_id`                                                          | [F] T3            |
+| 会话类型       | `conversationType` `conversation_type` `chatType`；缺失时按具体 kind 推断（WS22 的 `all` 按流：群流→group、单聊流→direct，见 §4.5） | [F] T3 / WS22 [D] |
+| 发送者 userId  | `sender_staff_id`/`senderStaffId` 优先，其次 `sender_open_dingtalk_id`                                                              | [F] T3            |
+| 发送者昵称     | `senderNick` `senderName` `sender_name` `nick`；T3 群事件用 `sender`                                                                | [F] T3            |
+| 发送者 open id | `sender_open_dingtalk_id` `senderOpenDingTalkId` `openDingTalkId`                                                                   | [F] T3            |
+| 正文           | `content`（字符串）`text` `messageText` `body` `msgContent`；支持嵌套                                                               | [F] T3            |
+| 发送时间       | `event_time` → `timestamp`（epoch ms）→ `create_time`（本地字符串）                                                                 | [F] T3            |
+| 提及列表       | 从正文 `@([^\s@]{1,32})` 解析；兼容 `atUsers`/`mentions` 结构化字段                                                                 | [F] T3            |
+| 会话标题       | `conversation_title` 等；缺失时普通目标回退到 `context.target.label`，`all` 目标**不**回退（无标题 → 核心用 `@全部`/对端昵称占位）  | [P] / WS22 [D]    |
+| 消息类型       | `eventType` `msgtype` `msgType` `messageType` `event_type`                                                                          | [P]               |
 
 时间支持三种写法：epoch 秒（≤10 位）、epoch 毫秒、可解析日期字符串；无法解析时回退到本机接收时间。正文超过 20 000 字符截断（`DEFAULT_MAX_TEXT_CHARS`）。
+
+### 4.5 全量流的识别与归一化（WS22，[D]）
+
+- **只用两条全量键的 payload 顶层 `type` 区分流**：`normalizeEvent` 对 `target.kind==='all'` 读取 raw 的 `type` 字段（固定字段，不是 `TYPE_FIELDS` 里的 `eventType`/`msgtype` 等别名）；值等于 `ALL_EVENT_KEYS.group` 即全量群流，等于 `ALL_EVENT_KEYS.dm` 即全量单聊流。`NormalizeContext.stream?: 'group'|'dm'` 由 supervisor 仅对 `all` 子进程传入（来自 `spec.messageKind`），作为 raw `type` 缺失时的回退。raw 与 context 都有且不一致 → `malformed/stream-mismatch`；两者都没有可识别的流 → `malformed/unknown-stream`。非 `all` 目标不解读 raw `type`，完全沿用旧路径。
+- **具体 `deliveryKind`**：`all` 目标先由流得到 `group` 或 `dm`，之后的 `conversationType`（声明值优先，否则 `dm`→`direct`、`group`→`group`）、`conversationId`（声明字段优先，direct 可回退到 sender、group 缺失仍 malformed）、`addressed`（`dm` 恒 true；群只看正文 `@<ownerNick>`/`@我`，`ownerNick` 缺失恒 false）、媒体/空文/广播/撤回等跳过顺序都以 `deliveryKind` 作为未声明时的默认；输出的 `kind` 始终是具体的 `deliveryKind`（`group` 或 `dm`）。**`threadKey` 与原规则一致地按最终 `conversationType` 推导，而不是直接按 `deliveryKind`**：`conversationType==='direct'` → `dm:<sender>`，否则 `group:<conversationId>`；若 payload 声明了 `conversationType` 则以声明值为准（不被 `deliveryKind` 覆盖；真实全量事件没有该字段时最终类型就是流种类）。输出的 `targetId` 仍是 `target.id`（`@all`）；`sender` 字段规则不变（staff id 缺失时回退 `sender_open_dingtalk_id`，并保留 `openDingTalkId`）。没有 `conversationType`/staff id/标题本身**不是** malformed，由流种类补足。
+- **自聊例外不扩到 `all`**：`selfConversation` 仍只认 `target.kind==='dm' && target.id===ownerUserId`；`all` 行下主人自己账号发出的群或单聊消息都按 `self` 过滤，需要自聊请显式加自聊 `dm` 行。
+- **不拿 label 当标题**：普通目标的 `title = rawTitle ?? target.label` 不变；`all` 只输出 raw 真正提供的标题（缺失即不输出），核心 `newThread` 对无标题全量群回退通用占位 `@全部`、单聊回退对端昵称。全量 payload 其它类型（撤回/系统/媒体等）继续走既有跳过顺序。
 
 **T3 实测的群事件 flatten 结构**（占位符）：
 
@@ -188,6 +197,12 @@ DSH 宿主进程不保证继承交互 shell 的 `PATH`。Windows 上 npm 全局�
 - 白名单结构字段的值：`eventType` `msgtype` `msgType` `conversationType` `createAt` `createTime` `timestamp` `title` `conversationTitle`，每个截断 120 字符并先 `redact`。
 
 消息正文、发送者、msgId、conversationId 永不出现在摘要里。
+
+### 4.6 全量流的本地自消息过滤前提（WS22，[D]，未活体验证）
+
+- `normalizeEvent` 的本地 self 判定是：`selfById`（`context.ownerUserId` 非空且等于事件 `senderUserId` 或 `senderOpenId`，即事件 `sender_staff_id` 或 `sender_open_dingtalk_id`）或 `selfByNick`（`context.ownerNick` 去空白后与事件 `sender` 昵称**严格相等**）任一为真 → `{skip:'self', detail:'sender-is-owner'}`；唯一例外是显式自聊 `dm` 行（`target.kind==='dm' && target.id===ownerUserId`）。**WS22 的 `all` 流不继承自聊放行**，全量单聊即使本地判定对端就是主人也仍按 self 过滤；而 `selfConversation` 只对裸 `dm` 目标生效，`open:` 目标不享受例外。
+- **id 命名空间前提**：`ownerUserId` 来自 `probeAuth()` 对 `user_id`/`staff_id`/open id 等别名取首个可用值；全量事件按 flatten schema 只有 `sender_open_dingtalk_id` 与 `sender` 昵称（没有 staff id）。如果真实 auth 返回的是 staff id 而事件里是另一个 open id，`selfById` **不命中**，此时只有 `ownerNick` 与事件 `sender` 昵称严格相等才靠 `selfByNick` 被过滤；昵称缺失/不同/改名就不过滤。合成回归固定该边界：`ownerUserId='u-owner-staff'`、事件 `sender_open_dingtalk_id='od-owner-open'` 且无 `ownerNick` 时消息**进入归一化结果**；同一事件带匹配 `ownerNick` 时返回 `skip:'self'`；等值 id（`ownerUserId` 等于事件 id 或 open id）仍按 `selfById` 过滤。测试只证明本地判定逻辑，不证明真实账号上两信号必然匹配。
+- dws skill 文档称当前用户自发消息会做 self-loop 过滤，但**本插件未真机验证该上游保证**，仍保留本地 self 过滤作为第二道，不把它当作已证实的兜底。启用 `all` 前须用真实账号核对 `dws auth status --format json`（或等价命令）的 `userId`/`user_name` 等字段与全量事件 `sender_open_dingtalk_id`/`sender` 的对应关系，并实际确认主人自己的群/单聊消息被过滤；未验证前不得宣称“全量流保证过滤主人自己的消息”。
 
 ## 5. 发送 **[H]** + **[F]**
 
@@ -290,7 +305,7 @@ WS21 只改文本发送：文件发送的参数形状、超时、`--file` 与 `c
 
 Supervisor 行为 **[F]**：
 
-- 每个 target 一个进程；同一 target 不存在并发进程（有进程或重开定时器时拒绝再次 launch）。
+- 每个物理订阅规格一个进程（普通 target 一条规格；WS22 `all` 逻辑目标两条规格 `all-group`/`all-dm`，各一个 `DwsProcess` 与独立 `readyAt`/`subscribeId`/`failures`/退避/定时器/promise 链）；同一物理规格不存在并发进程（有进程或重开定时器时拒绝再次 launch）。一个子流失败/重启不影响另一子流，`all` 的每次服务端拒绝计数独立。`stopTarget(idOrKey)` 先按物理 runtime key 精确匹配，否则停掉所有 `target.id` 相同的子流（`@all` 两个都停）并保留健康记录；`stop()` 收敛全部子流。对外 `health()` 仍每个逻辑目标一条 `TargetHealth`：`all` 聚合为 `targetId='@all'`、`kind='all'`，状态优先级 orphaned → failed → starting → 全部 ready → stopped，计数求和，不暴露代表性 `subscribeId`，`readyAt` 仅在聚合 ready 时取最晚子流，`lastError` 在 failed/orphaned 时带 `group_all:`/`o2o_all:` 前缀拼接、去重并限制 480 字符。`parseReadyLine` 未改。
 - 意外退出按 1 s → 2 s → 4 s … 退避重启，上限 `settings.dws.restartBackoffMaxSeconds`（默认 60 s）；就绪后重置连续失败计数。
 - 目标 id 非法（如 `open:` 空 id）是配置错误：状态 `failed`，**不重启**。
 - 事件按到达顺序交给 sink：每个 target 一条 promise 链，慢 sink 不阻塞 stdout、也不乱序；sink 抛错被捕获并记 warn，不中断通道。
@@ -348,6 +363,8 @@ dws contact user search --query <姓名> --format json
 16. **正文 stdin 的真实送达与渲染（WS21）**：真实 v1.0.71 `.exe` 与 v1.0.72 `.cmd` 只做到非发送 dry-run（`executed:false`）的 plan 回显保真；真实账号接收、服务端 Markdown 渲染、真实长正文上限与超限错误形状、限流/拒绝表现**未验证**。真实 dry-run 使用默认配置、不带 `--profile`；含 `--profile` 的 stdin 组合只在 fake 中覆盖。
 17. **旧版 `dws` 对 `--body-stdin` 的支持（WS21）**：历史 v1.0.66 只证明 help 与单行 T2，**是否支持 `--body-stdin` 未知**；v1.0.71/v1.0.72 的 help 与 dry-run 不能外推到其它版本。`dws` help 声明 stdin 正文 ≤256 KiB 仅是 help 证据，测试正文范围不构成服务端承诺。
 18. **非 Windows 平台（WS21）**：macOS/Linux 未运行；新的发送形状在 POSIX 上未验证。Windows 上 `.exe` 直启与 `.cmd` 包装均走同一 stdin 形状，但真实发送只在 dry-run 层面验证。
+19. **全量事件流（WS22，[D] 仅离线协议证据）**：`user_im_message_receive_group_all` 与 `user_im_message_receive_o2o_all` 只在本机 dws 1.0.71 的 `event list --category im`（存在、enabled、`rule_type=all`、无 required params）、`event schema --flatten`（两键字段集合相同，顶层 `type`、`conversation_id`、`sender_open_dingtalk_id`、`sender`、`content`、`message_id` 等；无 `sender_staff_id`/`conversationType`/标题）与各自单键 `--dry-run` 中核对过。**真实账号订阅注册、两条并发订阅的权限、真实群/单聊消息的收发、停止与 `--ttl` 断线回放、事件在真实账号上的具体字段形状与是否带媒体/撤回/系统类型、`@all` 单聊是否只带 open id、真实热路径下的排序/重复投递**都未活体验证；测试只证明 fake dws 与本地逻辑。parser 对未观察到的字段形态保持原有别名容忍与 fail-closed malformed。
+20. **全量模式的发送者身份、名单与自消息过滤未活体验证（WS22）**：① 真实全量事件的发送者身份字段（`sender_open_dingtalk_id` 是否总有、是否也带 staff id 或其它别名、`sender` 昵称）与归一化后的 `senderId` 实际值未核对；② `dws auth status --format json`（或当前版等价命令）返回的 `userId`/`staff_id`/`user_name` 等别名是否区分 owner 的通讯录 userId 与 open id、与事件字段如何对应未核对；③ 名单配置可用形态未验证——`reply.blockedSenders`/`allowedSenders` 仅按通道交付的 `senderId` 去空白全等匹配，事件只有 open id 时 `senderId` 即该 open id，按通讯录 userId 填的条目不命中（屏蔽不会生效，允许名单 fail-closed 拒绝）；设置页只是手填原始字符串的列表，若要给全量流配名单需填事件交付的 open id，但无发现/映射 UI，真实事件中该形态是否可用未验证；④ 本地 self 过滤依赖 `ownerUserId` 等值或 `ownerNick` 与事件昵称严格相等的兜底（见 §4.6），真实 auth 返回 staff id 而事件只带 open id 时仅剩昵称兜底，未实测前不能宣称“全量流保证过滤主人自己的消息”；dws skill 文档称上游会做 self-loop 过滤，本插件未真机验证该上游保证，仍保留本地过滤作第二道。以上须在真实账号测试环境逐项验证并记录后才可改写成已验证。
 
 ## 相关文档
 

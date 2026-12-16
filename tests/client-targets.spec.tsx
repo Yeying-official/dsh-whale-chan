@@ -653,3 +653,274 @@ describe('target subscription health', () => {
     ).toBeTruthy()
   })
 })
+
+describe('WS22 all-conversations target rows', () => {
+  const allRowValue: TargetRowValue = {
+    kind: 'all',
+    id: '@all',
+    label: '全部会话',
+    mentionOnly: true,
+    replyMode: 'review',
+    approvalMode: 'manual',
+    enabled: true,
+  }
+  const byLabel = (label: string, index: number) =>
+    screen.getByLabelText(`${label} ${index}`) as HTMLInputElement | HTMLSelectElement
+
+  it('adds one all-conversations row with safe defaults, guards the singleton and saves the complete body', async () => {
+    const user = userEvent.setup()
+    const view = renderTargets(
+      handler({
+        targets: targetsFixture([]),
+        rows: [],
+        put: (body) => reply(200, { block: 'targets', value: body.value, revision: body.revision + 1 }),
+      }),
+    )
+    await screen.findByText(zh['targets.empty'])
+    const addAll = screen.getByRole('button', { name: zh['settings.rows.addAll'] }) as HTMLButtonElement
+    expect(addAll.disabled).toBe(false)
+    await user.click(addAll)
+
+    // The row starts with the reserved id and every safe default visible in the form.
+    const idInput = byLabel(zh['settings.rows.id'], 1) as HTMLInputElement
+    expect(idInput.value).toBe('@all')
+    expect(idInput.disabled).toBe(true)
+    expect((byLabel(zh['settings.rows.kind'], 1) as HTMLSelectElement).value).toBe('all')
+    expect((byLabel(zh['settings.rows.replyMode'], 1) as HTMLSelectElement).value).toBe('review')
+    expect((byLabel(zh['settings.rows.approvalMode'], 1) as HTMLSelectElement).value).toBe('manual')
+    const mention = screen.getByRole('switch', { name: `${zh['settings.rows.mentionOnly']} 1` }) as HTMLButtonElement
+    expect(mention.getAttribute('aria-checked')).toBe('true')
+    expect(mention.disabled).toBe(false)
+    expect(screen.getByText(zh['settings.rows.idHint.all'])).toBeTruthy()
+    expect(screen.getByText(zh['settings.rows.mentionOnly.all'])).toBeTruthy()
+    // Singleton guard: the add button disables once the draft contains an all row.
+    expect((screen.getByRole('button', { name: zh['settings.rows.addAll'] }) as HTMLButtonElement).disabled).toBe(true)
+
+    // Validation submits the fixed all draft, and saving sends every row field explicitly.
+    await user.click(screen.getByRole('button', { name: zh['targets.validate'] }))
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'POST', 'targets/validate')).toHaveLength(1))
+    expect(requestBodies(view.fetchMock, 'POST', 'targets/validate')[0]).toMatchObject({
+      targets: [{ kind: 'all', id: '@all' }],
+    })
+    await user.click(screen.getByRole('button', { name: zh['targets.save'] }))
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/targets')).toHaveLength(1))
+    const body = requestBodies(view.fetchMock, 'PUT', 'settings/targets')[0] as {
+      value: { rows: readonly unknown[] }
+      revision: number
+    }
+    expect(body.value.rows).toEqual([
+      {
+        kind: 'all',
+        id: '@all',
+        label: '',
+        mentionOnly: true,
+        replyMode: 'review',
+        approvalMode: 'manual',
+        enabled: true,
+      },
+    ])
+    expect(await screen.findByText(zh['targets.saved'])).toBeTruthy()
+  })
+
+  it('offers all in the kind dropdown and converts a plain row to all, falling back to safe defaults', async () => {
+    const user = userEvent.setup()
+    const view = renderTargets(handler())
+    await screen.findByDisplayValue('项目群')
+    const kind = byLabel(zh['settings.rows.kind'], 1) as HTMLSelectElement
+    expect([...kind.options].map((option) => option.value)).toEqual(['at-me', 'group', 'dm', 'all'])
+
+    // Start from non-default policy values to prove the switch resets them to the safe all defaults.
+    await user.selectOptions(byLabel(zh['settings.rows.approvalMode'], 1), 'auto-approve')
+    await user.selectOptions(byLabel(zh['settings.rows.replyMode'], 1), 'off')
+    await user.selectOptions(kind, 'all')
+
+    const idInput = byLabel(zh['settings.rows.id'], 1) as HTMLInputElement
+    expect(idInput.value).toBe('@all')
+    expect(idInput.disabled).toBe(true)
+    expect((byLabel(zh['settings.rows.replyMode'], 1) as HTMLSelectElement).value).toBe('review')
+    expect((byLabel(zh['settings.rows.approvalMode'], 1) as HTMLSelectElement).value).toBe('manual')
+    expect(screen.queryByText(zh['settings.rows.approvalModeApproveWarning'])).toBeNull()
+    expect(
+      screen.getByRole('switch', { name: `${zh['settings.rows.mentionOnly']} 1` }).getAttribute('aria-checked'),
+    ).toBe('true')
+    // The descriptive label is kept; it is only a note and does not become a conversation title.
+    expect((byLabel(zh['settings.rows.label'], 1) as HTMLInputElement).value).toBe('项目群')
+
+    // Switching away clears the reserved id and unlocks the input so a real address can be typed.
+    await user.selectOptions(byLabel(zh['settings.rows.kind'], 1), 'dm')
+    const cleared = byLabel(zh['settings.rows.id'], 1) as HTMLInputElement
+    expect(cleared.value).toBe('')
+    expect(cleared.disabled).toBe(false)
+    expect(screen.queryByText(zh['settings.rows.idHint.all'])).toBeNull()
+    await user.type(cleared, 'user-9')
+    await user.click(screen.getByRole('button', { name: zh['targets.save'] }))
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/targets')).toHaveLength(1))
+    const body = requestBodies(view.fetchMock, 'PUT', 'settings/targets')[0] as {
+      value: { rows: readonly Record<string, unknown>[] }
+    }
+    expect(body.value.rows).toEqual([
+      {
+        kind: 'dm',
+        id: 'user-9',
+        label: '项目群',
+        mentionOnly: true,
+        replyMode: 'review',
+        approvalMode: 'manual',
+        enabled: true,
+      },
+    ])
+  })
+
+  it('keeps the all id read-only with its hint and lets mentionOnly be edited for all and group, not at-me or dm', async () => {
+    const user = userEvent.setup()
+    const view = renderTargets(
+      handler({
+        targets: targetsFixture([
+          targetFixture({ kind: 'all', id: '@all', label: '全部会话', mentionOnly: true, replyMode: 'review' }),
+          targetFixture({ kind: 'at-me', id: 'at-me', label: '@我' }),
+          targetFixture({ kind: 'dm', id: 'open:abc', label: '小明', mentionOnly: false }),
+        ]),
+        rows: [allRowValue, atMeRow, dmRow],
+        put: (body) => reply(200, { block: 'targets', value: body.value, revision: body.revision + 1 }),
+      }),
+    )
+    await screen.findByDisplayValue('@all')
+    expect(screen.getByText(zh['settings.rows.idHint.all'])).toBeTruthy()
+    expect(screen.getByText(zh['settings.rows.mentionOnly.all'])).toBeTruthy()
+    const name = (index: number) => `${zh['settings.rows.mentionOnly']} ${index}`
+    const allSwitch = screen.getByRole('switch', { name: name(1) }) as HTMLButtonElement
+    const atMeSwitch = screen.getByRole('switch', { name: name(2) }) as HTMLButtonElement
+    const dmSwitch = screen.getByRole('switch', { name: name(3) }) as HTMLButtonElement
+    expect(allSwitch.disabled).toBe(false)
+    expect(atMeSwitch.disabled).toBe(true)
+    expect(dmSwitch.disabled).toBe(true)
+    // The all row's id is not editable even though the page itself is enabled.
+    expect((byLabel(zh['settings.rows.id'], 1) as HTMLInputElement).disabled).toBe(true)
+
+    await user.click(allSwitch)
+    expect(allSwitch.getAttribute('aria-checked')).toBe('false')
+    await user.click(screen.getByRole('button', { name: zh['targets.save'] }))
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/targets')).toHaveLength(1))
+    const body = requestBodies(view.fetchMock, 'PUT', 'settings/targets')[0] as {
+      value: { rows: readonly Record<string, unknown>[] }
+    }
+    expect(body.value.rows[0]).toMatchObject({
+      kind: 'all',
+      id: '@all',
+      label: '全部会话',
+      mentionOnly: false,
+      replyMode: 'review',
+      approvalMode: 'manual',
+      enabled: true,
+    })
+  })
+
+  it('accepts an all row from an older saved value: normalizes the id and defaults a missing replyMode to review', async () => {
+    renderTargets(
+      handler({
+        targets: targetsFixture([targetFixture({ kind: 'all', id: '@all', label: '全部会话', replyMode: 'review' })]),
+        rows: [
+          {
+            kind: 'all',
+            id: 'stray-id',
+            label: '全部会话',
+            mentionOnly: true,
+            approvalMode: 'manual',
+            enabled: true,
+          } as unknown as TargetRowValue,
+        ],
+      }),
+    )
+    await screen.findByDisplayValue('@all')
+    expect((byLabel(zh['settings.rows.kind'], 1) as HTMLSelectElement).value).toBe('all')
+    expect((byLabel(zh['settings.rows.id'], 1) as HTMLInputElement).disabled).toBe(true)
+    expect((byLabel(zh['settings.rows.replyMode'], 1) as HTMLSelectElement).value).toBe('review')
+  })
+
+  it('projects an all workspace as per-conversation and offers no archive action for it', async () => {
+    renderTargets(
+      handler({
+        targets: targetsFixture([
+          targetFixture({
+            kind: 'all',
+            id: '@all',
+            label: '全部会话',
+            replyMode: 'review',
+            workspace: { path: null, title: '钉钉 · 全部会话', mode: 'per-conversation' },
+          }),
+        ]),
+        rows: [allRowValue],
+      }),
+    )
+    await screen.findByDisplayValue('@all')
+    expect(screen.getByText(zh['targets.workspace.perConversation'])).toBeTruthy()
+    expect(screen.getByText(zh['targets.workspace.hint'])).toBeTruthy()
+    expect(
+      screen.queryByRole('button', { name: zh['targets.archive.openAria'].replace('{label}', '全部会话') }),
+    ).toBeNull()
+  })
+
+  it('N-4: keeps the all option disabled on other rows while an all row exists, and unlocks it after that row switches away', async () => {
+    const user = userEvent.setup()
+    const view = renderTargets(
+      handler({
+        targets: targetsFixture([
+          targetFixture({ kind: 'group', id: 'group-1', label: '项目群' }),
+          targetFixture({ kind: 'all', id: '@all', label: '全部会话', replyMode: 'review' }),
+        ]),
+      }),
+    )
+    // The targets page builds its draft from the GET targets projection; wait
+    // until the all row (reserved @all id) is rendered before checking options.
+    await screen.findByDisplayValue('@all')
+    const optionAll = (index: number) =>
+      [...(byLabel(zh['settings.rows.kind'], index) as HTMLSelectElement).options].find(
+        (option) => option.value === 'all',
+      )!
+    const addAllButton = () => screen.getByRole('button', { name: zh['settings.rows.addAll'] }) as HTMLButtonElement
+
+    // Row 1 is a plain group row and may not pick `all` while row 2 already is all:
+    // the option is disabled, so the dropdown cannot create a second all row.
+    expect((byLabel(zh['settings.rows.kind'], 1) as HTMLSelectElement).value).toBe('group')
+    expect(optionAll(1).disabled).toBe(true)
+    // The existing all row keeps its own option enabled and can switch away.
+    expect((byLabel(zh['settings.rows.kind'], 2) as HTMLSelectElement).value).toBe('all')
+    expect(optionAll(2).disabled).toBe(false)
+    expect(addAllButton().disabled).toBe(true)
+
+    await user.selectOptions(byLabel(zh['settings.rows.kind'], 2), 'group')
+    // Switching the all row away clears its reserved id and removes the singleton…
+    expect((byLabel(zh['settings.rows.id'], 2) as HTMLInputElement).value).toBe('')
+    // The converted row is now a normal editable group row; give it a real id.
+    await user.type(byLabel(zh['settings.rows.id'], 2), 'group-2')
+    // …so the all option becomes selectable on the other rows and the add button is enabled again.
+    expect(optionAll(1).disabled).toBe(false)
+    expect(addAllButton().disabled).toBe(false)
+
+    // Selecting all on row 1 now works and yields exactly one all row (it also disables row 2's all option).
+    await user.selectOptions(byLabel(zh['settings.rows.kind'], 1), 'all')
+    expect((byLabel(zh['settings.rows.kind'], 1) as HTMLSelectElement).value).toBe('all')
+    expect((byLabel(zh['settings.rows.id'], 1) as HTMLInputElement).value).toBe('@all')
+    expect(optionAll(2).disabled).toBe(true)
+    expect(optionAll(1).disabled).toBe(false)
+    expect(addAllButton().disabled).toBe(true)
+
+    // Deleting the all row re-enables the add button; adding again is still a single all row.
+    await user.click(screen.getAllByRole('button', { name: zh['settings.rows.remove'] })[0]!)
+    expect(addAllButton().disabled).toBe(false)
+    await user.click(addAllButton())
+    // Rows are now [group (old all row), all (freshly added)]: one all row, its option stays usable.
+    expect((byLabel(zh['settings.rows.kind'], 1) as HTMLSelectElement).value).toBe('group')
+    expect(optionAll(1).disabled).toBe(true)
+    expect((byLabel(zh['settings.rows.kind'], 2) as HTMLSelectElement).value).toBe('all')
+    expect(optionAll(2).disabled).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: zh['targets.save'] }))
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/targets')).toHaveLength(1))
+    const body = requestBodies(view.fetchMock, 'PUT', 'settings/targets')[0] as {
+      value: { rows: readonly Record<string, unknown>[] }
+    }
+    expect(body.value.rows.map((item) => item['kind'])).toEqual(['group', 'all'])
+    expect(body.value.rows.filter((item) => item['kind'] === 'all')).toHaveLength(1)
+  })
+})

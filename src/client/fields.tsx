@@ -8,7 +8,7 @@ import type { ApiIssue } from './api.ts'
 import type { FieldSpec, FieldUnit } from '../shared/fields.ts'
 import type { ChannelTargetHealthView } from '../shared/models.ts'
 import type { SettingsBlock } from '../shared/settings.ts'
-import { APPROVAL_MODES } from '../shared/limits.ts'
+import { ALL_TARGET_ID, APPROVAL_MODES, TARGET_KINDS } from '../shared/limits.ts'
 import type { ApprovalMode, ReplyMode, TargetKind } from '../shared/limits.ts'
 
 export function isRecordValue(value: unknown): value is Record<string, unknown> {
@@ -371,7 +371,26 @@ const MENTION_ONLY_HINTS = {
   'at-me': 'settings.rows.mentionOnly.atMe',
   group: 'settings.rows.mentionOnly.group',
   dm: 'settings.rows.mentionOnly.dm',
+  all: 'settings.rows.mentionOnly.all',
 } as const
+
+/**
+ * Patch applied when a row's kind changes.
+ *
+ * Choosing `all` makes the row the single logical all-conversations target:
+ * its id becomes the reserved `@all` marker (the old conversation id must not
+ * survive as a source marker) and the policy falls back to the safe defaults —
+ * mention-only on, drafts first (`review`), tasks decided by a person
+ * (`manual`). Switching away clears the reserved marker so the owner has to
+ * enter a real address; other fields stay as the owner set them.
+ */
+function kindPatch(row: TargetRowValue, next: TargetKind): Partial<TargetRowValue> {
+  if (next === 'all') {
+    return { kind: 'all', id: ALL_TARGET_ID, mentionOnly: true, replyMode: 'review', approvalMode: 'manual' }
+  }
+  const clearing = row.kind === 'all' && row.id === ALL_TARGET_ID ? { id: '' } : {}
+  return { kind: next, ...clearing }
+}
 
 /** Consequence of each automatic approval mode; `manual` has no warning. */
 const APPROVAL_WARNINGS = {
@@ -435,6 +454,22 @@ export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: 
         enabled: true,
       },
     ])
+  const hasAll = rows.some((row) => row.kind === 'all')
+  const addAll = () => {
+    if (hasAll) return
+    onChange([
+      ...rows,
+      {
+        kind: 'all',
+        id: ALL_TARGET_ID,
+        label: '',
+        mentionOnly: true,
+        replyMode: 'review',
+        approvalMode: 'manual',
+        enabled: true,
+      },
+    ])
+  }
 
   return (
     <div className="wc-rows">
@@ -464,13 +499,20 @@ export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: 
                       aria-label={`${t('settings.rows.kind')} ${index + 1}`}
                       value={row.kind}
                       disabled={disabled}
-                      onChange={(event) => update(index, { kind: event.target.value as TargetKind })}
+                      onChange={(event) => update(index, kindPatch(row, event.target.value as TargetKind))}
                     >
-                      {(['at-me', 'group', 'dm'] as const).map((kind) => (
-                        <option key={kind} value={kind}>
-                          {t(`targets.kind.${kind}` as 'targets.kind.group')}
-                        </option>
-                      ))}
+                      {TARGET_KINDS.map((kind) => {
+                        // Singleton draft guard: while any row is `all`, the
+                        // other rows cannot pick it from the dropdown; the
+                        // existing all row keeps its own option enabled so it
+                        // can still switch away.
+                        const allOptionTaken = kind === 'all' && hasAll && row.kind !== 'all'
+                        return (
+                          <option key={kind} value={kind} disabled={allOptionTaken}>
+                            {t(`targets.kind.${kind}` as 'targets.kind.group')}
+                          </option>
+                        )
+                      })}
                     </select>
                   </td>
                   <td>
@@ -480,7 +522,7 @@ export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: 
                         className="wc-input wc-mono"
                         aria-label={`${t('settings.rows.id')} ${index + 1}`}
                         value={row.id}
-                        disabled={disabled}
+                        disabled={disabled || row.kind === 'all'}
                         placeholder={
                           row.kind === 'at-me'
                             ? t('settings.rows.idPlaceholder.atMe')
@@ -495,6 +537,9 @@ export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: 
                         <span className="wc-cell-meta">{t('settings.rows.idHint.atMe')}</span>
                       ) : null}
                       {row.kind === 'dm' ? <span className="wc-cell-meta">{t('settings.rows.idHint.dm')}</span> : null}
+                      {row.kind === 'all' ? (
+                        <span className="wc-cell-meta">{t('settings.rows.idHint.all')}</span>
+                      ) : null}
                     </div>
                   </td>
                   <td>
@@ -511,7 +556,7 @@ export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: 
                       <Switch
                         checked={row.mentionOnly}
                         label={`${t('settings.rows.mentionOnly')} ${index + 1}`}
-                        disabled={disabled || row.kind !== 'group'}
+                        disabled={disabled || (row.kind !== 'group' && row.kind !== 'all')}
                         onChange={(next) => update(index, { mentionOnly: next })}
                       />
                       <span className="wc-cell-meta">{t(MENTION_ONLY_HINTS[row.kind])}</span>
@@ -592,6 +637,9 @@ export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: 
       <div className="wc-action-row" style={{ marginTop: 4 }}>
         <Button size="sm" disabled={disabled} onClick={add}>
           {t('settings.rows.add')}
+        </Button>
+        <Button size="sm" disabled={disabled || hasAll} onClick={addAll}>
+          {t('settings.rows.addAll')}
         </Button>
       </div>
       <p className="wc-hint">{t('settings.rows.hint')}</p>

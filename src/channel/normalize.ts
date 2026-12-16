@@ -9,8 +9,9 @@
  * debug summary exposes their *names* only.
  */
 import type { InboundMessage } from '../core/model.ts'
-import type { DwsTarget, SkipReason } from './types.ts'
+import type { DeliveryKind, DwsTarget, SkipReason } from './types.ts'
 import { redact, truncate } from './log.ts'
+import { ALL_EVENT_KEYS } from './targets.ts'
 
 /** A raw line that must not become an event. */
 export interface NormalizeSkip {
@@ -26,6 +27,13 @@ export interface NormalizeContext {
   /** Display name used for the `@nick` fallback; optional. */
   readonly ownerNick?: string
   readonly target: DwsTarget
+  /**
+   * Which all-conversations stream produced this line, supplied by the
+   * supervisor only for an `all` target (`group` or `dm`). It is a fallback for
+   * the raw `type` field and a cross-check against it; plain targets never
+   * consult it.
+   */
+  readonly stream?: 'group' | 'dm'
   /** Skip `@所有人` broadcasts; defaults to `true`. */
   readonly ignoreBroadcast?: boolean
   readonly now?: () => Date
@@ -241,6 +249,27 @@ export function normalizeEvent(raw: unknown, context: NormalizeContext): Normali
   const unsupported = unsupportedType(raw)
   if (unsupported) return { skip: 'unsupported', detail: unsupported }
 
+  const isAll = context.target.kind === 'all'
+  // Concrete delivery kind. Plain targets keep their configured kind; an `all`
+  // target has no kind of its own and resolves the concrete one from the stream.
+  let deliveryKind: DeliveryKind = isAll ? 'group' : (context.target.kind as DeliveryKind)
+  if (isAll) {
+    // The all-stream flatten schema names the stream in the top-level `type`
+    // field: its value is the fixed event key of that stream. This is not the
+    // `eventType`/`msgtype` family read by TYPE_FIELDS above, and a plain target
+    // never reads `type` here.
+    const rawType = typeof raw['type'] === 'string' ? raw['type'].trim() : undefined
+    const rawStream: 'group' | 'dm' | undefined =
+      rawType === ALL_EVENT_KEYS.group ? 'group' : rawType === ALL_EVENT_KEYS.dm ? 'dm' : undefined
+    const contextStream = context.stream
+    if (rawStream !== undefined && contextStream !== undefined && rawStream !== contextStream) {
+      return { skip: 'malformed', detail: 'stream-mismatch' }
+    }
+    const stream = rawStream ?? contextStream
+    if (stream === undefined) return { skip: 'malformed', detail: 'unknown-stream' }
+    deliveryKind = stream
+  }
+
   const msgId = readScalar(raw, MSG_ID_FIELDS)
   if (!msgId) return { skip: 'malformed', detail: 'missing-msg-id' }
 
@@ -251,8 +280,9 @@ export function normalizeEvent(raw: unknown, context: NormalizeContext): Normali
 
   const conversationField = readScalar(raw, CONVERSATION_FIELDS)
   const declaredType = toConversationType(readScalar(raw, CONVERSATION_TYPE_FIELDS))
-  // The flattened event has no conversationType; the subscribed target decides.
-  const conversationType = declaredType ?? (context.target.kind === 'dm' ? 'direct' : 'group')
+  // The flattened event has no conversationType; the subscribed target (or, for
+  // the all target, the stream that delivered the event) decides.
+  const conversationType = declaredType ?? (deliveryKind === 'dm' ? 'direct' : 'group')
   const conversationId = conversationField ?? (conversationType === 'direct' ? senderUserId : undefined)
   if (!conversationId) return { skip: 'malformed', detail: 'missing-conversation' }
 
@@ -286,7 +316,7 @@ export function normalizeEvent(raw: unknown, context: NormalizeContext): Normali
   // bare '@' is not proof. Without the owner's display name a group message is
   // never addressed.
   let addressed: boolean
-  if (context.target.kind === 'at-me' || context.target.kind === 'dm') {
+  if (deliveryKind === 'at-me' || deliveryKind === 'dm') {
     addressed = true
   } else {
     addressed = ownerNick !== undefined && ownerNick !== '' && (text.includes(`@${ownerNick}`) || text.includes('@我'))
@@ -310,8 +340,10 @@ export function normalizeEvent(raw: unknown, context: NormalizeContext): Normali
   const maxTextChars = context.maxTextChars ?? DEFAULT_MAX_TEXT_CHARS
   const boundedText = text.length > maxTextChars ? text.slice(0, maxTextChars) : text
   // The flattened event carries no title; the configured target label keeps the
-  // thread named after the group instead of falling back to its id.
-  const title = readScalar(raw, TITLE_FIELDS) ?? context.target.label?.trim()
+  // thread named after the group instead of falling back to its id. An `all`
+  // row's label names the whole mode, not any one conversation, so it is never
+  // used as a title: raw titles still win and the core falls back to `@全部`.
+  const title = readScalar(raw, TITLE_FIELDS) ?? (isAll ? undefined : context.target.label?.trim())
   const at = toIsoTime(search(raw, TIME_FIELDS)) ?? receivedAt
   const threadKey = conversationType === 'direct' ? `dm:${senderUserId}` : `group:${conversationId}`
 
@@ -319,7 +351,7 @@ export function normalizeEvent(raw: unknown, context: NormalizeContext): Normali
     id: msgId,
     targetId: context.target.id,
     threadKey,
-    kind: context.target.kind,
+    kind: deliveryKind,
     conversationId,
     conversationType,
     ...(title ? { title } : {}),

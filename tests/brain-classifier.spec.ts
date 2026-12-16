@@ -209,3 +209,25 @@ describe('classify', () => {
     expect(success.reason).toBe('寒暄')
   })
 })
+
+describe('WS22 policy-only message fields', () => {
+  it('never renders the message source id or sender open id into the classifier prompt', async () => {
+    const marked = makeMessage({
+      text: '在吗',
+      kind: 'group',
+      conversationType: 'group',
+      addressed: false,
+      sourceTargetId: 'source-marker-SECRET',
+      senderOpenDingTalkId: 'open-marker-SECRET',
+    })
+    const model = stubModel(JSON.stringify({ intent: 'chat', confidence: 0.9, reason: 'test', need_search: false }))
+    await classify(
+      { message: marked, threadWindow, persona, model, options: { prompts } },
+      new AbortController().signal,
+    )
+    expect(model.requests.length).toBeGreaterThan(0)
+    const serialized = JSON.stringify(model.requests)
+    expect(serialized).not.toContain('source-marker-SECRET')
+    expect(serialized).not.toContain('open-marker-SECRET')
+  })
+})

@@ -14,9 +14,9 @@
  *   host's own working directory, which the owner cannot predict.
  * - **Provisioning.** Enabled `group` and plain `dm` targets get their
  *   directory and registry record at startup (and again after a settings
- *   change). `at-me` and `open:` dm targets are global *subscriptions* with no
- *   single conversation, so their workspaces are created lazily by the first
- *   message. Disabling or deleting a target never deletes a directory or its
+ *   change). `at-me`, `all` (every conversation) and `open:` dm targets are
+ *   global *subscriptions* with no single conversation, so their workspaces are
+ *   created lazily by the first message. Disabling or deleting a target never deletes a directory or its
  *   registry record: the conversation may still arrive through another target,
  *   and its history is the owner's data.
  *
@@ -123,7 +123,13 @@ export function resolveWorkspaceRoot(input: {
 
 /**
  * The conversation key one target provisions, or undefined when the target has
- * no single conversation (`at-me`, `open:` dm, or an empty id).
+ * no single conversation (`at-me`, `all`, `open:` dm, or an empty id).
+ *
+ * `all` covers every conversation, so it owns no aggregate directory: its
+ * messages, replies, tasks and approvals still meet in the per-conversation
+ * workspace derived from each message's concrete thread key. Provisioning
+ * skips it, and archiving the "whole target" is refused because there is no
+ * one directory to archive.
  *
  * `open:` is the send-only identity for a direct message: the same person can
  * appear under a staff id later, so binding a directory to it now would split
@@ -131,7 +137,7 @@ export function resolveWorkspaceRoot(input: {
  */
 export function targetThreadKey(target: { readonly kind: TargetKind; readonly id: string }): string | undefined {
   const id = target.id.trim()
-  if (id.length === 0 || target.kind === 'at-me') return undefined
+  if (id.length === 0 || target.kind === 'at-me' || target.kind === 'all') return undefined
   if (target.kind === 'dm') return id.startsWith('open:') ? undefined : `dm:${id}`
   return `group:${id}`
 }

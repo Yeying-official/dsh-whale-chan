@@ -23,6 +23,7 @@ import type {
   TargetValidation,
   TargetWorkspace,
 } from '../../shared/models.ts'
+import { ALL_TARGET_ID } from '../../shared/limits.ts'
 import type { TargetKind } from '../../shared/limits.ts'
 
 function toRows(targets: readonly Target[]): TargetRowValue[] {
@@ -43,14 +44,24 @@ function rowsFromValue(value: unknown): TargetRowValue[] {
   if (!isRecord(value) || !Array.isArray(value['rows'])) return []
   return value['rows'].flatMap((item): TargetRowValue[] => {
     if (!isRecord(item) || typeof item['id'] !== 'string' || typeof item['kind'] !== 'string') return []
-    if (item['kind'] !== 'at-me' && item['kind'] !== 'group' && item['kind'] !== 'dm') return []
+    const kind = item['kind']
+    if (kind !== 'at-me' && kind !== 'group' && kind !== 'dm' && kind !== 'all') return []
     return [
       {
-        kind: item['kind'],
-        id: item['id'],
+        kind,
+        // The all row's id is the reserved marker; never let a stray spelling
+        // from an old draft become an editable conversation address.
+        id: kind === 'all' ? ALL_TARGET_ID : item['id'],
         label: typeof item['label'] === 'string' ? item['label'] : '',
         mentionOnly: item['mentionOnly'] !== false,
-        replyMode: item['replyMode'] === 'review' || item['replyMode'] === 'off' ? item['replyMode'] : 'auto',
+        // Explicit values are kept as sent. A missing replyMode defaults per
+        // kind exactly like the host schema: `review` for all, `auto` otherwise.
+        replyMode:
+          item['replyMode'] === 'review' || item['replyMode'] === 'off' || item['replyMode'] === 'auto'
+            ? item['replyMode']
+            : kind === 'all'
+              ? 'review'
+              : 'auto',
         // Rejecting an unknown mode is safer than forwarding it: the host would
         // refuse the whole block, and local enforcement only understands these.
         approvalMode:

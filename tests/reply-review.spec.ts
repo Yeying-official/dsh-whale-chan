@@ -6,6 +6,8 @@ import type { Decision, DomainEvent, InboundMessage, Outbound } from '../src/cor
 import { Engine, UserError } from '../src/core/index.ts'
 import { Effects } from '../src/app/effects.ts'
 import { ReplyReviewService } from '../src/app/reply-review.ts'
+import type { ReviewHistoryReader } from '../src/app/review-read.ts'
+import type { ChannelHistoryMessage, ChannelHistoryTarget } from '../src/app/channel-port.ts'
 import { Store } from '../src/app/store.ts'
 import type { ReviewAction } from '../src/shared/models.ts'
 import { createClock, createIds, inboundMessage, type MutableClock, type SequentialIds } from './fixtures/domain.ts'
@@ -34,7 +36,7 @@ interface Ctx {
   readonly events: DomainEvent[]
 }
 
-async function setup(options: { startEffects?: boolean } = {}): Promise<Ctx> {
+async function setup(options: { startEffects?: boolean; history?: ReviewHistoryReader } = {}): Promise<Ctx> {
   const store = Store.open(join(root, 'state'))
   const clock = createClock()
   const ids = createIds()
@@ -54,7 +56,13 @@ async function setup(options: { startEffects?: boolean } = {}): Promise<Ctx> {
     sends.push(payload)
   })
   if (options.startEffects !== false) effects.start({ concurrency: 1 })
-  const service = new ReplyReviewService({ engine, store, effects, ids })
+  const service = new ReplyReviewService({
+    engine,
+    store,
+    effects,
+    ids,
+    ...(options.history === undefined ? {} : { history: options.history }),
+  })
   closers.push(async () => {
     await effects.drain().catch(() => undefined)
     try {
@@ -757,7 +765,26 @@ describe('ReplyReviewService.reject and list coherence', () => {
   })
 
   it('lists only drafted cards, drops handled ones and never mutates state while listing', async () => {
-    const c = await setup()
+    const remoteHistory: ChannelHistoryMessage[] = [
+      {
+        id: 'remote-keep',
+        conversationId: 'keep',
+        senderId: 'remote-user',
+        senderName: '远端用户',
+        text: '目标会话真实历史',
+        at: '2026-11-02T08:00:00.000Z',
+        outgoing: false,
+      },
+    ]
+    const historyCalls: { target: ChannelHistoryTarget; limit?: number }[] = []
+    const history: ReviewHistoryReader = {
+      async recentMessages(target, limit) {
+        const conversationId = target.kind === 'group' ? target.conversationId : target.peer
+        historyCalls.push(limit === undefined ? { target } : { target, limit })
+        return conversationId === 'keep' ? remoteHistory : []
+      },
+    }
+    const c = await setup({ history })
     const keep = draftReply(
       c.engine,
       { id: 'message-keep', threadKey: 'group:cid-1:keep', conversationId: 'keep', title: '保留', text: '保留消息' },
@@ -795,10 +822,31 @@ describe('ReplyReviewService.reject and list coherence', () => {
       effects: c.store.db.prepare('SELECT COUNT(*) AS n FROM effects').get(),
       events: c.events.length,
     }
-    const first = c.service.list({ limit: 10 })
-    const second = c.service.list({ limit: 10 })
+    const first = await c.service.list({ limit: 10 })
+    const second = await c.service.list({ limit: 10 })
     expect(first).toEqual(second)
     expect(first.items.map((item) => item.id).sort()).toEqual([keep.id, approve.id, reject.id].sort())
+    expect(first.items.find((item) => item.id === keep.id)?.history).toEqual({
+      status: 'ok',
+      items: [
+        {
+          id: 'remote-keep',
+          direction: 'incoming',
+          authorId: 'remote-user',
+          authorName: '远端用户',
+          text: '目标会话真实历史',
+          at: '2026-11-02T08:00:00.000Z',
+        },
+      ],
+    })
+    expect(first.items.find((item) => item.id === approve.id)?.history).toEqual({ status: 'ok', items: [] })
+    expect(
+      [
+        ...new Set(
+          historyCalls.map((call) => (call.target.kind === 'group' ? call.target.conversationId : call.target.peer)),
+        ),
+      ].sort(),
+    ).toEqual(['approve', 'keep', 'reject'])
     expect(
       JSON.stringify(c.store.decisions.get(keep.id)) +
         JSON.stringify(c.store.decisions.get(approve.id)) +
@@ -812,12 +860,36 @@ describe('ReplyReviewService.reject and list coherence', () => {
     c.service.approve(approve.id)
     c.service.reject(reject.id)
     await c.effects.idle()
-    const after = c.service.list({ limit: 10 })
+    const after = await c.service.list({ limit: 10 })
     expect(after.items.map((item) => item.id)).toEqual([keep.id])
     expect(after.items[0]?.draft.text).toBe('保留草稿')
     // The rejected and approved decisions are no longer drafted and stay out of the inbox.
     expect(c.engine.decision(approve.id)?.status).toBe('sending')
     expect(c.engine.decision(reject.id)?.status).toBe('rejected')
+  })
+
+  it('lists with unavailable history when no reader is assembled, without affecting reject', async () => {
+    const c = await setup()
+    const decision = draftReply(
+      c.engine,
+      { id: 'message-no-history', threadKey: 'group:cid-1:nohistory', conversationId: 'nohistory' },
+      { text: '仍可驳回的草稿' },
+    )
+    const page = await c.service.list()
+    expect(page.items).toHaveLength(1)
+    expect(page.items[0]).toMatchObject({
+      id: decision.id,
+      draft: { text: '仍可驳回的草稿' },
+      target: { conversationId: 'nohistory' },
+      history: { status: 'unavailable', items: [] },
+    })
+    expect(c.service.reject(decision.id)).toMatchObject({
+      decisionId: decision.id,
+      action: 'rejected',
+      status: 'rejected',
+      outboundId: null,
+    })
+    expect(rawOutbounds(c.store)).toEqual([])
   })
 })
 

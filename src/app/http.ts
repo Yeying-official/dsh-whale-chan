@@ -336,11 +336,11 @@ function reviewsOrFail(deps: HttpDeps): ReplyReviewService {
  * The limit is parsed here only as a bounded query value; the service
  * validates it again and owns cursor decoding and the keyset query.
  */
-function listReviews(deps: HttpDeps, url: URL, response: ServerResponse): void {
+async function listReviews(deps: HttpDeps, url: URL, response: ServerResponse): Promise<void> {
   const reviews = reviewsOrFail(deps)
   const rawCursor = url.searchParams.get('cursor')
   const limit = integerParam(url, 'limit', REVIEW_PAGE_DEFAULT_LIMIT, 1, REVIEW_PAGE_MAX_LIMIT)
-  const page = reviews.list({
+  const page = await reviews.list({
     ...(rawCursor === null ? {} : { cursor: rawCursor }),
     limit,
   })
@@ -560,7 +560,7 @@ async function route(
     }
     if (name === 'reviews') {
       if (!methodAllowed(request, response, 'GET')) return
-      listReviews(deps, url, response)
+      await listReviews(deps, url, response)
       return
     }
   }

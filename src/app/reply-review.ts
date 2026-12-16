@@ -10,7 +10,10 @@
  * `send` effect is staged; there is deliberately no `await` in between, so no
  * other request or timer can interleave between approval and enqueue.
  *
- * The service never calls a channel, never writes SQL (the read-only inbox
+ * The service never calls a channel to send: listing reads target-conversation
+ * history only through the injected read-only history port (a channel without
+ * history support degrades to unavailable), while approval/rejection touch
+ * only the engine and effects. It never writes SQL (the read-only inbox
  * projection owns its queries), never re-runs the model and never lets a
  * caller-supplied body choose text or target. A persisted context that cannot
  * prove the target is refused with `reviewContextMissing` before any state
@@ -20,7 +23,7 @@
 import { UserError, type Engine, type Ids } from '../core/index.ts'
 import type { ReviewAction, ReviewPage } from '../shared/models.ts'
 import type { Effects } from './effects.ts'
-import { readableDraft, readReviewPage, type ReviewListOptions } from './review-read.ts'
+import { readableDraft, readReviewPage, type ReviewHistoryReader, type ReviewListOptions } from './review-read.ts'
 import type { Store } from './store.ts'
 import { StoreCorruptionError } from './store-read.ts'
 import { threadTarget } from './thread-state.ts'
@@ -31,6 +34,11 @@ export interface ReplyReviewDeps {
   readonly store: Store
   readonly effects: Effects
   readonly ids: Ids
+  /** Read-only target-conversation history; absent degrades cards to unavailable. */
+  readonly history?: ReviewHistoryReader
+  readonly historyConcurrency?: number
+  readonly historyTimeoutMs?: number
+  readonly historyDeadlineMs?: number
 }
 
 /** The single fixed idempotency key of one review approval. */
@@ -42,8 +50,13 @@ export class ReplyReviewService {
   constructor(private readonly deps: ReplyReviewDeps) {}
 
   /** Read one keyset page of drafted replies, verbatim, without side effects. */
-  list(options: ReviewListOptions = {}): ReviewPage {
-    return readReviewPage(this.deps.store, options)
+  async list(options: ReviewListOptions = {}): Promise<ReviewPage> {
+    return await readReviewPage(this.deps.store, options, {
+      ...(this.deps.history === undefined ? {} : { history: this.deps.history }),
+      ...(this.deps.historyConcurrency === undefined ? {} : { historyConcurrency: this.deps.historyConcurrency }),
+      ...(this.deps.historyTimeoutMs === undefined ? {} : { historyTimeoutMs: this.deps.historyTimeoutMs }),
+      ...(this.deps.historyDeadlineMs === undefined ? {} : { historyDeadlineMs: this.deps.historyDeadlineMs }),
+    })
   }
 
   /**

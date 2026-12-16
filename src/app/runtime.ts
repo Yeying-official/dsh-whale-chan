@@ -31,7 +31,6 @@ import type { Clock, InboundMessage, Outbound, Task } from '../core/index.ts'
 import { Engine } from '../core/index.ts'
 import type { PromptSource, ResearchPort } from '../brain/index.ts'
 import { defaultPromptStore } from '../brain/index.ts'
-import type { ChannelLogger } from '../channel/index.ts'
 import {
   DshResearch,
   DshSessionHost,
@@ -83,6 +82,14 @@ import { SettingsService } from './settings.ts'
 import { Store } from './store.ts'
 import { healthView, stateView, type TargetWorkspaceInput, type ViewContext } from './views.ts'
 import { WorkspaceService } from './workspaces.ts'
+
+/** Structural channel logger; kept here so the app layer never imports src/channel. */
+interface ChannelLogger {
+  debug(message: string): void
+  info(message: string): void
+  warn(message: string): void
+  error(message: string): void
+}
 
 /** How long a lock left by a dead process is honoured before it is reclaimed. */
 export const LOCK_STALE_MS = 10_000
@@ -658,6 +665,17 @@ export class Runtime {
         store,
         effects: this.effects,
         ids: this.idSource,
+        // Lazy lookup: the management channel is composed after this service,
+        // and the running channel may be unavailable or replaced at runtime.
+        // A channel without history support fails closed as unavailable.
+        history: {
+          recentMessages: async (target, limit) => {
+            const channel = this.channel
+            const read = channel?.recentMessages
+            if (typeof read !== 'function') throw new Error('channel history is unavailable')
+            return await read.call(channel, target, limit)
+          },
+        },
       })
       this.countersRef = new KvCounterStore(kv, { now: () => this.time.now().getTime() })
       await this.preparePrompts()

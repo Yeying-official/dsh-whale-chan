@@ -250,6 +250,18 @@ describe('repository and layer invariants', () => {
     expect(readFileSync('src/client/api.ts', 'utf8')).toContain("apiUrl('GET state')")
   })
 
+  it('keeps src/app off src/channel except the one dingtalk-channel adapter', () => {
+    const files = sourceFiles('src/app')
+    expect(files.length).toBeGreaterThan(0)
+    for (const file of files) {
+      if (file.endsWith('dingtalk-channel.ts')) continue
+      const source = readFileSync(file, 'utf8')
+      for (const specifier of importSpecifiers(source)) {
+        expect(specifier, file).not.toMatch(/^\.\.\/(?:channel)(?:\/|$)/)
+      }
+    }
+  })
+
   it('keeps package metadata and the frozen constants aligned', () => {
     const manifest = JSON.parse(readFileSync('package.json', 'utf8')) as Record<string, unknown>
     expect(manifest.name).toBe(PLUGIN_NAME)

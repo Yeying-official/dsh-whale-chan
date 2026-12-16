@@ -25,6 +25,7 @@ import type {
   ChannelSendDetail,
 } from '../../src/app/channel-runtime.ts'
 import type { BrainModelFactory } from '../../src/app/brain-ports.ts'
+import type { ChannelHistoryMessage, ChannelHistoryTarget } from '../../src/app/channel-port.ts'
 import { createHttpHandler, httpDeps } from '../../src/app/http.ts'
 import { Runtime, type RuntimeOverrides, type RuntimeTimers } from '../../src/app/runtime.ts'
 import { createClock, type MutableClock } from './domain.ts'
@@ -88,6 +89,17 @@ export class FakeChannel implements ChannelRuntime {
   /** When set, `discover` rejects with it (a broken directory). */
   discoveryError: Error | undefined
   healthTargets: ChannelHealthState['targets'] = []
+  readonly historyCalls: { target: ChannelHistoryTarget; limit?: number }[] = []
+  /** Scripted history per group conversation or DM peer target; unscripted targets fail closed. */
+  readonly historyByConversation = new Map<string, readonly ChannelHistoryMessage[] | Error>()
+  /** Scripted history per DM peer address (`open:<id>` or userId). */
+  readonly historyByPeer = new Map<string, readonly ChannelHistoryMessage[] | Error>()
+  historyResolver:
+    | ((
+        target: ChannelHistoryTarget,
+        limit?: number,
+      ) => Promise<readonly ChannelHistoryMessage[]> | readonly ChannelHistoryMessage[])
+    | undefined
 
   constructor(options: FakeChannelOptions = {}) {
     this.auth = {
@@ -146,6 +158,17 @@ export class FakeChannel implements ChannelRuntime {
   async validate(target: TargetDraft): Promise<TargetValidation> {
     this.validations.push(target)
     return { target, valid: true }
+  }
+
+  async recentMessages(target: ChannelHistoryTarget, limit?: number): Promise<readonly ChannelHistoryMessage[]> {
+    this.historyCalls.push(limit === undefined ? { target } : { target, limit })
+    if (this.historyResolver !== undefined) return await this.historyResolver(target, limit)
+    const scripted =
+      target.kind === 'dm' ? this.historyByPeer.get(target.peer) : this.historyByConversation.get(target.conversationId)
+    if (scripted instanceof Error) throw scripted
+    if (scripted !== undefined) return scripted
+    const label = target.kind === 'dm' ? target.peer : target.conversationId
+    throw new Error(`history is unavailable for ${label}`)
   }
 
   health(): ChannelHealthState {

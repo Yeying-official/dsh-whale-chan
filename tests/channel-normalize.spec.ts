@@ -380,11 +380,38 @@ describe('WS22 normalizeEvent: all-conversations streams', () => {
     }
   })
 
-  it('does not extend the self conversation exception to the all target', () => {
+  it('treats the owner own message on the all-dm stream as self-chat input while the all-group stream still filters self', () => {
     const ownDm = { ...allDmEvent, sender_open_dingtalk_id: ownerUserId, sender: '鲸鱼酱', content: '我自己发的' }
-    expect(normalize(ownDm, allTarget, { ownerNick: '鲸鱼酱' })).toEqual({ skip: 'self', detail: 'sender-is-owner' })
+    // WS22-fix1: the full one-to-one stream inherits the self-chat allowance,
+    // whether the owner is recognized by the equal id or by the nickname.
+    const accepted = asMessage(normalize(ownDm, allTarget, { ownerNick: '鲸鱼酱' }))
+    expect(accepted).toMatchObject({
+      kind: 'dm',
+      targetId: '@all',
+      threadKey: `dm:${ownerUserId}`,
+      conversationType: 'direct',
+      addressed: true,
+      text: '我自己发的',
+    })
+    expect(accepted.sender).toEqual({ userId: ownerUserId, openDingTalkId: ownerUserId, nick: '鲸鱼酱' })
+    // The full group stream keeps the anti-loop self filter.
     const ownGroup = { ...allGroupEvent, sender_open_dingtalk_id: ownerUserId, sender: '鲸鱼酱', content: '@鲸鱼酱 hi' }
     expect(normalize(ownGroup, allTarget, { ownerNick: '鲸鱼酱' })).toEqual({ skip: 'self', detail: 'sender-is-owner' })
+    // The ordinary explicit dm self row and explicit open:/group targets are unchanged.
+    const explicitSelf: DwsTarget = { kind: 'dm', id: ownerUserId, mentionOnly: false, enabled: true }
+    expect(asMessage(normalize(ownDm, explicitSelf, { ownerNick: '鲸鱼酱' }))).toMatchObject({
+      kind: 'dm',
+      targetId: ownerUserId,
+      threadKey: `dm:${ownerUserId}`,
+    })
+    expect(normalize(ownGroup, groupTarget, { ownerNick: '鲸鱼酱' })).toEqual({
+      skip: 'self',
+      detail: 'sender-is-owner',
+    })
+    const explicitPeer: DwsTarget = { kind: 'dm', id: 'some-peer', mentionOnly: false, enabled: true }
+    expect(normalize(ownDm, explicitPeer, { ownerNick: '鲸鱼酱' })).toEqual({ skip: 'self', detail: 'sender-is-owner' })
+    const explicitOpen: DwsTarget = { kind: 'dm', id: `open:${ownerUserId}`, mentionOnly: false, enabled: true }
+    expect(normalize(ownDm, explicitOpen, { ownerNick: '鲸鱼酱' })).toEqual({ skip: 'self', detail: 'sender-is-owner' })
     // A different peer is an ordinary inbound message, never a self conversation.
     const message = asMessage(normalize(allDmEvent, allTarget, { ownerNick: '鲸鱼酱' }))
     expect(message.threadKey).toBe('dm:od-peer')
@@ -532,21 +559,42 @@ describe('WS22 normalizeEvent: self-filter depends on owner id equality or the n
     expect(group.targetId).toBe('@all')
   })
 
-  it('filters the same messages via the nickname fallback when ownerNick equals the event sender name', () => {
-    expect(normalize(ownDm, allTarget, { ownerUserId: ownerStaff, ownerNick: ownerName, stream: 'dm' })).toEqual({
-      skip: 'self',
-      detail: 'sender-is-owner',
+  it('uses the nickname fallback to recognize self-chat on all-dm, still filters all-group, and needs a match to recognize the owner at all', () => {
+    // A matching ownerNick recognizes the owner on the all-dm stream: the message
+    // is accepted as self-chat input (not skipped), keyed by the delivered open id.
+    const acceptedDm = asMessage(
+      normalize(ownDm, allTarget, { ownerUserId: ownerStaff, ownerNick: ownerName, stream: 'dm' }),
+    )
+    expect(acceptedDm).toMatchObject({
+      id: 'm-self-open-1',
+      kind: 'dm',
+      targetId: '@all',
+      threadKey: `dm:${ownerOpen}`,
+      conversationType: 'direct',
+      addressed: true,
+      text: '我自己发的单聊',
     })
+    expect(acceptedDm.sender).toEqual({ userId: ownerOpen, openDingTalkId: ownerOpen, nick: ownerName })
+    // On the full group stream the same ownerNick only makes the message self:
+    // it is still filtered and never treated as addressed input.
     expect(normalize(ownGroup, allTarget, { ownerUserId: ownerStaff, ownerNick: ownerName, stream: 'group' })).toEqual({
       skip: 'self',
       detail: 'sender-is-owner',
     })
-    // A nickname that differs does not filter either: the fallback is a strict, trimmed equality.
+    // A different nickname is not recognized as the owner (strict equality):
+    // the all-dm message then enters as an ordinary DM from that open id.
     expect(
       asMessage(normalize(ownDm, allTarget, { ownerUserId: ownerStaff, ownerNick: '别的名字', stream: 'dm' })).id,
     ).toBe('m-self-open-1')
-    // And equal ids still filter as before (the original selfById primary path).
-    expect(normalize(ownDm, allTarget, { ownerUserId: ownerOpen, stream: 'dm' })).toEqual({
+    // Equal ownerUserId/sender open id accepts on all-dm...
+    expect(asMessage(normalize(ownDm, allTarget, { ownerUserId: ownerOpen, stream: 'dm' }))).toMatchObject({
+      kind: 'dm',
+      targetId: '@all',
+      threadKey: `dm:${ownerOpen}`,
+      text: '我自己发的单聊',
+    })
+    // ...while the all-group stream still filters self by the equal id.
+    expect(normalize(ownGroup, allTarget, { ownerUserId: ownerOpen, stream: 'group' })).toEqual({
       skip: 'self',
       detail: 'sender-is-owner',
     })

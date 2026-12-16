@@ -12,6 +12,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { normalizeEvent } from '../src/channel/normalize.ts'
+import type { DwsTarget } from '../src/channel/types.ts'
+import type { InboundMessage } from '../src/core/model.ts'
 import { conversationWorkspace, conversationWorkspaceDigest } from '../src/executor/workspace.ts'
 import { inboundMessage } from './fixtures/domain.ts'
 import { classifyAnswer, startPipeline, type PipelineHarness, type PipelineOptions } from './fixtures/pipeline.ts'
@@ -274,11 +277,33 @@ describe('WS22 pre-classification mention gate (governing row)', () => {
     expect(h.channel.sends[0]).toMatchObject({ kind: 'reply', target: { kind: 'group', conversationId: 'cid-1' } })
   })
 
-  it('E(a): a disabled explicit group row still governs (no early stop); classification runs and the gate reports target_disabled', async () => {
+  it('E(a): while all is active a disabled explicit group row is ignored, so the all row early-stops the unaddressed message', async () => {
     const h = await start(rowsSettings([allRow(), groupRow({ enabled: false, mentionOnly: true })]))
     await deliver(h, groupMessage({ targetId: ALL, addressed: false }))
+    // WS22-fix1: the disabled group row no longer governs under an active all row;
+    // the governing row is all, so the pre-classification mention gate applies.
+    expect(classifyCalls(h)).toBe(0)
+    expect(totalModelCalls(h)).toBe(0)
+    expect(h.channel.sends).toEqual([])
+    expect(onlyDecision(h)).toMatchObject({ status: 'deferred', reason: 'not_addressed' })
+    expect(h.runtime.store.messages.get('message-group-1')).toMatchObject({ id: 'message-group-1', targetId: '@all' })
+  })
+
+  it('E(a): an addressed message whose explicit group row is disabled is answered under the enabled auto all row', async () => {
+    const h = await start(
+      rowsSettings([
+        allRow({ replyMode: 'auto', approvalMode: 'manual' }),
+        groupRow({ enabled: false, replyMode: 'off', approvalMode: 'auto-reject', mentionOnly: false }),
+      ]),
+    )
+    await deliver(h, groupMessage({ targetId: ALL, addressed: true, text: '@鲸鱼酱 帮我看看' }))
     expect(classifyCalls(h)).toBe(1)
-    expect(onlyDecision(h)).toMatchObject({ status: 'deferred', reason: 'target_disabled' })
+    expect(onlyDecision(h).status).toBe('sent')
+    expect(h.channel.sends).toHaveLength(1)
+    expect(h.channel.sends[0]).toMatchObject({
+      kind: 'reply',
+      target: { kind: 'group', conversationId: 'cid-1' },
+    })
   })
 
   it('E(c): a disabled or removed all row never stops the model; chat gets target_disabled/target_missing and tasks are still captured', async () => {
@@ -632,5 +657,247 @@ describe('WS22 sender-list namespace boundary (SF-1, documented without changing
     expect(classifyCalls(blockedByOpen)).toBe(1)
     expect(blockedByOpen.channel.sends).toEqual([])
     expect(onlyDecision(blockedByOpen)).toMatchObject({ status: 'deferred', reason: 'sender_blocked' })
+  })
+})
+
+describe('WS22-fix1 live regression: owner self-chat on the all-dm stream and disabled legacy rows', () => {
+  // Synthetic placeholders mirroring the 0.11.0 runtime defect (lead read-only
+  // diagnosis): the owner's auth userId is a staff id (not equal to the open
+  // id), the full o2o event only carries the owner's open id and nickname, and
+  // the old self-chat dm row is now disabled. No real account identifiers.
+  const OWNER_STAFF_ID = 'owner-staff-id'
+  const OWNER_OPEN_ID = 'owner-open-id'
+  const OWNER_NICK = '测试主人'
+  const OWNER_THREAD = `dm:${OWNER_OPEN_ID}`
+  const ALL_DWS_TARGET: DwsTarget = { kind: 'all', id: '@all', mentionOnly: true, enabled: true }
+
+  function rawOwnerDm(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      type: 'user_im_message_receive_o2o_all',
+      event_id: 'evt-owner-dm-1',
+      message_id: 'owner-dm-1',
+      sender_open_dingtalk_id: OWNER_OPEN_ID,
+      sender: OWNER_NICK,
+      content: '在吗？帮我记一下',
+      event_time: 1793685857502,
+      timestamp: 1793685857502,
+      ...overrides,
+    }
+  }
+
+  function rawOwnerGroup(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      type: 'user_im_message_receive_group_all',
+      event_id: 'evt-owner-group-1',
+      message_id: 'owner-group-1',
+      conversation_id: 'cid-owner-1',
+      sender_open_dingtalk_id: OWNER_OPEN_ID,
+      sender: OWNER_NICK,
+      content: '@测试主人 在吗',
+      event_time: 1793685857502,
+      timestamp: 1793685857502,
+      ...overrides,
+    }
+  }
+
+  type Normalized = ReturnType<typeof normalizeEvent>
+
+  function normalizeOwner(raw: Record<string, unknown>, ownerNick: string | undefined = OWNER_NICK): Normalized {
+    return normalizeEvent(raw, {
+      ownerUserId: OWNER_STAFF_ID,
+      ...(ownerNick === undefined ? {} : { ownerNick }),
+      target: ALL_DWS_TARGET,
+      now: () => new Date('2026-12-16T04:00:00.000Z'),
+    })
+  }
+
+  function ownerInbound(raw: Record<string, unknown>): InboundMessage {
+    const result = normalizeOwner(raw)
+    if ('skip' in result) throw new Error(`expected an inbound message, got skip=${result.skip}/${result.detail}`)
+    return result
+  }
+
+  /** Pre-seed the pre-existing self-chat thread, still bound to the old dm row id. */
+  function seedLegacyOwnerThread(h: PipelineHarness): void {
+    h.runtime.store.threads.save({
+      key: OWNER_THREAD,
+      targetId: OWNER_STAFF_ID,
+      kind: 'dm',
+      title: OWNER_NICK,
+      peer: { userId: OWNER_OPEN_ID, openDingTalkId: OWNER_OPEN_ID, nick: OWNER_NICK },
+      lastMessageAt: '2026-12-15T10:00:00.000Z',
+      createdAt: '2026-12-15T09:00:00.000Z',
+      counts: { inbound: 1, replied: 0, tasks: 0 },
+    })
+  }
+
+  function legacyDmRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return dmRow(OWNER_STAFF_ID, {
+      label: OWNER_NICK,
+      enabled: false,
+      replyMode: 'auto',
+      approvalMode: 'auto-approve',
+      ...overrides,
+    })
+  }
+
+  function latestDecisionOf(h: PipelineHarness) {
+    const row = h.runtime.store.db.prepare('SELECT id FROM decisions ORDER BY rowid DESC LIMIT 1').get() as Record<
+      string,
+      unknown
+    >
+    return h.runtime.engine.decision(String(row['id']))
+  }
+
+  it('auto: ingests the owner all-dm message through the disabled legacy dm row, replies to open:<owner open id>, and defers the echoed reply', async () => {
+    const h = await start(
+      rowsSettings([allRow({ label: 'all', replyMode: 'auto', approvalMode: 'manual' }), legacyDmRow()]),
+    )
+    seedLegacyOwnerThread(h)
+    const inbound = ownerInbound(rawOwnerDm())
+    expect(inbound).toMatchObject({
+      id: 'owner-dm-1',
+      kind: 'dm',
+      targetId: '@all',
+      threadKey: OWNER_THREAD,
+      conversationType: 'direct',
+      conversationId: OWNER_OPEN_ID,
+      addressed: true,
+      text: '在吗？帮我记一下',
+    })
+    expect(inbound.sender).toEqual({ userId: OWNER_OPEN_ID, openDingTalkId: OWNER_OPEN_ID, nick: OWNER_NICK })
+    expect(inbound.title).toBeUndefined()
+
+    h.channel.emit(inbound)
+    await h.runtime.effects.idle()
+
+    // The message, its decision and the advance of the existing thread are persisted.
+    expect(h.runtime.store.messages.get('owner-dm-1')).toMatchObject({
+      id: 'owner-dm-1',
+      targetId: '@all',
+      kind: 'dm',
+      threadKey: OWNER_THREAD,
+      text: '在吗？帮我记一下',
+    })
+    expect(h.runtime.engine.thread(OWNER_THREAD)).toMatchObject({
+      key: OWNER_THREAD,
+      kind: 'dm',
+      targetId: OWNER_STAFF_ID,
+      title: OWNER_NICK,
+      counts: { inbound: 2 },
+    })
+    expect(decisionRows(h)).toHaveLength(1)
+    expect(onlyDecision(h)).toMatchObject({ status: 'sent', messageId: 'owner-dm-1' })
+    // The governing row is the enabled all row (auto), not the disabled old dm row.
+    expect(classifyCalls(h)).toBe(1)
+    expect(totalModelCalls(h)).toBe(2)
+    expect(h.channel.sends).toHaveLength(1)
+    expect(h.channel.sends[0]).toMatchObject({
+      kind: 'reply',
+      target: { kind: 'dm', conversationId: OWNER_OPEN_ID, peerUserId: `open:${OWNER_OPEN_ID}` },
+    })
+
+    // The assistant's own reply comes back through the all-dm stream as the owner.
+    // Normalization accepts it as self-chat input, then the pre-classification
+    // echo guard defers it: no second classifier/compose call and no new send.
+    const sent = h.channel.sends[0]?.text ?? ''
+    expect(sent.length).toBeGreaterThan(0)
+    const echoed = ownerInbound(rawOwnerDm({ event_id: 'evt-owner-echo-1', message_id: 'owner-echo-1', content: sent }))
+    expect(echoed).toMatchObject({
+      id: 'owner-echo-1',
+      kind: 'dm',
+      targetId: '@all',
+      threadKey: OWNER_THREAD,
+      text: sent,
+    })
+    h.channel.emit(echoed)
+    await h.runtime.effects.idle()
+
+    expect(h.runtime.store.messages.get('owner-echo-1')).toMatchObject({
+      id: 'owner-echo-1',
+      targetId: '@all',
+      threadKey: OWNER_THREAD,
+    })
+    expect(decisionRows(h)).toHaveLength(2)
+    expect(latestDecisionOf(h)).toMatchObject({
+      messageId: 'owner-echo-1',
+      status: 'deferred',
+      reason: 'echo',
+      intent: null,
+    })
+    expect(totalModelCalls(h)).toBe(2)
+    expect(classifyCalls(h)).toBe(1)
+    expect(h.channel.sends).toHaveLength(1)
+  })
+
+  it('review: ingests the owner all-dm message and drafts without sending or queueing an outbound', async () => {
+    const h = await start(
+      rowsSettings([allRow({ label: 'all', replyMode: 'review', approvalMode: 'manual' }), legacyDmRow()]),
+    )
+    seedLegacyOwnerThread(h)
+    const inbound = ownerInbound(
+      rawOwnerDm({ event_id: 'evt-owner-review-1', message_id: 'owner-review-1', content: '帮我查一下明天的安排' }),
+    )
+    h.channel.emit(inbound)
+    await h.runtime.effects.idle()
+
+    // Ingestion is no longer dropped: the row exists even though the default is review.
+    expect(h.runtime.store.messages.get('owner-review-1')).toMatchObject({
+      id: 'owner-review-1',
+      targetId: '@all',
+      kind: 'dm',
+      threadKey: OWNER_THREAD,
+      text: '帮我查一下明天的安排',
+    })
+    expect(h.runtime.engine.thread(OWNER_THREAD)).toMatchObject({
+      kind: 'dm',
+      targetId: OWNER_STAFF_ID,
+      counts: { inbound: 2 },
+    })
+    expect(decisionRows(h)).toHaveLength(1)
+    const decision = onlyDecision(h)
+    expect(decision).toMatchObject({ status: 'drafted', messageId: 'owner-review-1', intent: 'chat' })
+    expect(decision.draft?.text.length ?? 0).toBeGreaterThan(0)
+    expect(decision.outboundId).toBeNull()
+    expect(classifyCalls(h)).toBe(1)
+    expect(totalModelCalls(h)).toBe(2)
+    expect(h.channel.sends).toEqual([])
+    expect(h.runtime.store.outbound.pending()).toEqual([])
+  })
+
+  it('still lets an enabled explicit dm row win over the all row (auto on the explicit row replies)', async () => {
+    const h = await start(
+      rowsSettings([
+        allRow({ label: 'all', replyMode: 'review', approvalMode: 'manual' }),
+        legacyDmRow({ enabled: true, replyMode: 'auto', approvalMode: 'auto-approve' }),
+      ]),
+    )
+    seedLegacyOwnerThread(h)
+    h.channel.emit(ownerInbound(rawOwnerDm({ event_id: 'evt-owner-explicit-1', message_id: 'owner-explicit-1' })))
+    await h.runtime.effects.idle()
+
+    expect(decisionRows(h)).toHaveLength(1)
+    expect(onlyDecision(h)).toMatchObject({ status: 'sent', messageId: 'owner-explicit-1' })
+    expect(h.channel.sends).toHaveLength(1)
+    expect(h.channel.sends[0]).toMatchObject({
+      kind: 'reply',
+      target: { kind: 'dm', conversationId: OWNER_OPEN_ID, peerUserId: `open:${OWNER_OPEN_ID}` },
+    })
+  })
+
+  it('keeps filtering the owner own message on the all-group stream (only the all-dm stream inherits the self-chat allowance)', () => {
+    expect(normalizeOwner(rawOwnerGroup())).toEqual({ skip: 'self', detail: 'sender-is-owner' })
+    // Even an @-to-owner text from the owner on the all-group stream is still self.
+    expect(normalizeOwner(rawOwnerGroup({ content: '@我 提醒我开会' }))).toEqual({
+      skip: 'self',
+      detail: 'sender-is-owner',
+    })
+    // Without a matching nickname the staff-id ownerUserId cannot recognize the
+    // open-id-only all-dm sender: it enters as an ordinary DM (SF-2 boundary),
+    // while the same event with the matching nickname is accepted as self-chat.
+    const withoutNick = normalizeOwner(rawOwnerDm(), undefined)
+    expect('skip' in withoutNick).toBe(false)
+    const accepted = ownerInbound(rawOwnerDm())
+    expect(accepted).toMatchObject({ kind: 'dm', targetId: '@all', threadKey: OWNER_THREAD, addressed: true })
   })
 })

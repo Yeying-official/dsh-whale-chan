@@ -22,14 +22,23 @@
  * mention, so the per-target switch can tighten the global default without
  * silently disabling it.
  *
+ * WS22 adds a logical `all` target that receives every group and every
+ * one-to-one message. The row governing a message is resolved from the
+ * message's own source (`sourceTargetId`), its concrete kind, whether it is
+ * addressed and the sender identifiers — not from whichever target happened to
+ * create the thread first. All of that is derived from the one pure
+ * `targetLookupOf` helper so the reply gate, the task approval mode and the
+ * pre-classification mention gate cannot disagree.
+ *
  * The gate decides replies only. It grants no task authority: a captured task is
  * decided by its target's `approvalMode` (`approvalModeFor` below), and this
  * module only resolves that mode — it never approves or rejects a task itself.
  */
-import type { Settings, TargetRow } from '../shared/settings.ts'
+import { ALL_TARGET_ID } from '../shared/limits.ts'
 import type { ApprovalMode, TargetKind } from '../shared/limits.ts'
+import type { Settings, TargetRow } from '../shared/settings.ts'
 import { consecutiveCap } from './loop-guard.ts'
-import type { GateDecision, GateInput, GateReason } from './types.ts'
+import type { BrainMessageKind, GateDecision, GateInput, GateMessage, GateReason, GateThread } from './types.ts'
 
 const TIME_OF_DAY = /^([01]\d|2[0-3]):([0-5]\d)$/u
 
@@ -69,37 +78,69 @@ function matchesSenderId(list: readonly string[], senderId: string): boolean {
 }
 
 /**
- * The three identity fields that select one target row.
+ * Everything that selects the target row governing one message.
  *
  * They are separate from `GateInput` because a caller that is not gating a
  * reply still needs the same precedence: the task path resolves a captured
- * task's target row to its approval mode, and it must agree with the row that
- * would have gated the reply.
+ * task's target row to its approval mode, and the pre-classification mention
+ * gate asks whether that same row is an enabled `all` row. All three must agree.
  */
 export interface TargetLookup {
-  /** How the channel classified the event that carried the message. */
-  readonly messageKind: TargetKind
-  /** The normalized conversation key, `group:<cid>` for a group thread. */
+  /** Concrete normalized kind of this message; never `all`. */
+  readonly messageKind: BrainMessageKind
+  /** The normalized conversation key, `group:<cid>` / `dm:<peer>`. */
   readonly threadKey: string
-  /** The row that created the thread. */
+  /** The row that created the thread (or an old caller's only row selector). */
   readonly targetId: string
+  /**
+   * The row that delivered this message (`message.targetId`). When omitted it
+   * equals `targetId`, which keeps the historical three-field callers and their
+   * tests on the old precedence.
+   */
+  readonly sourceTargetId?: string
+  /** Whether the channel decided the message directly addresses the assistant. */
+  readonly addressed?: boolean
+  /** Sender identity used to match an explicit dm row for a full-context message. */
+  readonly sender?: { readonly userId: string; readonly openDingTalkId?: string }
+}
+
+/** The shared structural subset of `BrainMessage` and `GateMessage` used to build a lookup. */
+export interface TargetLookupMessage {
+  readonly kind: BrainMessageKind
+  readonly sourceTargetId?: string
+  readonly addressed: boolean
+  readonly senderId: string
+  readonly senderOpenDingTalkId?: string
 }
 
 /**
- * The target row governing one message, in order of specificity:
+ * Build the one lookup shape from a message plus its thread.
  *
- * 1. an at-me event is governed by the global at-me row when one exists, so a
- *    group row's switches can never silence the subscription the owner enabled
- *    for mentions;
- * 2. otherwise the conversation's own `group` row wins over the row the first
- *    message happened to arrive through — at-me and group subscriptions can
- *    both feed `group:<cid>`, and looking only at `targetId` would let the
- *    at-me row decide an ordinary group message;
- * 3. finally the row that created the thread (direct messages and any
- *    conversation without a matching group row).
+ * This is the only construction of a `TargetLookup` on the new paths: the reply
+ * gate, the task-approval resolution and the pre-classification mention gate
+ * all start here, so they cannot drift apart. An old message without a
+ * `sourceTargetId` falls back to the thread's creator row.
  */
-export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetRow | undefined {
-  const rows = settings.targets.rows
+export function targetLookupOf(
+  message: TargetLookupMessage,
+  thread: Pick<GateThread, 'key' | 'targetId'>,
+): TargetLookup {
+  const openDingTalkId = message.senderOpenDingTalkId?.trim()
+  return {
+    messageKind: message.kind,
+    threadKey: thread.key,
+    targetId: thread.targetId,
+    sourceTargetId: message.sourceTargetId ?? thread.targetId,
+    addressed: message.addressed,
+    sender: {
+      userId: message.senderId,
+      ...(openDingTalkId !== undefined && openDingTalkId !== '' ? { openDingTalkId } : {}),
+    },
+  }
+}
+
+/** The legacy precedence shared by every path that never had an `all` target. */
+function legacyTargetRow(rows: readonly TargetRow[], lookup: TargetLookup): TargetRow | undefined {
   if (lookup.messageKind === 'at-me') {
     const atMe = rows.find((row) => row.kind === 'at-me')
     if (atMe) return atMe
@@ -112,6 +153,114 @@ export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetR
     }
   }
   return rows.find((row) => row.id === lookup.targetId)
+}
+
+/**
+ * The target row governing one message (WS22 precedence, see docs/002).
+ *
+ * - A `messageKind === 'at-me'` event keeps the historical rule: the first
+ *   at-me row (no enabled filter), else the conversation's group row, else the
+ *   creator row.
+ * - A group message in full context (`all` active or delivered by `@all`):
+ *   when it is addressed and an **enabled** at-me row exists, that row wins for
+ *   every source (all-group, explicit group or at-me) so the three streams
+ *   resolve identically. A disabled at-me row never overrides and never yields
+ *   `target_disabled` here. Otherwise the conversation's explicit group row
+ *   wins, else the `all` row (possibly disabled, so the gate reports
+ *   `target_disabled`, or absent, so it reports `target_missing`).
+ * - A dm in full context: the creator-bound explicit dm row, else the first
+ *   explicit dm row whose id (without an optional `open:` prefix) equals the
+ *   peer in the thread key, the sender's userId or the sender's open id, else
+ *   the `all` row. The all-dm residual case of a bare-userId row with an
+ *   open-id-only first message cannot be proven here and safely falls to `all`.
+ * - Outside full context (no enabled all row, or an old three-field lookup)
+ *   the historical rule is byte-for-byte unchanged.
+ *
+ * Rows selected by the full-context branches are not skipped for being
+ * disabled, except the at-me override above: the gate turns a disabled
+ * governed row into `target_disabled`, exactly as it always has.
+ */
+export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetRow | undefined {
+  const rows = settings.targets.rows
+  if (lookup.messageKind === 'at-me') return legacyTargetRow(rows, lookup)
+
+  const allRow = rows.find((row) => row.kind === 'all')
+  const allActive = allRow?.enabled === true
+  const sourceTargetId = lookup.sourceTargetId ?? lookup.targetId
+  const fromAll = sourceTargetId === ALL_TARGET_ID
+
+  if (lookup.messageKind === 'group') {
+    const fullContext = allActive || fromAll
+    if (lookup.addressed === true && fullContext) {
+      const override = rows.find((row) => row.kind === 'at-me' && row.enabled === true)
+      if (override !== undefined) return override
+    }
+    if (lookup.threadKey.startsWith('group:')) {
+      const conversationId = lookup.threadKey.slice('group:'.length).trim()
+      if (conversationId !== '') {
+        const byConversation = rows.find((row) => row.kind === 'group' && row.id.trim() === conversationId)
+        if (byConversation !== undefined) return byConversation
+      }
+    }
+    if (fromAll || allActive) return allRow
+    return rows.find((row) => row.id === lookup.targetId)
+  }
+
+  // A concrete dm message.
+  if (allActive || fromAll || lookup.targetId === ALL_TARGET_ID) {
+    // a. The thread was created by an explicit dm row: keep that binding.
+    const bound = rows.find((row) => row.id === lookup.targetId)
+    if (bound !== undefined && bound.kind === 'dm') return bound
+    // b. First explicit dm row in settings order whose id proves this peer.
+    const peer = lookup.threadKey.startsWith('dm:') ? lookup.threadKey.slice('dm:'.length).trim() : ''
+    const identities = new Set(
+      [peer, lookup.sender?.userId.trim() ?? '', lookup.sender?.openDingTalkId?.trim() ?? ''].filter(
+        (value) => value.length > 0,
+      ),
+    )
+    if (identities.size > 0) {
+      const matched = rows.find((row) => {
+        if (row.kind !== 'dm') return false
+        const id = row.id.trim()
+        if (id.length === 0) return false
+        const bare = id.startsWith('open:') ? id.slice('open:'.length).trim() : id
+        return bare.length > 0 && identities.has(bare)
+      })
+      if (matched !== undefined) return matched
+    }
+    // c. Full context falls back to the all row.
+    if (allActive || fromAll) return allRow
+    // d. Thread created by `@all` while no all row exists and nothing matched.
+    return undefined
+  }
+
+  return rows.find((row) => row.id === lookup.targetId)
+}
+
+/**
+ * Pre-classification mention gate for the full-conversations mode.
+ *
+ * Answers only one question: may this group message be stopped *before* the
+ * classifier because the row that governs it is an enabled `all` row that
+ * requires a mention the message does not have? The governing row is resolved
+ * by the same `findTargetRow` the reply gate and approval mode use, so the
+ * answer is deterministic for the message regardless of which subscription
+ * stream happened to deliver it first:
+ *
+ * - A message governed by an explicit group row (even a disabled one) is never
+ *   stopped here; it keeps the existing classify-then-gate behaviour and can
+ *   still capture tasks.
+ * - A disabled or absent all row never stops anything here; the existing
+ *   post-classification `target_disabled`/`target_missing` semantics remain.
+ * - Addressed group messages, dms and ordinary at-me events are never stopped.
+ * - No replyMode, approvalMode or sender list is consulted: those stay in the
+ *   reply gate after classification.
+ */
+export function earlyGateForGroup(settings: Settings, lookup: TargetLookup): 'not_addressed' | undefined {
+  if (lookup.messageKind !== 'group' || lookup.addressed !== false) return undefined
+  const governed = findTargetRow(settings, lookup)
+  if (governed === undefined || governed.kind !== 'all' || !governed.enabled) return undefined
+  return governed.mentionOnly || settings.reply.requireMentionInGroups ? 'not_addressed' : undefined
 }
 
 /**
@@ -140,11 +289,7 @@ export function gateReply(input: GateInput): GateDecision {
   if (!settings.monitor.enabled) return deny('monitor_disabled')
   if (settings.monitor.paused) return deny('monitor_paused')
 
-  const target = findTargetRow(settings, {
-    messageKind: message.kind,
-    threadKey: input.thread.key,
-    targetId: input.thread.targetId,
-  })
+  const target = findTargetRow(settings, targetLookupOf(message, input.thread))
   if (!target) return deny('target_missing')
   if (!target.enabled) return deny('target_disabled')
   if (target.replyMode === 'off') return deny('target_off')

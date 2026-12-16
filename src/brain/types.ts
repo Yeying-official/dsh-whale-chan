@@ -94,6 +94,18 @@ export interface BrainMessage {
   readonly broadcast: boolean
   /** ISO-8601 instant of the message, as the channel reported it. */
   readonly at: string
+  /**
+   * The title row id that delivered this message (`InboundMessage.targetId`,
+   * `@all` for the WS22 all-conversations streams). Used only to pick the
+   * governing target row in `targetLookupOf`; never part of a prompt or log.
+   */
+  readonly sourceTargetId?: string
+  /**
+   * The sender's open DingTalk id, when the channel reported one. Lets the
+   * policy recognise an explicit `open:<id>` dm row for an all-conversations
+   * one-to-one message; never part of a prompt or log.
+   */
+  readonly senderOpenDingTalkId?: string
 }
 
 /** One earlier message offered to the model as context. */
@@ -198,6 +210,14 @@ export interface GateMessage {
   readonly conversationType: 'group' | 'direct'
   readonly addressed: boolean
   readonly broadcast: boolean
+  /**
+   * The target row that delivered this message (`InboundMessage.targetId`);
+   * omitted by old callers and then treated as the thread's creator row. Read
+   * only by `targetLookupOf`; never part of a prompt or log.
+   */
+  readonly sourceTargetId?: string
+  /** Sender open DingTalk id, when known; read only by `targetLookupOf`. */
+  readonly senderOpenDingTalkId?: string
 }
 
 /** The thread subset the reply gate reads; `targetId` selects the target row. */

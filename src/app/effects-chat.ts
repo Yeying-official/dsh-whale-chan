@@ -22,11 +22,13 @@ import {
   HOUR_MS,
   approvalModeFor,
   composeReply,
+  earlyGateForGroup,
   gateReply,
   isEcho,
   isRetryableComposeFailure,
   research as runResearch,
   ResearchCache,
+  targetLookupOf,
   type ClassifySuccess,
   type GateCounters,
   type KnowledgeHit,
@@ -247,9 +249,25 @@ export class ChatEffects {
       return
     }
 
+    // One source-derived lookup for the whole classify step: the pre-model
+    // mention gate and the captured task's approval mode read the same object
+    // the reply gate rebuilds from the same message and thread.
+    const brainMessage = toBrainMessage(message)
+    const lookup = targetLookupOf(brainMessage, { key: thread.key, targetId: thread.targetId })
+    // Full-conversations cost gate: only a group message without a mention
+    // whose governing row is an enabled `all` row that requires one is stopped
+    // here, before any model call. It is keyed on the governing row, never on
+    // which subscription happened to deliver the message first, so an explicit
+    // group target keeps its existing classify-and-capture behaviour. The
+    // message, thread and queued decision were already persisted by `receive`.
+    if (earlyGateForGroup(settings, lookup) === 'not_addressed') {
+      this.defer(decisionId, 'not_addressed')
+      return
+    }
+
     const model = this.deps.model.forThread(thread.key, thread.title)
     const result = await classifyMessage({
-      message: toBrainMessage(message),
+      message: brainMessage,
       threadWindow: threadWindow(this.deps.store, thread.key, this.deps.ownerUserId()),
       settings: this.deps.settings,
       prompts: this.deps.prompts,
@@ -290,14 +308,11 @@ export class ChatEffects {
         ...(created.taskId === null ? {} : { taskId: created.taskId }),
       })
       if (created.taskId !== null) {
-        // Resolve the mode now, at capture: the effect payload then records the
-        // decision the owner's settings asked for, so a retry after a crash
-        // decides the same way even if the target row changed in between.
-        const approvalMode = approvalModeFor(settings, {
-          messageKind: message.kind,
-          threadKey: decision.threadKey,
-          targetId: thread.targetId,
-        })
+        // Resolve the mode now, at capture, from the same per-message lookup
+        // the mention gate used: the effect payload then records the decision
+        // the owner's settings asked for, so a retry after a crash decides the
+        // same way even if the target row changed in between.
+        const approvalMode = approvalModeFor(settings, lookup)
         if (approvalMode !== 'manual') {
           this.deps.effects.enqueue('decide', created.taskId, { taskId: created.taskId, approvalMode })
         }

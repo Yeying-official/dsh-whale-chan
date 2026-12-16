@@ -13,7 +13,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Engine, type InboundMessage, type Thread } from '../src/core/index.ts'
 import { Store } from '../src/app/store.ts'
 import { threadKeyOf } from '../src/app/effects-chat.ts'
-import { consecutiveAiReplies, recentOutboundTexts, threadTarget } from '../src/app/thread-state.ts'
+import { consecutiveAiReplies, recentOutboundTexts, threadTarget, toBrainMessage } from '../src/app/thread-state.ts'
+import { inboundMessage } from './fixtures/domain.ts'
 
 let root = ''
 let store: Store | undefined
@@ -206,5 +207,60 @@ describe('loop-guard queries across the open-id change', () => {
       at: Date.parse('2026-11-02T09:02:00.000Z'),
     })
     expect(consecutiveAiReplies(store, 'dm:x')).toBe(2)
+  })
+})
+
+describe('WS22 toBrainMessage: per-message policy fields', () => {
+  it('carries the delivered source target id next to the concrete message kind', () => {
+    const projection = toBrainMessage(
+      inboundMessage({
+        kind: 'group',
+        targetId: '@all',
+        threadKey: 'group:cid-all-1',
+        conversationType: 'group',
+        addressed: false,
+      }),
+    )
+    expect(projection).toMatchObject({
+      kind: 'group',
+      conversationType: 'group',
+      addressed: false,
+      sourceTargetId: '@all',
+    })
+    expect('senderOpenDingTalkId' in projection).toBe(false)
+    // The thread-target projection is untouched: groups still send to their conversation id.
+    expect(
+      threadTarget(
+        {
+          key: 'group:cid-all-1',
+          targetId: '@all',
+          kind: 'group',
+          title: '@全部',
+          peer: null,
+          lastMessageAt: '2026-11-02T08:59:00.000Z',
+          createdAt: '2026-11-02T09:00:00.000Z',
+          counts: { inbound: 1, replied: 0, tasks: 0 },
+        },
+        inboundMessage({ kind: 'group', targetId: '@all', conversationType: 'group' }),
+      ),
+    ).toEqual({ kind: 'group', conversationId: 'conv-1' })
+  })
+
+  it('passes the sender open id through without adding it to the outbound peer for explicit rows', () => {
+    const projection = toBrainMessage(
+      inboundMessage({
+        kind: 'dm',
+        targetId: '@all',
+        threadKey: 'dm:user-1',
+        conversationType: 'direct',
+        addressed: true,
+        sender: { userId: 'user-1', nick: 'Alice', openDingTalkId: 'od-alice' },
+      }),
+    )
+    expect(projection.sourceTargetId).toBe('@all')
+    expect(projection.senderOpenDingTalkId).toBe('od-alice')
+    expect(projection.kind).toBe('dm')
+    expect(projection.senderId).toBe('user-1')
+    expect(JSON.stringify(projection)).not.toContain('password')
   })
 })

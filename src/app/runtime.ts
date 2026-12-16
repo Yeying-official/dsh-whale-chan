@@ -511,10 +511,16 @@ export class Runtime {
    */
   taskWorkspace(task: Task): { path: string; title: string } {
     const thread = this.storeRef?.threads.get(task.threadKey)
-    const label =
+    const row =
       thread === undefined
         ? undefined
-        : this.settingsRef?.current().targets.rows.find((row) => row.id === thread.targetId)?.label
+        : this.settingsRef?.current().targets.rows.find((candidate) => candidate.id === thread.targetId)
+    // An all-conversations row's label is a note about the whole mode, never
+    // the name of any one conversation: every full-context group would get the
+    // same workspace title. Fall through to the thread's own title (the
+    // generic `@全部`, a dm peer nick or a real title learned later). Other row
+    // kinds keep their existing label-first precedence unchanged.
+    const label = row?.kind === 'all' ? undefined : row?.label
     const labelText = (label ?? '').trim()
     const title = labelText.length > 0 ? labelText : thread?.title.trim() || task.threadKey
     return this.workspaces.resolveThreadWorkspace(task.threadKey, title)

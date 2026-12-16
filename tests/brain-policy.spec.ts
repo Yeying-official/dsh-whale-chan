@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { approvalModeFor, findTargetRow, gateReply, isQuietHour } from '../src/brain/policy.ts'
+import {
+  approvalModeFor,
+  earlyGateForGroup,
+  findTargetRow,
+  gateReply,
+  isQuietHour,
+  targetLookupOf,
+  type TargetLookup,
+} from '../src/brain/policy.ts'
 import type { GateInput } from '../src/brain/types.ts'
 import type { Settings } from '../src/shared/settings.ts'
 import { makeGateInput, makeSettings, makeTarget, localTime, settingsWithTarget } from './fixtures/brain.ts'
@@ -483,5 +491,544 @@ describe('group addressing and target selection', () => {
       mode: 'auto',
       reason: 'allowed',
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// WS22: all-conversations target, per-message source lookup and mention gate
+// ---------------------------------------------------------------------------
+
+const ALL = '@all'
+const allRow = (overrides: Record<string, unknown> = {}) =>
+  makeTarget({ kind: 'all', id: ALL, label: '全部会话', ...overrides })
+const groupRow = (overrides: Record<string, unknown> = {}) =>
+  makeTarget({ kind: 'group', id: 'cid-1', label: '项目群', ...overrides })
+const atMeRow = (overrides: Record<string, unknown> = {}) =>
+  makeTarget({ kind: 'at-me', id: 'at-me', label: '@我', ...overrides })
+const peerRow = (id: string, overrides: Record<string, unknown> = {}) =>
+  makeTarget({ kind: 'dm', id, label: id, ...overrides })
+
+/** A settings document holding exactly the supplied rows, in order. */
+function withRows(rows: readonly Record<string, unknown>[], overrides: Record<string, unknown> = {}): Settings {
+  return makeSettings({ targets: { rows }, ...overrides })
+}
+
+/** One concrete all-group lookup; all fields can be overridden per case. */
+function groupLookup(overrides: Partial<TargetLookup> = {}): TargetLookup {
+  return {
+    messageKind: 'group',
+    threadKey: 'group:cid-1',
+    targetId: ALL,
+    sourceTargetId: ALL,
+    addressed: false,
+    ...overrides,
+  }
+}
+
+/** One concrete all-dm lookup. */
+function dmLookup(overrides: Partial<TargetLookup> = {}): TargetLookup {
+  return {
+    messageKind: 'dm',
+    threadKey: 'dm:od-peer',
+    targetId: ALL,
+    sourceTargetId: ALL,
+    addressed: true,
+    sender: { userId: 'od-peer', openDingTalkId: 'od-peer' },
+    ...overrides,
+  }
+}
+
+/** A gate input whose message came from the all stream as a concrete group message. */
+function allGroupInput(
+  settings: Settings,
+  options: {
+    addressed?: boolean
+    sourceTargetId?: string
+    threadTargetId?: string
+    text?: string
+  } = {},
+): GateInput {
+  return makeGateInput({
+    settings,
+    thread: { key: 'group:cid-1', targetId: options.threadTargetId ?? ALL, kind: 'group' },
+    message: {
+      kind: 'group',
+      conversationType: 'group',
+      addressed: options.addressed ?? false,
+      broadcast: false,
+      sourceTargetId: options.sourceTargetId ?? ALL,
+      ...(options.text === undefined ? {} : { text: options.text }),
+    },
+  })
+}
+
+describe('WS22 targetLookupOf: one source-derived lookup for every policy caller', () => {
+  it('carries the message source, concrete kind, addressed flag and sender identifiers', () => {
+    const lookup = targetLookupOf(
+      {
+        kind: 'group',
+        sourceTargetId: '@all',
+        addressed: true,
+        senderId: 'od-bob',
+        senderOpenDingTalkId: 'od-bob',
+      },
+      { key: 'group:cid-1', targetId: 'cid-1' },
+    )
+    expect(lookup).toEqual({
+      messageKind: 'group',
+      threadKey: 'group:cid-1',
+      targetId: 'cid-1',
+      sourceTargetId: '@all',
+      addressed: true,
+      sender: { userId: 'od-bob', openDingTalkId: 'od-bob' },
+    })
+  })
+
+  it('falls back to the thread creator row and omits an empty open id for old callers', () => {
+    const lookup = targetLookupOf(
+      { kind: 'dm', addressed: false, senderId: 'user-1', senderOpenDingTalkId: '   ' },
+      { key: 'dm:user-1', targetId: 'target-1' },
+    )
+    expect(lookup).toEqual({
+      messageKind: 'dm',
+      threadKey: 'dm:user-1',
+      targetId: 'target-1',
+      sourceTargetId: 'target-1',
+      addressed: false,
+      sender: { userId: 'user-1' },
+    })
+    expect('openDingTalkId' in (lookup.sender ?? {})).toBe(false)
+  })
+
+  it('feeds gateReply, approvalModeFor and earlyGateForGroup from the same lookup', () => {
+    // all-only context: an unaddressed group message is governed by the enabled
+    // all row, so the pre-gate stops it; with mention enforcement off the gate
+    // allows it instead, and both answers read the same row.
+    const early = withRows([allRow({ replyMode: 'review', approvalMode: 'auto-reject' })])
+    const stopped: GateInput = allGroupInput(early, { addressed: false })
+    const stoppedLookup = targetLookupOf(stopped.message, stopped.thread)
+    expect(earlyGateForGroup(early, stoppedLookup)).toBe('not_addressed')
+    expect(gateReply(stopped)).toEqual({ act: false, reason: 'not_addressed' })
+    expect(approvalModeFor(early, stoppedLookup)).toBe('auto-reject')
+
+    const lenient = withRows([allRow({ mentionOnly: false, replyMode: 'review', approvalMode: 'auto-reject' })], {
+      reply: { requireMentionInGroups: false },
+    })
+    const stoppedLenient = allGroupInput(lenient, { addressed: false })
+    const lenientLookup = targetLookupOf(stoppedLenient.message, stoppedLenient.thread)
+    expect(earlyGateForGroup(lenient, lenientLookup)).toBeUndefined()
+    expect(gateReply(stoppedLenient)).toEqual({ act: true, mode: 'review', reason: 'target_review' })
+    expect(approvalModeFor(lenient, lenientLookup)).toBe('auto-reject')
+
+    // A message with a delivered source still uses that source rather than the creator row.
+    const explicit = withRows([
+      allRow({ replyMode: 'auto', approvalMode: 'manual' }),
+      groupRow({ replyMode: 'off', approvalMode: 'auto-approve' }),
+    ])
+    const routed = allGroupInput(explicit, { addressed: false, sourceTargetId: 'cid-1', threadTargetId: ALL })
+    const routedLookup = targetLookupOf(routed.message, routed.thread)
+    expect(findTargetRow(explicit, routedLookup)?.kind).toBe('group')
+    expect(earlyGateForGroup(explicit, routedLookup)).toBeUndefined()
+    expect(gateReply(routed)).toEqual({ act: false, reason: 'target_off' })
+    expect(approvalModeFor(explicit, routedLookup)).toBe('auto-approve')
+  })
+})
+
+describe('WS22 findTargetRow: full-context group precedence', () => {
+  it('routes an ordinary all-group message to the explicit group row, else to the all row', () => {
+    const explicit = withRows([allRow(), groupRow()])
+    expect(findTargetRow(explicit, groupLookup())?.kind).toBe('group')
+    expect(findTargetRow(explicit, groupLookup({ sourceTargetId: 'cid-1' }))?.kind).toBe('group')
+    const onlyAll = withRows([allRow()])
+    expect(findTargetRow(onlyAll, groupLookup())).toEqual(onlyAll.targets.rows[0])
+  })
+
+  it('keeps explicit group precedence when the group row itself is disabled (gate reports target_disabled)', () => {
+    const settings = withRows([allRow({ enabled: true }), groupRow({ enabled: false, replyMode: 'auto' })])
+    for (const sourceTargetId of [ALL, 'cid-1']) {
+      const lookup = groupLookup({ sourceTargetId, addressed: true })
+      expect(findTargetRow(settings, lookup)?.kind).toBe('group')
+      expect(findTargetRow(settings, lookup)?.enabled).toBe(false)
+      const input = allGroupInput(settings, { addressed: true, sourceTargetId })
+      expect(gateReply(input)).toEqual({ act: false, reason: 'target_disabled' })
+      expect(earlyGateForGroup(settings, lookup)).toBeUndefined()
+    }
+  })
+
+  it('R2: an enabled at-me row overrides addressed group messages from all-group and explicit group sources', () => {
+    const settings = withRows([
+      allRow({ replyMode: 'review', approvalMode: 'manual' }),
+      groupRow({ replyMode: 'off', approvalMode: 'auto-reject', mentionOnly: true }),
+      atMeRow({ enabled: true, replyMode: 'auto', approvalMode: 'auto-approve' }),
+    ])
+    for (const sourceTargetId of [ALL, 'cid-1', 'my-group-row']) {
+      const lookup = groupLookup({ sourceTargetId, addressed: true })
+      expect(findTargetRow(settings, lookup)?.kind, sourceTargetId).toBe('at-me')
+      expect(approvalModeFor(settings, lookup)).toBe('auto-approve')
+      expect(earlyGateForGroup(settings, lookup)).toBeUndefined()
+      expect(gateReply(allGroupInput(settings, { addressed: true, sourceTargetId }))).toEqual({
+        act: true,
+        mode: 'auto',
+        reason: 'allowed',
+      })
+    }
+    // The override only applies to addressed messages: ordinary group messages still take the group row.
+    expect(findTargetRow(settings, groupLookup({ addressed: false }))?.kind).toBe('group')
+  })
+
+  it('R1: a disabled at-me row never overrides; addressed group messages fall to the explicit group row, then all', () => {
+    const settings = withRows([
+      allRow({ replyMode: 'review', approvalMode: 'manual' }),
+      groupRow({ replyMode: 'auto', approvalMode: 'auto-reject', mentionOnly: false }),
+      atMeRow({ enabled: false, replyMode: 'off', approvalMode: 'auto-approve' }),
+    ])
+    for (const sourceTargetId of [ALL, 'cid-1']) {
+      const lookup = groupLookup({ sourceTargetId, addressed: true })
+      const governed = findTargetRow(settings, lookup)
+      expect(governed?.kind, sourceTargetId).toBe('group')
+      expect(governed?.id).toBe('cid-1')
+      // The disabled at-me row's replyMode=off / approvalMode are never consulted.
+      expect(gateReply(allGroupInput(settings, { addressed: true, sourceTargetId }))).toEqual({
+        act: true,
+        mode: 'auto',
+        reason: 'allowed',
+      })
+      expect(approvalModeFor(settings, lookup)).toBe('auto-reject')
+    }
+    const withoutGroup = withRows([
+      allRow({ replyMode: 'review', approvalMode: 'manual' }),
+      atMeRow({ enabled: false, replyMode: 'off', approvalMode: 'auto-approve' }),
+    ])
+    for (const sourceTargetId of [ALL, 'cid-1']) {
+      const lookup = groupLookup({ sourceTargetId, addressed: true })
+      expect(findTargetRow(withoutGroup, lookup)?.kind).toBe('all')
+      expect(gateReply(allGroupInput(withoutGroup, { addressed: true, sourceTargetId }))).toEqual({
+        act: true,
+        mode: 'review',
+        reason: 'target_review',
+      })
+      expect(approvalModeFor(withoutGroup, lookup)).toBe('manual')
+    }
+  })
+
+  it('keeps the old at-me event path untouched: first at-me row wins even when disabled', () => {
+    const settings = withRows([
+      allRow({ enabled: true, replyMode: 'review' }),
+      atMeRow({ enabled: false, replyMode: 'off', approvalMode: 'auto-reject' }),
+      atMeRow({ id: 'at-me-2', enabled: true, replyMode: 'auto', approvalMode: 'auto-approve' }),
+    ])
+    const input = makeGateInput({
+      settings,
+      thread: { key: 'group:cid-1', targetId: 'at-me-2', kind: 'at-me' },
+      message: { kind: 'at-me', conversationType: 'group', addressed: true },
+    })
+    const lookup = targetLookupOf(input.message, input.thread)
+    expect(findTargetRow(settings, lookup)?.id).toBe('at-me')
+    expect(gateReply(input)).toEqual({ act: false, reason: 'target_disabled' })
+    expect(approvalModeFor(settings, lookup)).toBe('auto-reject')
+    // Without any at-me row the ordinary at-me event falls back to the group row, then the creator row.
+    const noAtMe = withRows([allRow({ enabled: true }), groupRow({ replyMode: 'off' })])
+    const orphan = makeGateInput({
+      settings: noAtMe,
+      thread: { key: 'group:cid-1', targetId: 'at-me', kind: 'at-me' },
+      message: { kind: 'at-me', conversationType: 'group', addressed: true },
+    })
+    expect(findTargetRow(noAtMe, targetLookupOf(orphan.message, orphan.thread))?.kind).toBe('group')
+  })
+
+  it('routes an all-dm message to the thread-bound or identity-matched explicit dm row, else all', () => {
+    const bound = withRows([
+      allRow({ replyMode: 'review', approvalMode: 'manual' }),
+      peerRow('u-staff', { replyMode: 'off', approvalMode: 'auto-reject' }),
+    ])
+    const boundLookup = dmLookup({ targetId: 'u-staff', sender: { userId: 'od-only' } })
+    expect(findTargetRow(bound, boundLookup)?.id).toBe('u-staff')
+    expect(approvalModeFor(bound, boundLookup)).toBe('auto-reject')
+    expect(
+      gateReply(
+        makeGateInput({
+          settings: bound,
+          message: { kind: 'dm', conversationType: 'direct', sourceTargetId: ALL, senderId: 'od-only' },
+          thread: { key: 'dm:od-only', targetId: 'u-staff', kind: 'dm' },
+        }),
+      ),
+    ).toEqual({
+      act: false,
+      reason: 'target_off',
+    })
+
+    const openRow = withRows([
+      allRow({ replyMode: 'review', approvalMode: 'manual' }),
+      peerRow('u-irrelevant', { replyMode: 'off' }),
+      peerRow('open:od-peer', { replyMode: 'auto', approvalMode: 'auto-approve' }),
+    ])
+    for (const lookup of [
+      dmLookup(),
+      dmLookup({ sender: { userId: 'whatever', openDingTalkId: 'od-peer' } }),
+      dmLookup({ sender: undefined, threadKey: 'dm:od-peer' }),
+    ]) {
+      expect(findTargetRow(openRow, lookup)?.id).toBe('open:od-peer')
+      expect(approvalModeFor(openRow, lookup)).toBe('auto-approve')
+    }
+
+    const userRow = withRows([
+      allRow({ replyMode: 'review', approvalMode: 'manual' }),
+      peerRow('user-123', { replyMode: 'auto', approvalMode: 'auto-approve' }),
+    ])
+    // The message carries a staff id in userId (and maybe an unrelated open id): the plain userId matches.
+    expect(
+      findTargetRow(
+        userRow,
+        dmLookup({ threadKey: 'dm:user-123', sender: { userId: 'user-123', openDingTalkId: 'od-x' } }),
+      )?.id,
+    ).toBe('user-123')
+    expect(findTargetRow(userRow, dmLookup({ threadKey: 'dm:user-123', sender: { userId: 'user-123' } }))?.id).toBe(
+      'user-123',
+    )
+    // A row id is never matched fuzzily, by prefix or across an open:/userId boundary.
+    expect(findTargetRow(userRow, dmLookup({ threadKey: 'dm:user-1234', sender: { userId: 'user-1234' } }))?.kind).toBe(
+      'all',
+    )
+  })
+
+  it('records the accepted residual limitation: a bare-userId explicit row does not catch an open-id-only all-dm first message', () => {
+    const settings = withRows([
+      allRow({ replyMode: 'review', approvalMode: 'manual' }),
+      peerRow('u-staff-only', { replyMode: 'auto', approvalMode: 'auto-approve' }),
+      peerRow('open:od-other', { replyMode: 'review', approvalMode: 'auto-reject' }),
+    ])
+    // Thread created by all-dm: no explicit binding, only an open id in the payload.
+    const lookup = dmLookup({
+      targetId: ALL,
+      threadKey: 'dm:od-staff-only',
+      sender: { userId: 'od-staff-only', openDingTalkId: 'od-staff-only' },
+    })
+    expect(findTargetRow(settings, lookup)?.kind).toBe('all')
+    expect(approvalModeFor(settings, lookup)).toBe('manual')
+    expect(
+      gateReply(
+        makeGateInput({
+          settings,
+          message: { kind: 'dm', conversationType: 'direct', sourceTargetId: ALL, senderId: 'od-staff-only' },
+          thread: { key: 'dm:od-staff-only', targetId: ALL, kind: 'dm' },
+          now: localTime(10),
+        }),
+      ),
+    ).toEqual({ act: true, mode: 'review', reason: 'target_review' })
+    // If the explicit all-dm process delivered first, the creator binding keeps the explicit row's policy.
+    const explicitFirst = dmLookup({
+      targetId: 'u-staff-only',
+      threadKey: 'dm:od-staff-only',
+      sender: { userId: 'od-staff-only', openDingTalkId: 'od-staff-only' },
+    })
+    expect(findTargetRow(settings, explicitFirst)?.id).toBe('u-staff-only')
+    expect(approvalModeFor(settings, explicitFirst)).toBe('auto-approve')
+    // An open:<id> row is matched by identity even when all-dm arrives first.
+    const openFirst = dmLookup({
+      targetId: ALL,
+      threadKey: 'dm:od-other',
+      sender: { userId: 'od-other', openDingTalkId: 'od-other' },
+    })
+    expect(findTargetRow(settings, openFirst)?.id).toBe('open:od-other')
+    expect(approvalModeFor(settings, openFirst)).toBe('auto-reject')
+  })
+
+  it('keeps explicit dm sources on the old path while all is off, and all-dm full context when an all row is active', () => {
+    const disabled = withRows([
+      allRow({ enabled: false, replyMode: 'review', approvalMode: 'manual' }),
+      peerRow('open:od-peer', { replyMode: 'auto', approvalMode: 'auto-approve' }),
+    ])
+    const explicitLookup = dmLookup({ targetId: 'open:od-peer', sourceTargetId: 'open:od-peer' })
+    expect(findTargetRow(disabled, explicitLookup)?.id).toBe('open:od-peer')
+    expect(approvalModeFor(disabled, explicitLookup)).toBe('auto-approve')
+    // A message already delivered by all before the row was disabled still resolves to it (or to a matching
+    // explicit row) and is refused by the gate when the all row is the governing one.
+    const fromAll = dmLookup({
+      threadKey: 'dm:od-unmatched',
+      sender: { userId: 'od-unmatched', openDingTalkId: 'od-unmatched' },
+    })
+    expect(findTargetRow(disabled, fromAll)?.kind).toBe('all')
+    expect(findTargetRow(disabled, fromAll)?.enabled).toBe(false)
+    expect(
+      gateReply(
+        makeGateInput({
+          settings: disabled,
+          message: {
+            kind: 'dm',
+            conversationType: 'direct',
+            sourceTargetId: ALL,
+            addressed: true,
+            senderId: 'od-unmatched',
+          },
+          thread: { key: 'dm:od-unmatched', targetId: ALL, kind: 'dm' },
+        }),
+      ),
+    ).toEqual({ act: false, reason: 'target_disabled' })
+    // A still-deliverable all-dm message that matches an explicit open: row goes to that row, not the disabled all row.
+    expect(findTargetRow(disabled, dmLookup())?.id).toBe('open:od-peer')
+    expect(approvalModeFor(disabled, dmLookup())).toBe('auto-approve')
+    // Deleting the all row leaves a persisted unmatched all-dm message with no governing row.
+    const deleted = withRows([peerRow('open:od-other', { replyMode: 'auto' })])
+    expect(findTargetRow(deleted, fromAll)).toBeUndefined()
+    expect(
+      gateReply(
+        makeGateInput({
+          settings: deleted,
+          message: {
+            kind: 'dm',
+            conversationType: 'direct',
+            sourceTargetId: ALL,
+            addressed: true,
+            senderId: 'od-unmatched',
+          },
+          thread: { key: 'dm:od-unmatched', targetId: ALL, kind: 'dm' },
+        }),
+      ),
+    ).toEqual({ act: false, reason: 'target_missing' })
+    expect(approvalModeFor(deleted, fromAll)).toBe('manual')
+    // With all active but an all-dm message whose sender matches nothing, the all row is the fallback.
+    const active = withRows([allRow({ approvalMode: 'auto-reject' }), peerRow('open:od-other')])
+    expect(findTargetRow(active, fromAll)?.kind).toBe('all')
+    expect(approvalModeFor(active, fromAll)).toBe('auto-reject')
+  })
+
+  it('leaves explicit group precedence on the old path while the all row is disabled', () => {
+    const disabled = withRows([
+      allRow({ enabled: false }),
+      groupRow({ replyMode: 'auto', approvalMode: 'auto-reject' }),
+      atMeRow({ enabled: true, replyMode: 'off', approvalMode: 'auto-approve' }),
+    ])
+    // Explicit group source with all off: the enabled at-me row does not override it.
+    const explicit = groupLookup({ sourceTargetId: 'cid-1', addressed: true })
+    expect(findTargetRow(disabled, explicit)?.kind).toBe('group')
+    expect(approvalModeFor(disabled, explicit)).toBe('auto-reject')
+    expect(gateReply(allGroupInput(disabled, { addressed: true, sourceTargetId: 'cid-1' }))).toEqual({
+      act: true,
+      mode: 'auto',
+      reason: 'allowed',
+    })
+    // A persisted all source for a conversation with no explicit group row falls to the all row (disabled).
+    const fromAll = groupLookup({ threadKey: 'group:cid-unmatched', sourceTargetId: ALL, addressed: false })
+    expect(findTargetRow(disabled, fromAll)?.kind).toBe('all')
+    expect(findTargetRow(disabled, fromAll)?.enabled).toBe(false)
+    // ...while the conversation with an explicit group row always resolves to that row, even from the all stream.
+    expect(findTargetRow(disabled, groupLookup({ sourceTargetId: ALL, addressed: false }))?.kind).toBe('group')
+  })
+
+  it('applies the all row replyMode, mentionOnly/global OR and approvalMode to all-governed messages', () => {
+    for (const [replyMode, expected] of [
+      ['auto', { act: true, mode: 'auto', reason: 'allowed' }],
+      ['review', { act: true, mode: 'review', reason: 'target_review' }],
+      ['off', { act: false, reason: 'target_off' }],
+    ] as const) {
+      const settings = withRows([allRow({ replyMode, mentionOnly: false })], {
+        reply: { requireMentionInGroups: false },
+      })
+      expect(gateReply(allGroupInput(settings, { addressed: true })), replyMode).toEqual(expected)
+    }
+    // either the all row's mentionOnly or the global switch still requires a mention
+    const rowOn = withRows([allRow({ mentionOnly: true })], { reply: { requireMentionInGroups: false } })
+    expect(gateReply(allGroupInput(rowOn, { addressed: false }))).toEqual({ act: false, reason: 'not_addressed' })
+    const globalOn = withRows([allRow({ mentionOnly: false })], { reply: { requireMentionInGroups: true } })
+    expect(gateReply(allGroupInput(globalOn, { addressed: false }))).toEqual({ act: false, reason: 'not_addressed' })
+    const bothOff = withRows([allRow({ mentionOnly: false, replyMode: 'auto' })], {
+      reply: { requireMentionInGroups: false },
+    })
+    expect(gateReply(allGroupInput(bothOff, { addressed: false }))).toEqual({
+      act: true,
+      mode: 'auto',
+      reason: 'allowed',
+    })
+
+    for (const approvalMode of ['manual', 'auto-approve', 'auto-reject'] as const) {
+      const settings = withRows([allRow({ approvalMode })])
+      expect(approvalModeFor(settings, dmLookup()), approvalMode).toBe(approvalMode)
+      expect(approvalModeFor(settings, groupLookup({ addressed: true })), approvalMode).toBe(approvalMode)
+    }
+  })
+})
+
+describe('WS22 earlyGateForGroup: only an enabled governed all row stops a group message', () => {
+  it('E(b): stops an unaddressed group message governed by an enabled all row that requires a mention', () => {
+    const rowOn = withRows([allRow({ mentionOnly: true })], { reply: { requireMentionInGroups: false } })
+    expect(earlyGateForGroup(rowOn, groupLookup())).toBe('not_addressed')
+    const globalOn = withRows([allRow({ mentionOnly: false })], { reply: { requireMentionInGroups: true } })
+    expect(earlyGateForGroup(globalOn, groupLookup())).toBe('not_addressed')
+    const bothOn = withRows([allRow({ mentionOnly: true })])
+    expect(earlyGateForGroup(bothOn, groupLookup())).toBe('not_addressed')
+    // replyMode off / approvalMode auto-approve do not change the mention gate.
+    const off = withRows([allRow({ replyMode: 'off', approvalMode: 'auto-approve', mentionOnly: true })])
+    expect(earlyGateForGroup(off, groupLookup())).toBe('not_addressed')
+    // The all row's own mentionOnly=false with the global switch off does not stop anything.
+    const bothOff = withRows([allRow({ mentionOnly: false, replyMode: 'auto' })], {
+      reply: { requireMentionInGroups: false },
+    })
+    expect(earlyGateForGroup(bothOff, groupLookup())).toBeUndefined()
+    // A message persisted with the all source still resolves to an active all row.
+    expect(earlyGateForGroup(withRows([allRow()]), groupLookup({ sourceTargetId: '@all' }))).toBe('not_addressed')
+  })
+
+  it('E(a): never stops a message governed by an explicit group row (enabled or disabled), whichever stream delivered it', () => {
+    const enabled = withRows([allRow(), groupRow({ mentionOnly: true })])
+    for (const sourceTargetId of [ALL, 'cid-1', 'group-row-id']) {
+      expect(
+        earlyGateForGroup(enabled, groupLookup({ sourceTargetId, addressed: false })),
+        sourceTargetId,
+      ).toBeUndefined()
+    }
+    const lenient = withRows([allRow({ mentionOnly: true }), groupRow({ mentionOnly: false, replyMode: 'auto' })], {
+      reply: { requireMentionInGroups: false },
+    })
+    expect(earlyGateForGroup(lenient, groupLookup({ addressed: false }))).toBeUndefined()
+    expect(gateReply(allGroupInput(lenient, { addressed: false }))).toEqual({
+      act: true,
+      mode: 'auto',
+      reason: 'allowed',
+    })
+    // A disabled explicit group row still governs (no early stop); the reply gate refuses it later.
+    const disabledGroup = withRows([allRow(), groupRow({ enabled: false, mentionOnly: true })])
+    expect(earlyGateForGroup(disabledGroup, groupLookup({ addressed: false }))).toBeUndefined()
+    expect(earlyGateForGroup(disabledGroup, groupLookup({ addressed: false, sourceTargetId: 'cid-1' }))).toBeUndefined()
+    expect(gateReply(allGroupInput(disabledGroup, { addressed: false }))).toEqual({
+      act: false,
+      reason: 'target_disabled',
+    })
+  })
+
+  it('E(c): never stops anything when the all row is disabled or absent', () => {
+    for (const settings of [withRows([allRow({ enabled: false })]), withRows([groupRow()])]) {
+      expect(earlyGateForGroup(settings, groupLookup())).toBeUndefined()
+    }
+    const disabled = withRows([allRow({ enabled: false })])
+    expect(gateReply(allGroupInput(disabled, { addressed: false }))).toEqual({ act: false, reason: 'target_disabled' })
+    expect(gateReply(allGroupInput(disabled, { addressed: true }))).toEqual({ act: false, reason: 'target_disabled' })
+    const deleted = withRows([])
+    expect(earlyGateForGroup(deleted, groupLookup())).toBeUndefined()
+    expect(gateReply(allGroupInput(deleted, { addressed: false }))).toEqual({ act: false, reason: 'target_missing' })
+  })
+
+  it('E(d): never stops addressed group messages, dms or ordinary at-me events', () => {
+    const allOnly = withRows([allRow({ mentionOnly: true })])
+    expect(earlyGateForGroup(allOnly, groupLookup({ addressed: true }))).toBeUndefined()
+    // A disabled at-me row is not an override, so the all row still governs the unaddressed message...
+    const disabledAtMe = withRows([allRow(), atMeRow({ enabled: false })])
+    expect(earlyGateForGroup(disabledAtMe, groupLookup({ addressed: false }))).toBe('not_addressed')
+    // ...while an enabled at-me row governs the addressed message instead of the all row.
+    const enabledAtMe = withRows([allRow(), atMeRow({ enabled: true, replyMode: 'off' })])
+    expect(earlyGateForGroup(enabledAtMe, groupLookup({ addressed: true }))).toBeUndefined()
+    expect(gateReply(allGroupInput(enabledAtMe, { addressed: true }))).toEqual({ act: false, reason: 'target_off' })
+    expect(earlyGateForGroup(enabledAtMe, dmLookup({ addressed: false }))).toBeUndefined()
+    expect(earlyGateForGroup(allOnly, dmLookup({ addressed: false }))).toBeUndefined()
+    expect(earlyGateForGroup(allOnly, { ...dmLookup(), messageKind: 'at-me', addressed: false })).toBeUndefined()
+    // A plain at-me event from an enabled row still uses the old first-row rule.
+    const withAtMe = withRows([atMeRow({ enabled: true })])
+    expect(
+      earlyGateForGroup(withAtMe, {
+        messageKind: 'at-me',
+        threadKey: 'group:cid-1',
+        targetId: 'at-me',
+        addressed: false,
+      }),
+    ).toBeUndefined()
   })
 })

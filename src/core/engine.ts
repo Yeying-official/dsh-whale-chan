@@ -11,6 +11,7 @@
  * it commits, so an observer never sees a rolled-back state and a throwing
  * observer cannot undo a committed command.
  */
+import { ALL_CONVERSATION_TITLE, ALL_TARGET_ID } from '../shared/limits.ts'
 import { UserError } from './errors.ts'
 import type {
   Approval,
@@ -906,11 +907,17 @@ export class Engine {
 /** A thread created by the first message of a conversation. */
 function newThread(message: InboundMessage, createdAt: IsoTime): Thread {
   const title = message.title?.trim()
+  // A group thread fed only by the all-conversations stream has no group name:
+  // four different groups must not all be called `@all` (the row id) or share
+  // a row label. `@全部` is the generic placeholder; the workspace title adds a
+  // per-thread digest. Explicit groups keep falling back to their row id.
+  const fallbackTitle =
+    message.kind === 'group' && message.targetId === ALL_TARGET_ID ? ALL_CONVERSATION_TITLE : message.targetId
   return {
     key: message.threadKey,
     targetId: message.targetId,
     kind: message.kind,
-    title: title && title.length > 0 ? title : message.kind === 'dm' ? message.sender.nick : message.targetId,
+    title: title && title.length > 0 ? title : message.kind === 'dm' ? message.sender.nick : fallbackTitle,
     peer: message.kind === 'dm' ? message.sender : null,
     lastMessageAt: message.at,
     createdAt,

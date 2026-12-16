@@ -97,7 +97,7 @@ function service(
 }
 
 function targetRow(
-  kind: 'at-me' | 'group' | 'dm',
+  kind: 'at-me' | 'group' | 'dm' | 'all',
   id: string,
   label: string,
   overrides: Record<string, unknown> = {},
@@ -418,5 +418,93 @@ describe('targetsView workspace projection', () => {
   it('omits the field when no resolver is supplied', () => {
     const view = targetsView({ current: () => settings } as unknown as SettingsService)
     expect(view.targets.every((row) => row.workspace === undefined)).toBe(true)
+  })
+})
+
+describe('WS22 all-conversations workspaces', () => {
+  const allSettings = makeSettings({
+    targets: {
+      rows: [
+        targetRow('all', '@all', '全部会话', { replyMode: 'review', mentionOnly: true }),
+        targetRow('group', 'cid-1', 'AI 群'),
+      ],
+    },
+  })
+
+  it('targetThreadKey(all) is undefined: every conversation keeps its own directory', () => {
+    expect(targetThreadKey({ kind: 'all', id: '@all' })).toBeUndefined()
+    expect(targetThreadKey({ kind: 'all', id: ' @all ' })).toBeUndefined()
+    // The concrete thread keys are derived exactly as before, independent of the all row.
+    expect(conversationWorkspace('/srv/ws', 'group:cid-1')).toBe(expectedPath('/srv/ws', 'group:cid-1'))
+    expect(conversationWorkspace('/srv/ws', 'group:cid-2')).not.toBe(conversationWorkspace('/srv/ws', 'group:cid-1'))
+    expect(conversationWorkspace('/srv/ws', 'dm:od-peer')).not.toBe(conversationWorkspace('/srv/ws', 'group:cid-1'))
+  })
+
+  it('projects an all target as per-conversation with no single path', () => {
+    const workspaces = service(undefined, allSettings)
+    const projected = workspaces.targetWorkspace({ kind: 'all', id: '@all', label: '全部会话' })
+    expect(projected).toEqual({ path: null, title: `${WORKSPACE_TITLE_PREFIX}全部会话`, mode: 'per-conversation' })
+    // The read-only targets view passes the per-conversation mode through for the UI.
+    const view = targetsView({ current: () => allSettings } as unknown as SettingsService, (target) =>
+      workspaces.targetWorkspace(target),
+    )
+    expect(view.targets[0]).toMatchObject({
+      kind: 'all',
+      id: '@all',
+      workspace: { path: null, mode: 'per-conversation' },
+    })
+  })
+
+  it('skips the all row during provisioning and creates only the explicit group directory', async () => {
+    const created: string[] = []
+    const warnings: string[] = []
+    const registry = new FakeRegistry()
+    const workspaces = service(registry, allSettings, created, warnings)
+    const summary = await workspaces.provisionTargets(allSettings)
+    expect(summary).toEqual({ created: 1, updated: 0, unchanged: 0, skipped: 1, failed: 0 })
+    expect(created).toEqual([conversationWorkspace(resolve(join(STATE, WORKSPACES_DIRECTORY)), 'group:cid-1')])
+    expect([...registry.rows.keys()]).toEqual(created)
+    expect(warnings).toEqual([])
+    // An all-only configuration provisions nothing: no aggregate root directory exists.
+    const allOnly = makeSettings({ targets: { rows: [targetRow('all', '@all', '全部会话')] } })
+    const onlyCreated: string[] = []
+    const onlySummary = await service(new FakeRegistry(), allOnly, onlyCreated).provisionTargets(allOnly)
+    expect(onlyCreated).toEqual([])
+    expect(onlySummary.skipped).toBe(1)
+    expect(onlySummary.created).toBe(0)
+  })
+
+  it('adds the per-thread digest to the generic @全部 title but not to a named group', () => {
+    const first = conversationWorkspaceTitle('@全部', 'group:cid-1')
+    const second = conversationWorkspaceTitle('@全部', 'group:cid-2')
+    const digest1 = conversationWorkspaceDigest('group:cid-1')
+    expect(first).toBe(
+      `${WORKSPACE_TITLE_PREFIX}@全部 · ${conversationWorkspaceTitle('', 'group:cid-1').split(' · ')[1]}`,
+    )
+    expect(first).toMatch(/^钉钉 · @全部 · [0-9a-f]{8}$/)
+    expect(second).toMatch(/^钉钉 · @全部 · [0-9a-f]{8}$/)
+    expect(first).not.toBe(second)
+    expect(first).toContain(digest1.slice(0, 8))
+    expect(conversationWorkspaceTitle('@全部', 'dm:od-peer')).toMatch(/^钉钉 · @全部 · [0-9a-f]{8}$/)
+    // Named conversations and @我 keep their previous shapes; the path digest is untouched.
+    expect(conversationWorkspaceTitle('AI 工程师群', 'group:cid-1')).toBe('钉钉 · AI 工程师群')
+    expect(conversationWorkspaceTitle('@我', 'dm:u1')).toBe(conversationWorkspaceTitle('@我', 'dm:u1'))
+    expect(conversationWorkspaceTitle('@我', 'dm:u1')).toMatch(/^钉钉 · @我 · [0-9a-f]{8}$/)
+    expect(conversationWorkspaceTitle('', 'group:cid-1')).toBe(`钉钉 · ${digest1.slice(0, 8)}`)
+  })
+
+  it('lets two unnamed all-group conversations resolve to different paths and titles, never the row label', () => {
+    const workspaces = service(undefined, allSettings)
+    const root = resolve(join(STATE, WORKSPACES_DIRECTORY))
+    const first = workspaces.resolveThreadWorkspace('group:cid-1', '@全部')
+    const second = workspaces.resolveThreadWorkspace('group:cid-2', '@全部')
+    expect(first.path).toBe(conversationWorkspace(root, 'group:cid-1'))
+    expect(second.path).toBe(conversationWorkspace(root, 'group:cid-2'))
+    expect(first.path).not.toBe(second.path)
+    expect(first.title).not.toBe(second.title)
+    expect(first.title).not.toContain('全部会话')
+    // The same conversation reached through the all stream and through the explicit row shares one directory.
+    expect(workspaces.resolveThreadWorkspace('group:cid-1', 'AI 群').path).toBe(first.path)
+    expect(workspaces.resolveThreadWorkspace('group:cid-1', 'AI 群').title).toBe('钉钉 · AI 群')
   })
 })

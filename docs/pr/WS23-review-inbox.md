@@ -1,6 +1,6 @@
 # WS23 · 消息审核收件箱设计及实施计划
 
-> 状态：**实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`，首次即通过；仅 F1 文档状态由后续仅文档回填关闭），待创建 PR、合并 `main` 与回填实际 merge/tag 坐标（由 lead 做）**。§1–§12 保留 2026-12-16 设计评审时的原始设计正文（其中 §12“未完成后端/前端/测试/版本”是设计阶段当时状态，不随后事改写）；实施偏差、独立审核发现与修复、实测证据见文末 **§13 实施与审核记录**。
+> 状态：**v0.12.0 已通过 [PR #3](https://github.com/Yeying-official/dsh-whale-chan/pull/3) 合并到 `main`，merge commit `c05a880`（parents `1d2702b` + `6d972c1`）；提交链 `d470747→cab2d86→4286157→b1cd704→6d972c1→c05a880`；已构建/验证；未打 tag、未发布 npm/GitHub Release**。合入前实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`，首次即通过；仅 F1 文档状态由后续仅文档回填关闭）；合并后主检出独立验证通过（§13.7 / [WS23 验收报告](../test-reports/WS23.md) §11）。真实钉钉发送、真实浏览器/DSH 桌面端 E2E、真实读屏验收仍待后续。§1–§12 保留 2026-12-16 设计评审时的原始设计正文（其中 §12“未完成后端/前端/测试/版本”是设计阶段当时状态，不随后事改写）；实施偏差、独立审核发现与修复、实测证据见文末 **§13 实施与审核记录**。
 > 目标版本：`0.12.0`。工作树：`dsh-4a7cc911-900c`。
 > 关联：[001 领域模型](../001-domain.md)、[002 授权与回复策略](../002-authorization.md)、[005 面板](../005-panel.md)、[007 架构](../007-architecture.md)、[011 设置合约](../011-settings-contract.md)、[013 安全](../013-security.md)、[WS22 全部会话](WS22-all-conversations.md)。
 
@@ -415,8 +415,8 @@ type ReviewAction = {
 ### 13.1 状态与提交坐标
 
 - **分支**：`feat/ws23-review-inbox`，工作树 `E:\DSHWork\dsh-Whale-chan-Assistant\.agents\worktrees\dsh-4a7cc911-900c`；基线 `main` = `1d2702b`（v0.11.1 合并提交，annotated tag `v0.11.1`）。
-- **当前提交**：`d470747 docs(ws23): outline review inbox design`（本设计正文 407 行）；`cab2d86 feat(ws23): add reply review backend`；`4286157 feat(ws23): add message review inbox page`。文档/版本切片已提交为 `b1cd704 docs(ws23): document review inbox and bump v0.12.0`（v0.12.0）；验证时 HEAD `b1cd704`、工作树干净；后续仅文档状态回填提交见 `git log`（由 lead 收口）。
-- **状态**：**实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`，首次即通过，验证时工作树干净），待创建 PR、合并 `main` 与回填实际 merge/tag 坐标（由 lead 做）**。未合并 `main`、未创建 PR、未打 tag、未发布 npm/GitHub Release；未修改用户运行态 `state.db`/设置。目标版本 `0.12.0`；独立 verifier 结论：产品代码/测试/门禁/核心需求覆盖通过，仅 F1 文档状态已由本轮仅文档回填关闭；真实钉钉发送、真实浏览器/真机面板 E2E 与真实读屏软件仍未验证。后续仅文档状态回填提交见 `git log`。
+- **提交链与当前坐标**：`d470747 docs(ws23): outline review inbox design`（设计正文 407 行）→ `cab2d86 feat(ws23): add reply review backend` → `4286157 feat(ws23): add message review inbox page` → `b1cd704 docs(ws23): document review inbox and bump v0.12.0`（文档/版本，v0.12.0）→ `6d972c1 docs(ws23): record final verification and commit coordinates`（final-verifier 最终证据与坐标记录）→ `c05a880 chore(merge): ws23 message review inbox`（PR #3 合并提交，parents `1d2702b` + `6d972c1`）。全部 56 个文件 / 5 个原提交 + merge commit 已在 `main`，本地 `main` 已 fast-forward 同步至 `c05a880`。当前仅文档坐标回填分支 `docs/ws23-merge-coordinates`（基于 `c05a880`，不执行 Git 写命令）；后续仅文档坐标回填提交见 `git log`。
+- **状态**：**v0.12.0 已通过 [PR #3](https://github.com/Yeying-official/dsh-whale-chan/pull/3)（lead 审核记录为 COMMENTED review，结论审核通过可合并；PR state MERGED，mergedAt `2026-12-16T09:19:07Z`）合并到 `main`，merge commit `c05a880`；已构建/验证；未打 tag、未发布 npm/GitHub Release**。合入前实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`，首次即通过，验证时工作树干净）；合并后主检出（`main` `c05a880`）独立验证通过：lead 实跑 `pnpm check` exit 0、Duration 47.69s、1424 passed + 3 skipped tests、构建大小同前、stderr 仅 tsdown ESM 建议 WARN 与 vitest forks worker 清理告警（`passes.spec.ts`/`reply-review.spec.ts`，均 passed、整体 exit 0）、`git status` 干净（详见 §13.7 与 [WS23 验收报告](../test-reports/WS23.md) §11）。未修改用户运行态 `state.db`/设置；独立 verifier 结论：产品代码/测试/门禁/核心需求覆盖通过，仅 F1 文档状态已由仅文档回填关闭；真实钉钉发送、真实浏览器/DSH 桌面端 E2E 与真实读屏软件仍未验证。
 
 ### 13.2 实际文件变化
 
@@ -471,4 +471,10 @@ type ReviewAction = {
 - 旧无 `thread_key` 归属的 Outbound 保持 NULL、不进入审核历史；历史只取同 `thread_key` 入站（排除 `deferred/echo`）与 `status='sent'` 且 `sent_at` 非空的出站；每线程最多 5 条；历史不可用或目标缺失时禁用批准、保留驳回；无实时推送（手动刷新+分页）；无编辑正文、换目标、批量、撤回、重发；批准后不撤销已入队发送。
 - schema v3 单向迁移不可逆：升级前必须备份 `state.db`，旧程序不能打开 v3，回退必须恢复升级前备份；迁移失败事务回滚。
 - 极少数损坏行接口映射不一致为既有非阻断 Minor（如不可解码 `draft` 的 `reject` 可能 500，正常数据不可达）；畸形/不可读草稿不影响审核列表分页与批准。
-- 合并待办（由 lead 做）：创建 PR → 合并 `main` → 回填实际 merge/tag 坐标；后续仅文档状态回填提交见 `git log`；tag 与发布由有权限者按流程处理；本次未 merge/tag/PR。
+- 下一步：真实钉钉发送、真实浏览器/DSH 桌面端 E2E、真实读屏验收仍待后续；可在发布流程中按需打 tag/发布（本任务未执行）。本次合并坐标回填为仅文档变更，后续仅文档坐标回填提交见 `git log`。
+
+### 13.7 合并与合并后主检出验证（PR #3 / `main` `c05a880`）
+
+- **PR 与合并**：PR [#3](https://github.com/Yeying-official/dsh-whale-chan/pull/3)；lead 审核记录为 **COMMENTED review**，结论审核通过可合并；PR state **MERGED**，mergedAt `2026-12-16T09:19:07Z`。merge commit `c05a8806ad68e8f82400d5e48f4748f2a093e990`（`chore(merge): ws23 message review inbox`，parents `1d2702b` + `6d972c1`）；本地 `main` 已同步（fast-forward）至 `c05a880`。全部 56 个文件 / 5 个原提交 + merge commit 已在 `main`；实现提交仍为 `d470747`/`cab2d86`/`4286157`/`b1cd704`/`6d972c1`。
+- **合并后主检出独立验证（lead，2026-12-16，`main` `c05a880`，`E:\DSHWork\dsh-Whale-chan-Assistant`）**：`pnpm check` exit 0（typecheck 0 错误；Vitest 80 passed + 1 skipped 文件（81）/ 1424 passed + 3 skipped tests（1427）；Duration 47.69s；build 成功 `lib/client.js` 377.46 kB / gzip 78.36 kB、`lib/index.js` 537.30 kB / gzip 152.29 kB、`lib/index.d.ts` 0.90 kB / gzip 0.43 kB）；stderr 仅 tsdown ESM 建议 WARN 与 vitest forks worker 退出清理告警（`passes.spec.ts`、`reply-review.spec.ts`，均 passed、整体 exit 0）；`git status` 干净。
+- **仍未验证/后续**：未打 tag、未发布 npm/GitHub Release；没有真实钉钉账号发送/订阅/回执验收、真实浏览器或真机面板 E2E、真实读屏软件验收（仅自动化/fake 证据）。后续：真实钉钉发送、真实浏览器/DSH 桌面端 E2E、真实读屏验收；可在发布流程中按需打 tag/发布（本任务未执行）。本次仅文档坐标回填分支 `docs/ws23-merge-coordinates`（基于 `c05a880`，未执行 Git 写命令）；后续仅文档坐标回填提交见 `git log`。

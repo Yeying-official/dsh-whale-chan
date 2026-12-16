@@ -123,7 +123,7 @@ describe('read routes', () => {
       targets: unknown[]
       supportedKinds: string[]
     }
-    expect(body.supportedKinds).toEqual(['at-me', 'group', 'dm'])
+    expect(body.supportedKinds).toEqual(['at-me', 'group', 'dm', 'all'])
     expect(body.targets).toEqual([
       {
         id: 'user-1',
@@ -681,6 +681,56 @@ describe('channel routes', () => {
     const invalid = await request(baseUrl, '/whale-chan/api/targets/validate', jsonBody('POST', { targets: {} }))
     expect(invalid.status).toBe(400)
     expect(await invalid.json()).toMatchObject({ ok: false, error: { code: 'invalid_targets' } })
+  })
+
+  it('accepts the all kind for discovery and validation and passes the fixed draft through', async () => {
+    const channel = fakeChannel([{ kind: 'group', id: 'cid-1', label: '群' }])
+    const { baseUrl } = await start({ channel })
+    const discovered = await request(
+      baseUrl,
+      '/whale-chan/api/targets/discover',
+      jsonBody('POST', { kind: 'all', query: '全部' }),
+    )
+    expect(discovered.status).toBe(200)
+    expect(await discovered.json()).toMatchObject({ candidates: expect.any(Array) })
+    expect(channel.discoveries).toContainEqual({ kind: 'all', query: '全部' })
+
+    const validated = await request(
+      baseUrl,
+      '/whale-chan/api/targets/validate',
+      jsonBody('POST', { targets: [{ kind: 'all', id: '@all', label: '全部会话' }] }),
+    )
+    expect(validated.status).toBe(200)
+    expect(await validated.json()).toEqual({
+      results: [{ target: { kind: 'all', id: '@all', label: '全部会话' }, valid: true }],
+    })
+    expect(channel.validations.at(-1)).toEqual({ kind: 'all', id: '@all', label: '全部会话' })
+
+    // Unknown kinds are still refused, with copy that names the new allowed value.
+    const invalid = await request(baseUrl, '/whale-chan/api/targets/discover', jsonBody('POST', { kind: 'nope' }))
+    expect(invalid.status).toBe(400)
+    const body = (await invalid.json()) as { error: { code: string; message: string } }
+    expect(body.error.code).toBe('invalid_target')
+    expect(body.error.message).toContain('all')
+  })
+
+  it('projects an all-conversations target as per-conversation with the safe defaults', async () => {
+    const { baseUrl, runtime } = await start()
+    runtime.settings.update('targets', { rows: [{ kind: 'all', id: '@all', label: '全部会话' }] }, 0)
+    const response = await request(baseUrl, '/whale-chan/api/targets')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { targets: Record<string, unknown>[]; supportedKinds: string[] }
+    expect(body.supportedKinds).toEqual(['at-me', 'group', 'dm', 'all'])
+    expect(body.targets[0]).toMatchObject({
+      id: '@all',
+      kind: 'all',
+      label: '全部会话',
+      enabled: true,
+      mentionOnly: true,
+      replyMode: 'review',
+      approvalMode: 'manual',
+      workspace: { path: null, mode: 'per-conversation' },
+    })
   })
 
   it('maps a channel failure to a stable 400 without leaking the error', async () => {

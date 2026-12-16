@@ -72,6 +72,20 @@ describe('client i18n', () => {
       expect(zh[`threads.kind.${kind}` as keyof typeof zh], kind).toEqual(expect.any(String))
       expect(zh[`targets.kind.${kind}` as keyof typeof zh], kind).toEqual(expect.any(String))
     }
+    // WS22: the fourth target kind is a target-row kind only; threads/messages never carry `all`.
+    expect(zh['targets.kind.all']).toEqual(expect.any(String))
+    expect(en['targets.kind.all']).toEqual(expect.any(String))
+    expect('threads.kind.all' in zh).toBe(false)
+    for (const key of ['settings.rows.addAll', 'settings.rows.idHint.all', 'settings.rows.mentionOnly.all'] as const) {
+      expect(zh[key], key).toEqual(expect.any(String))
+      expect(en[key], key).toEqual(expect.any(String))
+    }
+    // The all-specific copy explains the fixed marker and the group-only mention rule.
+    expect(zh['settings.rows.idHint.all']).toContain('@all')
+    expect(zh['settings.rows.mentionOnly.all']).toContain('@')
+    expect(en['settings.rows.idHint.all']).toContain('@all')
+    expect(en['settings.rows.mentionOnly.all']).toContain('@')
+    expect(zh['targets.kind.all']).not.toBe(en['targets.kind.all'])
     for (const mode of ['auto', 'review', 'off']) {
       expect(zh[`targets.replyMode.${mode}` as keyof typeof zh], mode).toEqual(expect.any(String))
     }

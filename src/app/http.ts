@@ -352,7 +352,7 @@ async function discoverTargets(deps: HttpDeps, request: IncomingMessage, respons
   const body = await requiredBody(request)
   const kind = body['kind']
   if (!isTargetKind(kind)) {
-    throw new HttpError(400, 'invalid_target', 'The kind field must be one of at-me, group or dm')
+    throw new HttpError(400, 'invalid_target', 'The kind field must be one of at-me, group, dm or all')
   }
   const query = optionalString(body, 'query')
   let candidates: readonly TargetCandidate[]

@@ -167,7 +167,7 @@ export function targetFixture(overrides: Partial<Target> = {}): Target {
 }
 
 export function targetsFixture(targets: readonly Target[] = [targetFixture()]): TargetsView {
-  return { targets, supportedKinds: ['at-me', 'group', 'dm'] }
+  return { targets, supportedKinds: ['at-me', 'group', 'dm', 'all'] }
 }
 
 export function settingsFixture(

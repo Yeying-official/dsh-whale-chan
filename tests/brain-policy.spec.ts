@@ -1170,7 +1170,7 @@ describe('WS22-fix1: while the all row is active only enabled explicit rows over
 
   it('lets the all row govern a dm thread still bound to a disabled explicit dm row', () => {
     const disabled = peerRow(ownerStaff, {
-      label: '黄奕',
+      label: '测试主人',
       enabled: false,
       replyMode: 'off',
       approvalMode: 'auto-approve',

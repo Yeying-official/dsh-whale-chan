@@ -661,12 +661,13 @@ describe('WS22 sender-list namespace boundary (SF-1, documented without changing
 })
 
 describe('WS22-fix1 live regression: owner self-chat on the all-dm stream and disabled legacy rows', () => {
-  // Values from the real 0.11.0 defect report (lead read-only runtime diagnosis):
-  // the owner's auth userId is a staff id, the full o2o event only carries the
-  // owner's open id and nickname, and the old self-chat dm row is now disabled.
-  const OWNER_STAFF_ID = '0106071313301282833'
-  const OWNER_OPEN_ID = 'DO2weiPFXf0M6jCa7YDe0MVgCbLCMUK71A'
-  const OWNER_NICK = '黄奕'
+  // Synthetic placeholders mirroring the 0.11.0 runtime defect (lead read-only
+  // diagnosis): the owner's auth userId is a staff id (not equal to the open
+  // id), the full o2o event only carries the owner's open id and nickname, and
+  // the old self-chat dm row is now disabled. No real account identifiers.
+  const OWNER_STAFF_ID = 'owner-staff-id'
+  const OWNER_OPEN_ID = 'owner-open-id'
+  const OWNER_NICK = '测试主人'
   const OWNER_THREAD = `dm:${OWNER_OPEN_ID}`
   const ALL_DWS_TARGET: DwsTarget = { kind: 'all', id: '@all', mentionOnly: true, enabled: true }
 
@@ -692,7 +693,7 @@ describe('WS22-fix1 live regression: owner self-chat on the all-dm stream and di
       conversation_id: 'cid-owner-1',
       sender_open_dingtalk_id: OWNER_OPEN_ID,
       sender: OWNER_NICK,
-      content: '@黄奕 在吗',
+      content: '@测试主人 在吗',
       event_time: 1793685857502,
       timestamp: 1793685857502,
       ...overrides,

@@ -259,9 +259,13 @@ export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetR
  * answer is deterministic for the message regardless of which subscription
  * stream happened to deliver it first:
  *
- * - A message governed by an explicit group row (even a disabled one) is never
- *   stopped here; it keeps the existing classify-then-gate behaviour and can
- *   still capture tasks.
+ * - A message governed by an enabled explicit group row is never stopped here;
+ *   it keeps the existing classify-then-gate behaviour and can still capture
+ *   tasks. While the all row is active, a disabled explicit group row is ignored
+ *   by findTargetRow, so the enabled all row governs: an unaddressed message is
+ *   stopped here when the all row requires a mention and is never let through
+ *   by this gate. When the all row is inactive a disabled explicit group row
+ *   still governs through the legacy path and is not stopped here.
  * - A disabled or absent all row never stops anything here; the existing
  *   post-classification `target_disabled`/`target_missing` semantics remain.
  * - Addressed group messages, dms and ordinary at-me events are never stopped.

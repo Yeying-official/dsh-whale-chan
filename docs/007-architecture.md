@@ -601,7 +601,7 @@ worker 汇报 ──► src/shared/delivery.ts（parseDeliveryManifest）
 
 ### 6.14 WS22-fix1（v0.11.1）：全量单聊自聊输入与 `all` 启用时的 enabled-only 覆盖
 
-> 背景：v0.11.0 运行实例（`main` `6d7c3f8`，all 行启用、旧自聊 `dm` 行 `id=0106071313301282833` 已 disabled）中，全量单聊流已被 dws 收到（`o2o_all received=2 dropped=0`），但消息在归一化被误判 `skip:self` 而未写入 state.db；且即使放行，旧线程 `thread.targetId` 指向已 disabled 的 dm 行会命中 `target_disabled`。详见 [WS22-fix1 测试报告](test-reports/WS22-fix1.md)。
+> 背景：v0.11.0 运行实例（`main` `6d7c3f8`，all 行启用、旧自聊 `dm` 行 `id=owner-staff-id` 已 disabled）中，全量单聊流已被 dws 收到（`o2o_all received=2 dropped=0`），但消息在归一化被误判 `skip:self` 而未写入 state.db；且即使放行，旧线程 `thread.targetId` 指向已 disabled 的 dm 行会命中 `target_disabled`。详见 [WS22-fix1 测试报告](test-reports/WS22-fix1.md)。
 
 - **`src/channel/normalize.ts`**：`selfAccepted = selfConversation || (isAll && deliveryKind === 'dm')`。`selfConversation` 仍是显式裸 `dm` 行 `target.id===ownerUserId` 的旧例外；`isAll` 且具体流为 `dm` 时，任何被 `selfById || selfByNick` 识别为主人的发送者都被接受为自聊输入（继续走 `addressed=true`、对话 ID/线程键、入站/分类/闸门），不再是 `{skip:'self'}`。`all-group` 流不满足 `deliveryKind==='dm'`，主人自己的消息仍 `skip:self`；显式 `dm`/`group`/`at-me`/`open:` dm 目标行为不变。识别仍完全依赖既有 `ownerUserId` 等值与 `ownerNick` 严格相等的本地判定，没有新字段或身份猜测；无法识别时 all-dm 按普通 DM 进入（不被过滤）。放行后仍需经过 `effects-chat` 分类前的 `isEcho`（对近期同会话 outbound 文本比对）：助手回帖回流会在调用模型前 `defer(reason='echo')`；`compose` 的 echo 检查保留为兜底。
 - **`src/brain/policy.ts#findTargetRow`**：引入 `overridesAll(row) = !allActive || row.enabled === true`。`allActive = allRow?.enabled===true`。

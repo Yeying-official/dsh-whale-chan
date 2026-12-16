@@ -583,3 +583,54 @@ describe('WS22 dedupe and per-conversation workspaces', () => {
     expect(conversationWorkspace(join(h.runtime.stateDir, 'workspaces'), task.threadKey)).toBe(expected)
   })
 })
+
+describe('WS22 sender-list namespace boundary (SF-1, documented without changing gate matching)', () => {
+  it('matches lists against the channel-delivered senderId: open-id-only all senders miss staff-userId entries', async () => {
+    const openId = 'od-sender-open'
+    const staffId = 'u-sender-staff'
+    const sender = { userId: openId, nick: 'Bob', openDingTalkId: openId }
+
+    // 1) blockedSenders with a staff userId does not block an open-id-only all-group @ sender: the auto reply is sent.
+    const blockedByStaff = await start(
+      rowsSettings([allRow({ replyMode: 'auto' })], { reply: { blockedSenders: [staffId] } }),
+    )
+    await deliver(
+      blockedByStaff,
+      groupMessage({ id: 'sf-block-staff', addressed: true, text: '@鲸鱼酱 帮我看看', sender }),
+    )
+    expect(classifyCalls(blockedByStaff)).toBe(1)
+    expect(blockedByStaff.channel.sends).toHaveLength(1)
+    await blockedByStaff.runtime.stop()
+    harness = undefined
+
+    // 2) allowedSenders containing only a staff userId fails closed for an open-id-only all-dm sender.
+    const allowedByStaff = await start(
+      rowsSettings([allRow({ replyMode: 'auto' })], { reply: { allowedSenders: [staffId] } }),
+    )
+    await deliver(allowedByStaff, dmMessage({ id: 'sf-allow-staff', sender }))
+    expect(classifyCalls(allowedByStaff)).toBe(1)
+    expect(allowedByStaff.channel.sends).toEqual([])
+    expect(onlyDecision(allowedByStaff)).toMatchObject({ status: 'deferred', reason: 'sender_not_allowed' })
+    await allowedByStaff.runtime.stop()
+    harness = undefined
+
+    // 3) Entries that use the delivered open id do match: allowed lets the dm reply through…
+    const allowedByOpen = await start(
+      rowsSettings([allRow({ replyMode: 'auto' })], { reply: { allowedSenders: [openId] } }),
+    )
+    await deliver(allowedByOpen, dmMessage({ id: 'sf-allow-open', sender }))
+    expect(classifyCalls(allowedByOpen)).toBe(1)
+    expect(allowedByOpen.channel.sends).toHaveLength(1)
+    await allowedByOpen.runtime.stop()
+    harness = undefined
+
+    // …and blocked by the delivered open id refuses to send after classification.
+    const blockedByOpen = await start(
+      rowsSettings([allRow({ replyMode: 'auto' })], { reply: { blockedSenders: [openId] } }),
+    )
+    await deliver(blockedByOpen, dmMessage({ id: 'sf-block-open', sender }))
+    expect(classifyCalls(blockedByOpen)).toBe(1)
+    expect(blockedByOpen.channel.sends).toEqual([])
+    expect(onlyDecision(blockedByOpen)).toMatchObject({ status: 'deferred', reason: 'sender_blocked' })
+  })
+})

@@ -127,7 +127,7 @@ DSH 宿主进程不保证继承交互 shell 的 `PATH`。Windows 上 npm 全局�
 ### 4.5 全量流的识别与归一化（WS22，[D]）
 
 - **只用两条全量键的 payload 顶层 `type` 区分流**：`normalizeEvent` 对 `target.kind==='all'` 读取 raw 的 `type` 字段（固定字段，不是 `TYPE_FIELDS` 里的 `eventType`/`msgtype` 等别名）；值等于 `ALL_EVENT_KEYS.group` 即全量群流，等于 `ALL_EVENT_KEYS.dm` 即全量单聊流。`NormalizeContext.stream?: 'group'|'dm'` 由 supervisor 仅对 `all` 子进程传入（来自 `spec.messageKind`），作为 raw `type` 缺失时的回退。raw 与 context 都有且不一致 → `malformed/stream-mismatch`；两者都没有可识别的流 → `malformed/unknown-stream`。非 `all` 目标不解读 raw `type`，完全沿用旧路径。
-- **具体 `deliveryKind`**：`all` 目标先由流得到 `group` 或 `dm`，之后的 `conversationType`（声明值优先，否则 `dm`→`direct`、`group`→`group`）、`conversationId`（声明字段优先，direct 可回退到 sender、group 缺失仍 malformed）、`addressed`（`dm` 恒 true；群只看正文 `@<ownerNick>`/`@我`，`ownerNick` 缺失恒 false）、媒体/空文/广播/撤回等跳过顺序、`threadKey`（`dm:<sender>` / `group:<cid>`）与输出的 `kind` 都用 `deliveryKind`。输出的 `targetId` 仍是 `target.id`（`@all`）；`sender` 字段规则不变（staff id 缺失时回退 `sender_open_dingtalk_id`，并保留 `openDingTalkId`）。没有 `conversationType`/staff id/标题本身**不是** malformed，由流种类补足。
+- **具体 `deliveryKind`**：`all` 目标先由流得到 `group` 或 `dm`，之后的 `conversationType`（声明值优先，否则 `dm`→`direct`、`group`→`group`）、`conversationId`（声明字段优先，direct 可回退到 sender、group 缺失仍 malformed）、`addressed`（`dm` 恒 true；群只看正文 `@<ownerNick>`/`@我`，`ownerNick` 缺失恒 false）、媒体/空文/广播/撤回等跳过顺序都以 `deliveryKind` 作为未声明时的默认；输出的 `kind` 始终是具体的 `deliveryKind`（`group` 或 `dm`）。**`threadKey` 与原规则一致地按最终 `conversationType` 推导，而不是直接按 `deliveryKind`**：`conversationType==='direct'` → `dm:<sender>`，否则 `group:<conversationId>`；若 payload 声明了 `conversationType` 则以声明值为准（不被 `deliveryKind` 覆盖；真实全量事件没有该字段时最终类型就是流种类）。输出的 `targetId` 仍是 `target.id`（`@all`）；`sender` 字段规则不变（staff id 缺失时回退 `sender_open_dingtalk_id`，并保留 `openDingTalkId`）。没有 `conversationType`/staff id/标题本身**不是** malformed，由流种类补足。
 - **自聊例外不扩到 `all`**：`selfConversation` 仍只认 `target.kind==='dm' && target.id===ownerUserId`；`all` 行下主人自己账号发出的群或单聊消息都按 `self` 过滤，需要自聊请显式加自聊 `dm` 行。
 - **不拿 label 当标题**：普通目标的 `title = rawTitle ?? target.label` 不变；`all` 只输出 raw 真正提供的标题（缺失即不输出），核心 `newThread` 对无标题全量群回退通用占位 `@全部`、单聊回退对端昵称。全量 payload 其它类型（撤回/系统/媒体等）继续走既有跳过顺序。
 
@@ -197,6 +197,12 @@ DSH 宿主进程不保证继承交互 shell 的 `PATH`。Windows 上 npm 全局�
 - 白名单结构字段的值：`eventType` `msgtype` `msgType` `conversationType` `createAt` `createTime` `timestamp` `title` `conversationTitle`，每个截断 120 字符并先 `redact`。
 
 消息正文、发送者、msgId、conversationId 永不出现在摘要里。
+
+### 4.6 全量流的本地自消息过滤前提（WS22，[D]，未活体验证）
+
+- `normalizeEvent` 的本地 self 判定是：`selfById`（`context.ownerUserId` 非空且等于事件 `senderUserId` 或 `senderOpenId`，即事件 `sender_staff_id` 或 `sender_open_dingtalk_id`）或 `selfByNick`（`context.ownerNick` 去空白后与事件 `sender` 昵称**严格相等**）任一为真 → `{skip:'self', detail:'sender-is-owner'}`；唯一例外是显式自聊 `dm` 行（`target.kind==='dm' && target.id===ownerUserId`）。**WS22 的 `all` 流不继承自聊放行**，全量单聊即使本地判定对端就是主人也仍按 self 过滤；而 `selfConversation` 只对裸 `dm` 目标生效，`open:` 目标不享受例外。
+- **id 命名空间前提**：`ownerUserId` 来自 `probeAuth()` 对 `user_id`/`staff_id`/open id 等别名取首个可用值；全量事件按 flatten schema 只有 `sender_open_dingtalk_id` 与 `sender` 昵称（没有 staff id）。如果真实 auth 返回的是 staff id 而事件里是另一个 open id，`selfById` **不命中**，此时只有 `ownerNick` 与事件 `sender` 昵称严格相等才靠 `selfByNick` 被过滤；昵称缺失/不同/改名就不过滤。合成回归固定该边界：`ownerUserId='u-owner-staff'`、事件 `sender_open_dingtalk_id='od-owner-open'` 且无 `ownerNick` 时消息**进入归一化结果**；同一事件带匹配 `ownerNick` 时返回 `skip:'self'`；等值 id（`ownerUserId` 等于事件 id 或 open id）仍按 `selfById` 过滤。测试只证明本地判定逻辑，不证明真实账号上两信号必然匹配。
+- dws skill 文档称当前用户自发消息会做 self-loop 过滤，但**本插件未真机验证该上游保证**，仍保留本地 self 过滤作为第二道，不把它当作已证实的兜底。启用 `all` 前须用真实账号核对 `dws auth status --format json`（或等价命令）的 `userId`/`user_name` 等字段与全量事件 `sender_open_dingtalk_id`/`sender` 的对应关系，并实际确认主人自己的群/单聊消息被过滤；未验证前不得宣称“全量流保证过滤主人自己的消息”。
 
 ## 5. 发送 **[H]** + **[F]**
 
@@ -358,6 +364,7 @@ dws contact user search --query <姓名> --format json
 17. **旧版 `dws` 对 `--body-stdin` 的支持（WS21）**：历史 v1.0.66 只证明 help 与单行 T2，**是否支持 `--body-stdin` 未知**；v1.0.71/v1.0.72 的 help 与 dry-run 不能外推到其它版本。`dws` help 声明 stdin 正文 ≤256 KiB 仅是 help 证据，测试正文范围不构成服务端承诺。
 18. **非 Windows 平台（WS21）**：macOS/Linux 未运行；新的发送形状在 POSIX 上未验证。Windows 上 `.exe` 直启与 `.cmd` 包装均走同一 stdin 形状，但真实发送只在 dry-run 层面验证。
 19. **全量事件流（WS22，[D] 仅离线协议证据）**：`user_im_message_receive_group_all` 与 `user_im_message_receive_o2o_all` 只在本机 dws 1.0.71 的 `event list --category im`（存在、enabled、`rule_type=all`、无 required params）、`event schema --flatten`（两键字段集合相同，顶层 `type`、`conversation_id`、`sender_open_dingtalk_id`、`sender`、`content`、`message_id` 等；无 `sender_staff_id`/`conversationType`/标题）与各自单键 `--dry-run` 中核对过。**真实账号订阅注册、两条并发订阅的权限、真实群/单聊消息的收发、停止与 `--ttl` 断线回放、事件在真实账号上的具体字段形状与是否带媒体/撤回/系统类型、`@all` 单聊是否只带 open id、真实热路径下的排序/重复投递**都未活体验证；测试只证明 fake dws 与本地逻辑。parser 对未观察到的字段形态保持原有别名容忍与 fail-closed malformed。
+20. **全量模式的发送者身份、名单与自消息过滤未活体验证（WS22）**：① 真实全量事件的发送者身份字段（`sender_open_dingtalk_id` 是否总有、是否也带 staff id 或其它别名、`sender` 昵称）与归一化后的 `senderId` 实际值未核对；② `dws auth status --format json`（或当前版等价命令）返回的 `userId`/`staff_id`/`user_name` 等别名是否区分 owner 的通讯录 userId 与 open id、与事件字段如何对应未核对；③ 名单配置可用形态未验证——`reply.blockedSenders`/`allowedSenders` 仅按通道交付的 `senderId` 去空白全等匹配，事件只有 open id 时 `senderId` 即该 open id，按通讯录 userId 填的条目不命中（屏蔽不会生效，允许名单 fail-closed 拒绝）；设置页只是手填原始字符串的列表，若要给全量流配名单需填事件交付的 open id，但无发现/映射 UI，真实事件中该形态是否可用未验证；④ 本地 self 过滤依赖 `ownerUserId` 等值或 `ownerNick` 与事件昵称严格相等的兜底（见 §4.6），真实 auth 返回 staff id 而事件只带 open id 时仅剩昵称兜底，未实测前不能宣称“全量流保证过滤主人自己的消息”；dws skill 文档称上游会做 self-loop 过滤，本插件未真机验证该上游保证，仍保留本地过滤作第二道。以上须在真实账号测试环境逐项验证并记录后才可改写成已验证。
 
 ## 相关文档
 

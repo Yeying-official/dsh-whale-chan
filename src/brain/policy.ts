@@ -209,8 +209,11 @@ export function findTargetRow(settings: Settings, lookup: TargetLookup): TargetR
   // A concrete dm message.
   if (allActive || fromAll || lookup.targetId === ALL_TARGET_ID) {
     // a. The thread was created by an explicit dm row: keep that binding.
-    const bound = rows.find((row) => row.id === lookup.targetId)
-    if (bound !== undefined && bound.kind === 'dm') return bound
+    // The lookup is restricted to dm rows: an earlier non-dm row that happens
+    // to share the id (for example an at-me marker row with id === targetId)
+    // must not mask the dm row this thread is bound to.
+    const bound = rows.find((row) => row.id === lookup.targetId && row.kind === 'dm')
+    if (bound !== undefined) return bound
     // b. First explicit dm row in settings order whose id proves this peer.
     const peer = lookup.threadKey.startsWith('dm:') ? lookup.threadKey.slice('dm:'.length).trim() : ''
     const identities = new Set(

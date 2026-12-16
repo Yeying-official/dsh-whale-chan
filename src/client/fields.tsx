@@ -501,11 +501,18 @@ export function RowsField({ rows, onChange, disabled, rowErrors = {}, health }: 
                       disabled={disabled}
                       onChange={(event) => update(index, kindPatch(row, event.target.value as TargetKind))}
                     >
-                      {TARGET_KINDS.map((kind) => (
-                        <option key={kind} value={kind}>
-                          {t(`targets.kind.${kind}` as 'targets.kind.group')}
-                        </option>
-                      ))}
+                      {TARGET_KINDS.map((kind) => {
+                        // Singleton draft guard: while any row is `all`, the
+                        // other rows cannot pick it from the dropdown; the
+                        // existing all row keeps its own option enabled so it
+                        // can still switch away.
+                        const allOptionTaken = kind === 'all' && hasAll && row.kind !== 'all'
+                        return (
+                          <option key={kind} value={kind} disabled={allOptionTaken}>
+                            {t(`targets.kind.${kind}` as 'targets.kind.group')}
+                          </option>
+                        )
+                      })}
                     </select>
                   </td>
                   <td>

@@ -859,4 +859,68 @@ describe('WS22 all-conversations target rows', () => {
       screen.queryByRole('button', { name: zh['targets.archive.openAria'].replace('{label}', '全部会话') }),
     ).toBeNull()
   })
+
+  it('N-4: keeps the all option disabled on other rows while an all row exists, and unlocks it after that row switches away', async () => {
+    const user = userEvent.setup()
+    const view = renderTargets(
+      handler({
+        targets: targetsFixture([
+          targetFixture({ kind: 'group', id: 'group-1', label: '项目群' }),
+          targetFixture({ kind: 'all', id: '@all', label: '全部会话', replyMode: 'review' }),
+        ]),
+      }),
+    )
+    // The targets page builds its draft from the GET targets projection; wait
+    // until the all row (reserved @all id) is rendered before checking options.
+    await screen.findByDisplayValue('@all')
+    const optionAll = (index: number) =>
+      [...(byLabel(zh['settings.rows.kind'], index) as HTMLSelectElement).options].find(
+        (option) => option.value === 'all',
+      )!
+    const addAllButton = () => screen.getByRole('button', { name: zh['settings.rows.addAll'] }) as HTMLButtonElement
+
+    // Row 1 is a plain group row and may not pick `all` while row 2 already is all:
+    // the option is disabled, so the dropdown cannot create a second all row.
+    expect((byLabel(zh['settings.rows.kind'], 1) as HTMLSelectElement).value).toBe('group')
+    expect(optionAll(1).disabled).toBe(true)
+    // The existing all row keeps its own option enabled and can switch away.
+    expect((byLabel(zh['settings.rows.kind'], 2) as HTMLSelectElement).value).toBe('all')
+    expect(optionAll(2).disabled).toBe(false)
+    expect(addAllButton().disabled).toBe(true)
+
+    await user.selectOptions(byLabel(zh['settings.rows.kind'], 2), 'group')
+    // Switching the all row away clears its reserved id and removes the singleton…
+    expect((byLabel(zh['settings.rows.id'], 2) as HTMLInputElement).value).toBe('')
+    // The converted row is now a normal editable group row; give it a real id.
+    await user.type(byLabel(zh['settings.rows.id'], 2), 'group-2')
+    // …so the all option becomes selectable on the other rows and the add button is enabled again.
+    expect(optionAll(1).disabled).toBe(false)
+    expect(addAllButton().disabled).toBe(false)
+
+    // Selecting all on row 1 now works and yields exactly one all row (it also disables row 2's all option).
+    await user.selectOptions(byLabel(zh['settings.rows.kind'], 1), 'all')
+    expect((byLabel(zh['settings.rows.kind'], 1) as HTMLSelectElement).value).toBe('all')
+    expect((byLabel(zh['settings.rows.id'], 1) as HTMLInputElement).value).toBe('@all')
+    expect(optionAll(2).disabled).toBe(true)
+    expect(optionAll(1).disabled).toBe(false)
+    expect(addAllButton().disabled).toBe(true)
+
+    // Deleting the all row re-enables the add button; adding again is still a single all row.
+    await user.click(screen.getAllByRole('button', { name: zh['settings.rows.remove'] })[0]!)
+    expect(addAllButton().disabled).toBe(false)
+    await user.click(addAllButton())
+    // Rows are now [group (old all row), all (freshly added)]: one all row, its option stays usable.
+    expect((byLabel(zh['settings.rows.kind'], 1) as HTMLSelectElement).value).toBe('group')
+    expect(optionAll(1).disabled).toBe(true)
+    expect((byLabel(zh['settings.rows.kind'], 2) as HTMLSelectElement).value).toBe('all')
+    expect(optionAll(2).disabled).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: zh['targets.save'] }))
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/targets')).toHaveLength(1))
+    const body = requestBodies(view.fetchMock, 'PUT', 'settings/targets')[0] as {
+      value: { rows: readonly Record<string, unknown>[] }
+    }
+    expect(body.value.rows.map((item) => item['kind'])).toEqual(['group', 'all'])
+    expect(body.value.rows.filter((item) => item['kind'] === 'all')).toHaveLength(1)
+  })
 })

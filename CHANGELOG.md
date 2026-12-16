@@ -7,6 +7,8 @@
 **新增「全部会话」监控目标（WS22）**。目标页可添加、开启、关闭与删除一个逻辑目标 `kind: 'all'`（固定 id `@all`、`rows` 中至多一条）；启用后不再只监控逐个配置的目标，而是订阅“所有有新增消息的会话”：当前个人授权账号收到的任意群聊与任意单聊都会进入既有入站、`message_id` 去重、分类、回复、任务、审批与工作区流水线。消息仍归一化为具体的 `group`/`dm`（`targetId='@all'` 只作来源标记），工作区仍**按会话**惰性创建：同会话的消息、回复器、任务、HTTP 批准与任务成果共享同一目录，不同会话路径不同。关闭或删除只停止两条订阅，不删除历史消息、会话、任务、审批、草稿、工作区目录或 DSH 注册表。默认沿用目标策略：新行 `replyMode='review'`、`mentionOnly=true`、`approvalMode='manual'`；无启用 `at-me`/显式群行时群 @ 与单聊先生成待人工处理的草稿、任务等人批准；启用的 `at-me` 行覆盖群 @，禁用的不覆盖而回落显式群行 → `all` 行。
 
 > **交付状态**：仅在分支 `feat/ws22-all-conversations`（worktree `dsh-b90ea7bd-a7df`，基线 `main` `5ad6e66` + 设计提交 `ea8e08e`/`88b9162`）完成实现与验证，待 lead 独立测试/审核/合并；**未合并 `main`、未创建/推送 tag、未发布 npm、未创建 GitHub Release**。
+>
+> **独立审核修复（2026-12-16 第二轮）**：lead 收到 ws22-reviewer 独立审核报告（无 blocker；独立复跑门禁通过）后新增修复提交 `fix(ws22): address independent review findings`（**新 commit，不 amend 既有提交**）：N-3 全量上下文 DM creator 绑定只认 `kind==='dm'` 的行，修复被同 id 的非 dm 行遮蔽；N-4 已有 `all` 行时其它行 kind 下拉的 `all` 选项禁用（现有 `all` 行自身仍可切走，切走/删除后恢复），补全前端单例 guard；SF-1 发送者名单命名空间边界与 SF-2 本地自消息过滤身份前提按 lead 方案**只如实写入文档并加现状回归测试，不改闸门/self 判定语义**；N-1/N-2/N-5 修正设计 §5.3/009 `threadKey` 表述、013 malformed 表述与 README 发现 API 表述。最终计数：**1317 passed + 3 skipped / 76 files（75 passed + 1 skipped）**、聚焦 16 spec **421 passed**（详见 [WS22 测试报告](docs/test-reports/WS22.md) §6）。仍未做任何真实钉钉账号或 DSH 桌面端活体验收。
 
 ### Added
 
@@ -25,7 +27,9 @@
 
 ### Security
 
-- 全量模式扩大的是“可被看到的会话集合”，不扩大发送/执行权限：仍保留个人授权账号的 self 过滤（全量流不继承自聊 `dm` 例外）、`@所有人` 广播默认丢弃、发送者名单（按 userId 精确匹配）、群 @ 要求、限流、防环、AI 角标、`unknown` 不重发与审批门；任务新行默认 `manual`。
+- 全量模式扩大的是“可被看到的会话集合”，不扩大发送/执行权限：本地 self 过滤仍存在且全量流不继承自聊 `dm` 例外、`@所有人` 广播默认丢弃、发送者名单、群 @ 要求、限流、防环、AI 角标、`unknown` 不重发与审批门继续生效；任务新行默认 `manual`。**但不能据此宣称“全量流保证过滤主人自己的消息”或“发送者名单按 userId 在全量流同样生效”，两项都有命名空间前提（见下两条 Known limitations 与 [002 授权](docs/002-authorization.md) §11.5/§11.6）。**
+- **发送者名单只按通道交付的 `senderId` 精确匹配（SF-1，已知限制，本 PR 不改匹配）**：`reply.blockedSenders`/`allowedSenders` 去首尾空白后全等比较（不按昵称），比较对象是归一化交付的 `senderId`：事件只有 `sender_open_dingtalk_id` 时它就是该 open id（全量群/单聊 flat 事件即如此，既有 flatten 群/单聊流无 staff id 时亦然）。因此按通讯录 `userId` 填写的条目**不会命中** open-id-only 的全量发送者：`blockedSenders` 不会屏蔽它（不判 `sender_blocked`），`allowedSenders` 仅含通讯录 userId 时则 fail-closed（`sender_not_allowed`，不放行）；只有条目也写成事件交付的 open id 才命中。设置页名单是纯字符串列表（「添加一条」手工输入，面板不做选人解析、不把 userId 转成 open id、无 open-id 发现/映射工具）；要为全量流配置名单需手工填通道交付的 open id，其真实字段稳定性与可用性未活体验证。策略矩阵与 Runtime 流水线回归测试固定了上述四条现状。启用前勿只依赖 `blockedSenders` 屏蔽某个通讯录用户。
+- **本地自消息过滤依赖 `ownerUserId` 等值或 `ownerNick` 昵称兜底（SF-2，未活体验证）**：`selfById` 比较 `ownerUserId` 与事件 `senderId`/`sender_open_dingtalk_id`，`selfByNick` 比较 `ownerNick` 与事件 `sender` 昵称（去空白后严格相等）；显式自聊 `dm` 例外只适用于 `target.kind==='dm' && target.id===ownerUserId`，全量流不继承。`ownerUserId` 来自 `probeAuth()` 的 `user_id`/`staff_id`/open id 等别名首个可用值，而全量事件只有 `sender_open_dingtalk_id` 与 `sender` 昵称：若真实 auth 返回 staff id 而事件是另一个 open id，按 id 不命中，仅剩昵称兜底（昵称缺失/不同/改名就不过滤）。dws skill 文档称当前用户自发消息会做 self-loop 过滤，但本插件未真机验证该上游保证，仍保留本地 self 过滤作为第二道。**启用前必须用真实账号核对 auth status 的 userId/user_name 与全量事件 sender_open_dingtalk_id/sender 的对应关系并实测主人自己的消息被过滤；未验证前不要把“全量流保证过滤自己消息”当已证实。** 合成测试只固定：staff owner id + 不同 open id 且无 `ownerNick` 时进入归一化结果；带匹配 `ownerNick` 时 `skip:'self'`；等值 id 仍按 `selfById` 过滤。
 - 两条全量订阅 argv 不含目标 id/`@all`/label，只含固定事件键、flatten、ndjson、TTL 与可选 profile；新增策略字段 `sourceTargetId`/`senderOpenDingTalkId` 不进入任何提示词/模板变量/审计/日志（测试断言分类请求不包含它们）；健康 `lastError` 继续脱敏、单行、截断并按流前缀拼接去重（上限 480 字符）。
 - 未调用联系人/群搜索去补标题/姓名、未引入内部接口或身份猜测；不把 `all` 行备注当作任何会话名或标题。
 
@@ -37,11 +41,13 @@
 
 ### Verification（自动化与 fake `dws`，事实性记录）
 
-- 环境：Windows 开发机，Node `v24.15.0`，pnpm `11.4.0`。基线未改动时 `pnpm test` 为 **74 passed + 1 skipped（75 files）/ 1219 passed + 3 skipped**；WS22 后为 **75 passed + 1 skipped（76 files）/ 1311 passed + 3 skipped**（新增 92 条；新文件 `tests/pipeline-all-conversations.spec.ts` 18 条）。`pnpm typecheck` 通过；设计 §11.3 聚焦 16 spec **415 passed**；`pnpm build` 成功（CJS client / ESM index + `.d.ts`）；`pnpm pack:check` **16 artifacts, icon 711 bytes**；`pnpm format:check` 全绿；`pnpm docs:settings` 生成 64 字段后 `git diff --exit-code docs/011-settings-contract.md` 零差异。逐条命令实际输出、按 spec 计数与测试缺口见 [WS22 测试报告](docs/test-reports/WS22.md)。
+- 环境：Windows 开发机，Node `v24.15.0`，pnpm `11.4.0`。基线未改动时 `pnpm test` 为 **74 passed + 1 skipped（75 files）/ 1219 passed + 3 skipped**；WS22 首轮实现后为 1311 passed + 3 skipped（新增 92 条）；**独立审核修复后最终为 75 passed + 1 skipped（76 files）/ 1317 passed + 3 skipped（1320）**（较 v0.10.1 基线共新增 98 条；新文件 `tests/pipeline-all-conversations.spec.ts` 19 条）。`pnpm typecheck` 通过；设计 §11.3 聚焦 16 spec **421 passed**；`pnpm build` 成功（CJS client / ESM index + `.d.ts`）；`pnpm pack:check` **16 artifacts, icon 711 bytes**；`pnpm format:check` 全绿；`pnpm docs:settings` 生成 64 字段后 `git diff --exit-code docs/011-settings-contract.md` 零差异。逐条命令实际输出、按 spec 计数与测试缺口见 [WS22 测试报告](docs/test-reports/WS22.md)。
 - **未验证（不得写成已验证）**：① 真实钉钉账号的两条全量流订阅注册、并发订阅的权限/限流、真实群/单聊消息收发、事件真实字段形状、停止、`--ttl` 断线回放与真实发送/任务执行均未活体验证；两个全量事件键只有本机 `dws 1.0.71` 的离线 `event list --category im`（存在、enabled、`rule_type=all`、无 required params）、`event schema --flatten`（字段集相同；顶层 `type` 区分流；无 `sender_staff_id`/`conversationType`/标题）与各自单键 `--dry-run` 证据（[D] 级，见 [009 DWS 协议](docs/009-dws-protocol.md) §2/§3/§4.5/§9 第 19 条），`1.0.66`/`1.0.72` 未核对；② 未在运行中的 DSH 桌面端装载/重载本分支 bundle，也未在真实界面点击新增目标行；③ 自动化证据仅证明 fake `dws` 与本地逻辑。macOS/Linux 仍未验证。
 
 ### Known limitations（0.11.0 / WS22）
 
+- **发送者名单的命名空间边界（SF-1）**：名单只按通道交付的 `senderId` 精确匹配（去空白全等）；事件只有 `sender_open_dingtalk_id` 时 `senderId` 就是该 open id。按通讯录 `userId` 填写的条目不会命中这类发送者：`blockedSenders` 不会屏蔽它（不判 `sender_blocked`），`allowedSenders` 仅含通讯录 userId 时 fail-closed（`sender_not_allowed`，不放行）；只有写成事件交付的 open id 的条目才命中。设置页的名单是手工填写的原始字符串列表（「添加一条」，无联系人选择器/无 open-id 映射或发现 UI）；要为全量流配置名单需填该 open id，但其真实字段稳定性与可用性须活体验证。本 PR 未改 `gateReply` 匹配语义，只补测试与文档；未验证前勿只依赖 `blockedSenders` 屏蔽某个通讯录用户。
+- **本地自消息过滤的身份前提（SF-2）**：`ownerUserId` 与事件 `senderId`/`sender_open_dingtalk_id` 等值，或 `ownerNick` 与事件 `sender` 昵称严格相等，才会判 `self`；若真实 `auth status` 返回 staff id 而全量事件只有另一个 open id，则 id 不命中、只能靠昵称兜底（昵称缺失/不同/改名就不过滤）。dws skill 文档称上游会做 self-loop 过滤，但本插件未真机验证该保证，仍保留本地过滤作第二道。启用前必须实测真实 auth 字段与全量事件 `sender_open_dingtalk_id`/`sender` 的对应关系并确认主人自己的消息被过滤；未验证前不能宣称“全量流保证过滤主人自己的消息”。
 - **显式裸 `userId` dm 行的残余限制**：全量单聊事件只带发送者 open id、无 staff id；若显式覆盖行写裸 `userId` 而该会话首条消息只经全量单聊流先到，无法证明就是那一行，按未配置会话回落 `all` 行默认策略（`review` 草稿）。显式流先到时线程绑定该行仍走它；写 `open:<openDingTalkId>` 可在全量流先到时精确命中。第一版不引入别名映射、不改发现存储、不猜身份。
 - **单字段 `replyMode` 默认 `review`**：没有启用 `at-me`/显式群行覆盖时，群 @ 与单聊都生成待人工处理的草稿、不自动发送；需要自动回复请把 `all` 行显式改 `auto` 或保留启用的 `at-me` 行。`review` 草稿仍没有面板发送入口（既有 v1 限制）。
 - **早停范围有限**：只对治理行为启用 `all` 的未 @ 群消息省分类模型调用；显式群行（含禁用/`off`）、`all` 行禁用或 `mentionOnly=false` 且全局关闭时未 @ 群消息仍可能进入分类并产生待批准任务（默认 `manual` 不自动执行，但可能消耗模型调用）。

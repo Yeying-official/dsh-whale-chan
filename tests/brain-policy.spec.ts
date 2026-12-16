@@ -1032,3 +1032,106 @@ describe('WS22 earlyGateForGroup: only an enabled governed all row stops a group
     ).toBeUndefined()
   })
 })
+
+describe('独立审核修复回归（N-3 绑定 / SF-1 名单命名空间）', () => {
+  it('N-3: a full-context dm thread binds to its dm row even when an earlier non-dm row shares the id; the legacy path is unchanged', () => {
+    const shadow = makeTarget({
+      kind: 'at-me',
+      id: 'shared-row-id',
+      mentionOnly: true,
+      enabled: true,
+      replyMode: 'auto',
+      approvalMode: 'auto-approve',
+    })
+    const bound = peerRow('shared-row-id', {
+      enabled: true,
+      replyMode: 'auto',
+      approvalMode: 'auto-reject',
+    })
+    const settings = withRows([allRow({ replyMode: 'review', approvalMode: 'manual' }), shadow, bound])
+    const lookup = dmLookup({
+      targetId: 'shared-row-id',
+      threadKey: 'dm:od-peer',
+      sender: { userId: 'od-peer', openDingTalkId: 'od-peer' },
+    })
+    // Before the fix, rows.find(id === targetId) hit the earlier at-me row and
+    // the code fell through to identity matching / the all row. The bound dm
+    // row must win inside the full-context dm branch.
+    expect(findTargetRow(settings, lookup)).toMatchObject({ kind: 'dm', id: 'shared-row-id' })
+    expect(findTargetRow(settings, lookup)?.approvalMode).toBe('auto-reject')
+    expect(approvalModeFor(settings, lookup)).toBe('auto-reject')
+    // The reply gate reads the same row: its auto mode allows the addressed dm,
+    // even though the all row defaults to review.
+    expect(
+      gateReply(
+        makeGateInput({
+          settings,
+          thread: { key: 'dm:od-peer', targetId: 'shared-row-id', kind: 'dm' },
+          message: {
+            kind: 'dm',
+            conversationType: 'direct',
+            addressed: true,
+            sourceTargetId: '@all',
+            senderId: 'od-peer',
+          },
+        }),
+      ),
+    ).toEqual({ act: true, mode: 'auto', reason: 'allowed' })
+
+    // Old path: without a full-context all row the legacy rows.find(id === targetId)
+    // still returns the first row with that id (here the non-dm shadow row).
+    const legacyLookup: TargetLookup = { messageKind: 'dm', threadKey: 'dm:od-peer', targetId: 'shared-row-id' }
+    expect(findTargetRow(withRows([shadow, bound]), legacyLookup)).toMatchObject({
+      id: 'shared-row-id',
+      kind: 'at-me',
+    })
+    // A disabled all row likewise does not enter the full-context dm branch.
+    const disabledAll = withRows([allRow({ enabled: false }), shadow, bound])
+    expect(findTargetRow(disabledAll, legacyLookup)).toMatchObject({ id: 'shared-row-id', kind: 'at-me' })
+  })
+
+  it('SF-1: sender lists match only the channel-delivered senderId, so open-id-only all events miss staff-userId entries', () => {
+    const staff = 'u-staff-1'
+    const open = 'od-open-1'
+    const allAuto = allRow({ replyMode: 'auto', approvalMode: 'manual' })
+    const cases = [
+      {
+        kind: 'dm' as const,
+        message: {
+          kind: 'dm' as const,
+          conversationType: 'direct' as const,
+          addressed: true,
+          senderId: open,
+          sourceTargetId: '@all',
+        },
+        thread: { key: `dm:${open}`, targetId: '@all', kind: 'dm' as const },
+      },
+      {
+        kind: 'group' as const,
+        message: {
+          kind: 'group' as const,
+          conversationType: 'group' as const,
+          addressed: true,
+          senderId: open,
+          sourceTargetId: '@all',
+          text: '@鲸鱼酱 看看',
+        },
+        thread: { key: 'group:cid-1', targetId: '@all', kind: 'group' as const },
+      },
+    ]
+    for (const item of cases) {
+      const run = (reply: Record<string, unknown>) =>
+        gateReply(
+          makeGateInput({ settings: withRows([allAuto], { reply }), message: item.message, thread: item.thread }),
+        )
+      // A staff-userId entry does not match the open-id senderId: blockedSenders
+      // does NOT block this sender (documented boundary, gate matching unchanged).
+      expect(run({ blockedSenders: [staff] }), item.kind).toEqual({ act: true, mode: 'auto', reason: 'allowed' })
+      // allowedSenders with only a staff id fails closed and refuses the reply.
+      expect(run({ allowedSenders: [staff] }), item.kind).toEqual({ act: false, reason: 'sender_not_allowed' })
+      // Entries written with the delivered open id do match by trimmed exact equality.
+      expect(run({ blockedSenders: [` ${open} `] }), item.kind).toEqual({ act: false, reason: 'sender_blocked' })
+      expect(run({ allowedSenders: [open] }), item.kind).toEqual({ act: true, mode: 'auto', reason: 'allowed' })
+    }
+  })
+})

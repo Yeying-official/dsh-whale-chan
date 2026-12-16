@@ -29,8 +29,8 @@
 | 3    | 目标不在 `targets.rows` 中                                                  | `off`    | `target_missing`     |
 | 4    | 目标 `enabled = false`                                                      | `off`    | `target_disabled`    |
 | 5    | 目标 `replyMode = 'off'`                                                    | `off`    | `target_off`         |
-| 6    | 发送者 userId 在 `reply.blockedSenders`                                     | `off`    | `sender_blocked`     |
-| 7    | `allowedSenders` 非空且发送者 userId 不在其中                               | `off`    | `sender_not_allowed` |
+| 6    | 通道交付的 `senderId` 在 `reply.blockedSenders`（去空白全等；见 §6、§11.5） | `off`    | `sender_blocked`     |
+| 7    | `allowedSenders` 非空且通道交付的 `senderId` 不在其中（见 §6、§11.5）       | `off`    | `sender_not_allowed` |
 | 8    | 群聊、且（目标 `mentionOnly` **或** `requireMentionInGroups`）、且未 @ 助理 | `off`    | `not_addressed`      |
 | 9    | `ignoreBroadcast` 且消息是广播                                              | `off`    | `broadcast`          |
 | 10   | 连续 AI 回复达到 3 条                                                       | `off`    | `loop_guard`         |
@@ -107,10 +107,12 @@
   （`010` §2.2/§9：只允许测试群与显式配置的目标）。
 - `reply.blockedSenders` 优先于允许名单。
 - `reply.allowedSenders` 非空时，只有名单内的人能触发回复；空表示“不限”。
-- **两张名单都只存并只比较 userId**：匹配方式是去掉首尾空白后的**全等**，大小写敏感。
+- **两张名单只比较通道交付的 `senderId`**：匹配方式是去掉首尾空白后的**全等**，大小写敏感。
   昵称不参与授权——任何人都能把昵称改成名单里某个人的名字，所以按昵称匹配等于允许冒充。
-- 面板负责把“选人”解析成 userId 再保存；名字只用于展示。名单里误存的昵称不会匹配任何人
-  （既不会放行，也不会拦截）。
+  普通事件带发送者 staff id 时 `senderId` 是它；但**事件只有 `sender_open_dingtalk_id` 时（全量群/单聊 flat 事件，以及既有 flatten 群/单聊流无 staff id 的情形），`senderId` 就是该 open id**。
+  - 因而按通讯录 `userId` 填写的条目不会命中 open-id-only 的发送者：`blockedSenders` 不会屏蔽这类发送者（不判 `sender_blocked`），`allowedSenders` 仅含通讯录 userId 时则 fail-closed（判 `sender_not_allowed`，不放行）。这不是本 PR 新引入的匹配规则，但 WS22 把所有会话纳入 open-id-only 全量流后影响面更大，必须让配置者知道（§11.5）。
+  - 要为全量流配置名单，需要填写通道交付的 open id（`sender_open_dingtalk_id`）；面板的名单只是纯字符串列表（「添加一条」手工输入，不做选人/通讯录解析，也不把 userId 转成 open id，目前没有 open-id 发现或映射工具）。真实全量事件 senderId 字段形状、`auth status` 是否区分 owner userId 与 open id、以及手工填 open id 在真实账号的可用性均须活体验证（§11.5）。
+  - 名单里误存的昵称不会匹配任何人（既不会放行，也不会拦截）。
 - 群聊默认必须 @（`requireMentionInGroups`）；`at-me` 目标由通道保证 `addressed`。
 - **目标行「仅 @」（`mentionOnly`）从 WS15 起真正生效**，与全局 `reply.requireMentionInGroups` 是**或**关系：`target.mentionOnly || settings.reply.requireMentionInGroups` 任一为真，群消息就必须 `addressed`，否则第 8 条判 `not_addressed`。两个开关都只能收紧、不能放宽对方——关掉全局开关不会让某个 `mentionOnly=true` 的群开始回全部消息。
 - `at-me` 与 `dm` 恒视为已定向，`mentionOnly` 对它们无效：`at-me` 订阅本身就只投 @ 消息，单聊没有“群里@”的概念。面板对 `at-me`/`dm` 行禁用该开关并给出提示，避免留下“开关存在但不生效”的误解；WS22 起 `all` 行的 `mentionOnly` 同样可编辑，它只约束全量群聊流（单聊在任何目标下都没有“群里@”的概念，恒视为已定向）。
@@ -245,6 +247,7 @@
 ### 11.3 回复闸门、任务审批与早停同源
 
 - `gateReply` 用 `findTargetRow(settings, targetLookupOf(message, thread))` 选治理行，随后仍按 §2 的顺序判定：监测关闭/暂停 → 行缺失/禁用/`off` → 发送者名单 → 群 @ 要求（`target.mentionOnly || reply.requireMentionInGroups`；只有 `conversationType==='group'` 才要求 `addressed`）→ 广播 → 防环 → 静默/限速/`autoReply` → 行的 `review`。`all` 行不新增特例；`replyMode='auto'` 的 `all` 行对匹配它的 @ 群消息与单聊都自动回复，`review` 都落草稿，`off` 都拒。
+- 回复闸门第 6–7 条的发送者名单只按通道交付的 `senderId` 精确匹配（不是跨命名空间按通讯录 userId）：仅含通讯录 userId 的 `blockedSenders` 不会屏蔽 open-id-only 的发送者，`allowedSenders` 则会 fail-closed；详见 §11.5。
 - `approvalModeFor(settings, lookup)` 是 `findTargetRow(...)?.approvalMode ?? 'manual'`，在任务**捕获时**解析并写进 `decide` payload；治理行是谁，任务就按谁的模式裁决（`all` 默认 `manual`；启用的 `at-me` 行在 @ 群消息上覆盖时，回复与任务裁决一起改用它；禁用的 `at-me` 行不改变任务裁决）。
 - **分类前早停 `earlyGateForGroup(settings, lookup)`**（`effects-chat` 在调用模型之前、消息已落库之后调用）：只有同时满足① `messageKind==='group'`；② `addressed===false`；③ 由同一个 `findTargetRow` 得到的治理行是 **`kind='all'` 且 `enabled===true`**；④ `(governed.mentionOnly || settings.reply.requireMentionInGroups)` 为真——才返回 `'not_addressed'`，effect 执行 `defer(decisionId, 'not_addressed')`，**零分类模型调用、无任务、无草稿**；消息、线程与 `deferred` 决策仍已持久化。它不按 `message.targetId` 判断来源，也不检查 `replyMode`/`approvalMode`/发送者名单。
 - 治理行是显式 `group` 行（含禁用行）、`all` 行被禁用或已删除、群 @ 消息、单聊或普通 `at-me` 事件时**都不早停**，继续走既有分类→捕获/闸门流程：禁用/`off` 由 `gateReply` 报 `target_disabled`/`target_off`，任务仍可被捕获并按治理行的 `approvalMode`（默认 `manual`）等待人工批准。分类仍可能产生消耗与待批准任务（尤其 `replyMode='off'` 的显式行、`all` 行禁用或 `mentionOnly=false` 且全局也关闭时），这是既有语义而非漏网。
@@ -269,6 +272,25 @@
 - **关闭/删除不删除历史**：停用或删除 `all` 行只停止两条订阅；已记录的消息、会话、任务、审批、草稿、工作区目录与 DSH 注册表都不回收。已排队 effect 仍按各自落地时的 payload 继续（治理行被禁用时后续 compose/approval 可得到 `target_disabled`）。
 - **不做开启时间水位（第一版）**：不新增持久字段，也不按 `receivedAt > enabledAt` 过滤。`dws --ttl` 仍取 `dws.eventTtlHours`（默认 24，范围 1–720）；关闭期间到重新开启前、仍在 TTL 窗口内且插件从未记录过的新消息，重开后可能被补收并处理（再受当前策略约束）。`message_id` 去重防止已记录消息重复生成 decision。首次或重新开启前先核对 `dryRun`、回复模式、审批模式与测试目标，避免把补收误当实时新消息。
 - **回退注意**：v0.10.1 及更早版本的 strict schema 不识别 `kind='all'`。回到旧版前先停用/移除 `all` 行；若带着 `all` 行回退，旧版会把整个 `targets` 块回读为默认 `rows=[]` 并记录 warning（库中原始行未被改写；不保存目标块的情况下重新升级可恢复；回退期间不要保存目标块）。
+
+### 11.5 发送者名单的命名空间边界（SF-1，已知限制；不改变匹配语义）
+
+- `gateReply` 的两张名单规则不变：`blockedSenders` 优先；`allowedSenders` 非空时只允许命中者；两者都是把条目去首尾空白后与消息的 `senderId` **全等**比较（大小写敏感，不按昵称）。`senderId` 来自 `toBrainMessage(message)` 的 `message.senderId`，即**通道归一化后交付的发送者标识**：事件有 staff id 时通常是它；但**事件只有 `sender_open_dingtalk_id`（没有 `sender_staff_id`）时，归一化把 open id 同时放进 `sender.userId` / `sender.openDingTalkId`**——WS22 的两条全量流按 flatten schema 就是这种形状（既有 flatten 群/单聊流无 staff id 时同样如此）。
+- 因此在全量流上：
+  - 名单里按通讯录 **`userId`（staff id）**填写、而事件发送者只有 **open id** 时，**`blockedSenders` 不会命中**（不会判 `sender_blocked`，是否回复继续由任何其它规则决定）；
+  - `allowedSenders` **仅含通讯录 userId** 时，open-id-only 发送者得到 **`sender_not_allowed`**（fail-closed，不放行）；
+  - 若把条目写成事件交付的那个 open id（去空白后全等），则 `blockedSenders` 可命中 `sender_blocked`，`allowedSenders` 可命中放行。自动化测试只在合成事件上固定了这四条（`tests/brain-policy.spec.ts` 的策略矩阵与 `tests/pipeline-all-conversations.spec.ts` 的真实 Runtime/SQLite/effects + 假通道回归），没有改动 `gateReply` 去跨命名空间匹配。
+- **怎么填、当前限制**：`reply.allowedSenders` / `reply.blockedSenders` 是 `settings.reply` 的字符串数组字段，设置页「回复」block 以通用字符串列表渲染（「添加一条」后手工输入原始条目，删除按行）；`src/client/fields.tsx` 没有联系人选择器或 open id 选择器，也不把通讯录 userId 解析成 open id，目前**没有**“从发现结果/target 行自动生成发送者名单”的 UI 路径。要给全量流配置名单，唯一可行形态是手工填事件/调试摘要或日志契约里交付的 `sender_open_dingtalk_id`（该字段在 dws 1.0.71 flatten schema 的 [D] 级离线证据中存在，真实事件值未活体验证）；真实字段是否稳定、该 open id 是否就是名单匹配可用形态、auth 是否区分 owner userId 与 open id 都需要活体验证，第一版不声称“按通讯录 userId 填名单即可在全量流生效”。
+- **建议**：在真实账号未核对前，把 `all` 行的默认 `replyMode='review'` 与 `approvalMode='manual'` 当作主要安全边界，不要仅依赖 `blockedSenders` 屏蔽某个通讯录用户（可能屏蔽不到 open-id-only 发送者）；若需要只允许特定人自动回复，先在小范围测试真实发送者 `senderId` 并验证 `allowedSenders` 命中后再开启。
+- **启用前活体验证清单（发送者身份与名单）**：① 抓取一条真实全量群/单聊事件的发送者字段：`sender_open_dingtalk_id` 是否总有、是否也带 staff id/其它别名，`sender` 昵称是什么，归一化后的 `senderId`/`senderOpenDingTalkId` 实际值；② 运行 `dws auth status --format json`（或当前版本的等价命令）确认返回的 `userId`/`staff_id`/`user_name` 等别名的值与类型，是否区分 owner 的 staff userId 与 open id；③ 在测试账号实测名单：分别用通讯录 userId 与事件交付的 open id 填 `blockedSenders`、`allowedSenders`，观察真实事件下 `sender_blocked`/`sender_not_allowed`/放行结果以及面板纯字符串保存是否生效；④ 这些真机结果未取得前，文档和实现只按“名单按交付的 senderId 匹配、userId 条目不命中 open-id-only 发送者”这一保守口径描述。
+
+### 11.6 本地自消息过滤的前提与兜底（SF-2，未活体验证）
+
+- 归一化层的本地 self 判定（`src/channel/normalize.ts`）是：主人自己的消息若被识别，则返回 `skip:'self', detail:'sender-is-owner'`，不进入分类/回复/任务；只有显式自聊 `dm` 行（`target.kind==='dm'` 且 `target.id === ownerUserId`）保留例外，**WS22 的 `all` 流不继承这个例外**（全量单聊流即使目标是主人自己的会话也仍按 self 过滤）。
+- 识别依赖两个信号之一：① **id 等值**：`context.ownerUserId` 等于事件的 `senderId`（即 `sender.userId` / `sender_open_dingtalk_id`）；② **昵称兜底**：`context.ownerNick` 去空白后与事件 `sender` 昵称**严格相等**。`ownerUserId` 来自授权的 `probeAuth()` 结果中 `user_id`/`staff_id`/open id 等别名的首个可用值，而全量事件只有 `sender_open_dingtalk_id` 与 `sender` 昵称。
+- **边界**：如果真实 auth 返回的是 staff id，而全量事件只带另一个 open id，`selfById` **不会命中**；此时只有 `ownerNick` 与事件昵称严格相等才靠 `selfByNick` 被过滤，昵称缺失/不同/改名就不过滤主人自己的消息。合成回归（`tests/channel-normalize.spec.ts`）固定了这一点：`ownerUserId='u-owner-staff'`、事件 `sender_open_dingtalk_id='od-owner-open'` 且无 `ownerNick` 时消息进入归一化结果；同一场景带匹配 `ownerNick` 时返回 `skip:'self'`。等值 id 的主题仍会被过滤。这里不修改实现，也不把 `ownerNick` 自动当成可靠身份。
+- **启用前必须验证**：用真实账号核对 `dws auth status --format json`（或等价命令）返回的 `userId`/`user_name` 等字段与全量事件 `sender_open_dingtalk_id`/`sender` 的对应关系；实际让主人自己的账号在测试群 @ 或在测试单聊发一条，确认插件将其判为 self（id 等值或昵称兜底命中）而不是进入分类/回复；同时记录昵称缺失或改名时行为。未完成这些活体验证前，**不能宣称“全量流保证过滤主人自己的消息”**。
+- dws skill 文档称当前用户自发消息会做 self-loop 过滤，但本插件未真机验证该上游保证；插件仍保留本地 self 过滤作为第二道，不能把它当成已证实的兜底。相关真机清单亦见 [013 安全](013-security.md) §16。
 
 ## 相关文档
 

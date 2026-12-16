@@ -491,3 +491,64 @@ describe('WS22 normalizeEvent: all-conversations streams', () => {
     )
   })
 })
+
+describe('WS22 normalizeEvent: self-filter depends on owner id equality or the nickname fallback', () => {
+  const allTarget: DwsTarget = { kind: 'all', id: '@all', mentionOnly: true, enabled: true }
+  const ownerStaff = 'u-owner-staff'
+  const ownerOpen = 'od-owner-open'
+  const ownerName = '主人昵称'
+  const ownDm = {
+    type: 'user_im_message_receive_o2o_all',
+    event_id: 'evt-self-open-1',
+    message_id: 'm-self-open-1',
+    sender_open_dingtalk_id: ownerOpen,
+    sender: ownerName,
+    content: '我自己发的单聊',
+    event_time: 1793685857502,
+  }
+  const ownGroup = {
+    type: 'user_im_message_receive_group_all',
+    event_id: 'evt-self-open-2',
+    message_id: 'm-self-open-2',
+    conversation_id: 'cid-self-1',
+    sender_open_dingtalk_id: ownerOpen,
+    sender: ownerName,
+    content: '我自己在群里发的',
+    event_time: 1793685857502,
+  }
+
+  it('does not filter by id when ownerUserId is a staff id and the event only carries a different open id (no ownerNick)', () => {
+    // This locks the namespace boundary: selfById compares ownerUserId with the
+    // event sender id / open id, so different namespaces do not match. The
+    // message enters normalization (here as an unaddressed all-group message).
+    const dm = asMessage(normalize(ownDm, allTarget, { ownerUserId: ownerStaff, stream: 'dm' }))
+    expect(dm.kind).toBe('dm')
+    expect(dm.sender.userId).toBe(ownerOpen)
+    expect(dm.sender.openDingTalkId).toBe(ownerOpen)
+    expect(dm.targetId).toBe('@all')
+    const group = asMessage(normalize(ownGroup, allTarget, { ownerUserId: ownerStaff, stream: 'group' }))
+    expect(group.kind).toBe('group')
+    expect(group.addressed).toBe(false)
+    expect(group.targetId).toBe('@all')
+  })
+
+  it('filters the same messages via the nickname fallback when ownerNick equals the event sender name', () => {
+    expect(normalize(ownDm, allTarget, { ownerUserId: ownerStaff, ownerNick: ownerName, stream: 'dm' })).toEqual({
+      skip: 'self',
+      detail: 'sender-is-owner',
+    })
+    expect(normalize(ownGroup, allTarget, { ownerUserId: ownerStaff, ownerNick: ownerName, stream: 'group' })).toEqual({
+      skip: 'self',
+      detail: 'sender-is-owner',
+    })
+    // A nickname that differs does not filter either: the fallback is a strict, trimmed equality.
+    expect(
+      asMessage(normalize(ownDm, allTarget, { ownerUserId: ownerStaff, ownerNick: '别的名字', stream: 'dm' })).id,
+    ).toBe('m-self-open-1')
+    // And equal ids still filter as before (the original selfById primary path).
+    expect(normalize(ownDm, allTarget, { ownerUserId: ownerOpen, stream: 'dm' })).toEqual({
+      skip: 'self',
+      detail: 'sender-is-owner',
+    })
+  })
+})

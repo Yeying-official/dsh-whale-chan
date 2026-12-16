@@ -71,6 +71,7 @@ import { Effects } from './effects.ts'
 import { Kv } from './kv.ts'
 import { Passes } from './passes.ts'
 import { Pipeline } from './pipeline.ts'
+import { ReplyReviewService } from './reply-review.ts'
 import {
   SessionArchiveService,
   SessionArchiveUnavailableError,
@@ -330,6 +331,7 @@ export class Runtime {
   private settingsRef: SettingsService | undefined
   private engineRef: Engine | undefined
   private effectsRef: Effects | undefined
+  private reviewsRef: ReplyReviewService | undefined
   private passesRef: Passes | undefined
   private pipelineRef: Pipeline | undefined
   private modelRef: BrainModelFactory | undefined
@@ -402,6 +404,11 @@ export class Runtime {
   /** The effects queue, constructed but not started until startup composes it. */
   get effects(): Effects {
     return this.require(this.effectsRef, 'effects')
+  }
+
+  /** The human review inbox service bound to the open database and effects queue. */
+  get reviews(): ReplyReviewService {
+    return this.require(this.reviewsRef, 'reviews')
   }
 
   /** Clock seam shared by settings, engine and effects. */
@@ -646,6 +653,12 @@ export class Runtime {
         emit: (event) => store.appendEvent(event.type, event.at, event.data),
       })
       this.effectsRef = new Effects(store, { now: () => this.time.now().getTime() })
+      this.reviewsRef = new ReplyReviewService({
+        engine: this.engine,
+        store,
+        effects: this.effects,
+        ids: this.idSource,
+      })
       this.countersRef = new KvCounterStore(kv, { now: () => this.time.now().getTime() })
       await this.preparePrompts()
       await this.prepareServices()
@@ -1183,6 +1196,7 @@ export class Runtime {
     this.modelRef = undefined
     this.executorRef = undefined
     this.hostRef = undefined
+    this.reviewsRef = undefined
     this.passesRef = undefined
     this.countersRef = undefined
     this.deliveryRef = undefined
@@ -1235,6 +1249,7 @@ export class Runtime {
     this.settingsRef = undefined
     this.engineRef = undefined
     this.effectsRef = undefined
+    this.reviewsRef = undefined
     if (store) {
       try {
         store.close()

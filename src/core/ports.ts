@@ -101,6 +101,10 @@ export interface DomainEvents {
   'decision.classified': { decisionId: string; intent: 'chat' | 'question' | 'task' | 'ignore' }
   'reply.drafted': { decisionId: string }
   'reply.queued': { decisionId: string; outboundId: string; idempotencyKey: string }
+  /** A person approved a drafted reply in the review inbox; ids only, never text. */
+  'reply.approved': { decisionId: string; outboundId: string; idempotencyKey: string }
+  /** A person rejected a drafted reply; no outbound message is created. */
+  'reply.rejected': { decisionId: string }
   'reply.sent': { decisionId: string; outboundId: string }
   'reply.unknown': { decisionId: string; outboundId: string; error: string }
   'reply.failed': { decisionId: string; outboundId: string; error: string }

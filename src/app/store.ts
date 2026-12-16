@@ -281,9 +281,9 @@ export class Store implements Repositories {
         maybe(this.row('SELECT * FROM outbound WHERE idempotency_key = ?', key), outboundFromRow),
       save: (outbound) => {
         this.statement(
-          `INSERT INTO outbound (id, idempotency_key, kind, target_kind, conversation_id, peer_user_id, text,
+          `INSERT INTO outbound (id, idempotency_key, kind, thread_key, target_kind, conversation_id, peer_user_id, text,
             status, attempts, last_error, sent_at, receipt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET
              status = excluded.status,
              attempts = excluded.attempts,
@@ -294,6 +294,7 @@ export class Store implements Repositories {
           outbound.id,
           outbound.idempotencyKey,
           outbound.kind,
+          outbound.threadKey ?? null,
           outbound.target.kind,
           outbound.target.conversationId,
           outbound.target.peerUserId ?? null,

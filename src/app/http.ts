@@ -24,6 +24,8 @@ import { SettingsBlockSchema } from '../shared/settings.ts'
 import type { TargetCandidate, TargetDraft, TargetValidation } from '../shared/models.ts'
 import type { ChannelPort } from './channel-port.ts'
 import type { Effects } from './effects.ts'
+import type { ReplyReviewService } from './reply-review.ts'
+import { REVIEW_PAGE_DEFAULT_LIMIT, REVIEW_PAGE_MAX_LIMIT, ReviewQueryError } from './review-read.ts'
 import type { Runtime } from './runtime.ts'
 import { SessionArchiveTargetError, SessionArchiveUnavailableError } from './session-archive.ts'
 import { SettingsConflictError, SettingsService, SettingsValueError } from './settings.ts'
@@ -80,6 +82,8 @@ export interface HttpDeps {
   readonly delivery?: DeliverySummaryReader
   /** Absent only in a hand-built test router: the knowledge routes answer 503. */
   readonly knowledge?: KnowledgeGateway
+  /** Absent only in a hand-built test router: the review routes answer 503. */
+  readonly reviews?: ReplyReviewService
 }
 
 class HttpError extends Error {
@@ -319,6 +323,43 @@ function knowledgeOrFail(deps: HttpDeps): KnowledgeGateway {
   return deps.knowledge
 }
 
+function reviewsOrFail(deps: HttpDeps): ReplyReviewService {
+  if (!deps.reviews) {
+    throw new HttpError(503, 'reviews_unavailable', 'The review inbox is not assembled in this runtime')
+  }
+  return deps.reviews
+}
+
+/**
+ * `GET reviews`: a thin adapter over `ReplyReviewService.list`.
+ *
+ * The limit is parsed here only as a bounded query value; the service
+ * validates it again and owns cursor decoding and the keyset query.
+ */
+function listReviews(deps: HttpDeps, url: URL, response: ServerResponse): void {
+  const reviews = reviewsOrFail(deps)
+  const rawCursor = url.searchParams.get('cursor')
+  const limit = integerParam(url, 'limit', REVIEW_PAGE_DEFAULT_LIMIT, 1, REVIEW_PAGE_MAX_LIMIT)
+  const page = reviews.list({
+    ...(rawCursor === null ? {} : { cursor: rawCursor }),
+    limit,
+  })
+  sendJson(response, 200, page)
+}
+
+/**
+ * `POST reviews/:id/approve|reject`: the path id is the only input.
+ *
+ * The request body is intentionally never read: even a malicious or malformed
+ * body cannot supply text, target or status to a review action. Everything the
+ * action needs comes from the persisted decision inside the service.
+ */
+function actOnReview(deps: HttpDeps, response: ServerResponse, id: string, action: 'approve' | 'reject'): void {
+  const reviews = reviewsOrFail(deps)
+  const result = action === 'approve' ? reviews.approve(id) : reviews.reject(id)
+  sendJson(response, 200, result)
+}
+
 /** `POST knowledge/test`: one explicit server or every enabled one. */
 async function testKnowledge(deps: HttpDeps, request: IncomingMessage, response: ServerResponse) {
   const knowledge = knowledgeOrFail(deps)
@@ -517,6 +558,11 @@ async function route(
       sendJson(response, 200, auditView(deps.store, { offset, limit }))
       return
     }
+    if (name === 'reviews') {
+      if (!methodAllowed(request, response, 'GET')) return
+      listReviews(deps, url, response)
+      return
+    }
   }
 
   if (segments[0] === 'monitor' && segments[1] === 'pause' && segments.length === 2) {
@@ -609,6 +655,21 @@ async function route(
     return
   }
 
+  if (segments[0] === 'reviews' && segments.length === 3) {
+    const id = decodeParam(segments[1] as string)
+    const action = segments[2]
+    if (action === 'approve') {
+      if (!methodAllowed(request, response, 'POST')) return
+      actOnReview(deps, response, id, 'approve')
+      return
+    }
+    if (action === 'reject') {
+      if (!methodAllowed(request, response, 'POST')) return
+      actOnReview(deps, response, id, 'reject')
+      return
+    }
+  }
+
   throw new HttpError(404, 'not_found', 'Unknown management API route')
 }
 
@@ -653,6 +714,10 @@ export function createHttpHandler(deps: HttpDeps) {
       }
       if (error instanceof UnknownKnowledgeServerError) {
         sendJson(response, 404, failure(404, 'unknown_server', 'Unknown knowledge server'))
+        return
+      }
+      if (error instanceof ReviewQueryError) {
+        sendJson(response, 400, failure(400, error.code, error.message))
         return
       }
       if (error instanceof UserError) {
@@ -701,6 +766,9 @@ export function httpDeps(runtime: Runtime): HttpDeps {
     },
     get knowledge() {
       return runtime.knowledge
+    },
+    get reviews() {
+      return runtime.reviews
     },
   }
 }

@@ -12,7 +12,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 
 /** Schema this build writes and reads. */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 /** Oldest schema a migration exists for; a version below it cannot be upgraded. */
 export const OLDEST_SCHEMA_VERSION = 0
@@ -207,5 +207,69 @@ const schema2: Migration = (db) => {
   )
 }
 
+/**
+ * Schema 3: outbound thread ownership for the review inbox history.
+ *
+ * Adds the nullable `outbound.thread_key` column and its
+ * `(thread_key, status, sent_at)` index, then backfills only ownership the old
+ * rows prove:
+ *
+ * - a reply whose `decisions.outbound_id` points at it takes that decision's
+ *   `thread_key` (only when every referencing decision agrees and the value is
+ *   non-blank);
+ * - a task-result follow-up (`task-finish:<taskId>:<assignmentId>`) takes the
+ *   `thread_key` of the one task its key resolves to.
+ *
+ * Everything else stays NULL: no text similarity, contact guessing or time
+ * proximity. The step runs inside the migration transaction and is defensive
+ * about the column already existing, so a fresh database walking schema 1 → 2
+ * → 3 upgrades cleanly and a committed v3 database is never rewritten.
+ */
+const schema3: Migration = (db) => {
+  const columns = db.prepare('PRAGMA table_info(outbound)').all() as unknown as Record<string, unknown>[]
+  if (!columns.some((column) => String(column['name']) === 'thread_key')) {
+    db.exec('ALTER TABLE outbound ADD COLUMN thread_key TEXT')
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS outbound_thread_sent ON outbound(thread_key, status, sent_at)')
+  // The review inbox keyset page selects drafted rows ordered by
+  // (updated_at, id); this covering index keeps that page query bounded too.
+  db.exec('CREATE INDEX IF NOT EXISTS decisions_status_updated ON decisions(status, updated_at, id)')
+
+  db.exec(`
+    UPDATE outbound
+    SET thread_key = (SELECT MIN(d.thread_key) FROM decisions d WHERE d.outbound_id = outbound.id)
+    WHERE thread_key IS NULL
+      AND EXISTS (
+        SELECT 1 FROM decisions d
+        WHERE d.outbound_id = outbound.id
+        GROUP BY d.outbound_id
+        HAVING COUNT(DISTINCT d.thread_key) = 1 AND MIN(LENGTH(d.thread_key)) > 0
+      )
+  `)
+
+  const unresolved = db
+    .prepare(
+      "SELECT id, idempotency_key FROM outbound WHERE thread_key IS NULL AND idempotency_key LIKE 'task-finish:%'",
+    )
+    .all() as unknown as Record<string, unknown>[]
+  if (unresolved.length === 0) return
+  const tasks = db.prepare('SELECT id, thread_key FROM tasks').all() as unknown as Record<string, unknown>[]
+  const update = db.prepare('UPDATE outbound SET thread_key = ? WHERE id = ? AND thread_key IS NULL')
+  for (const row of unresolved) {
+    const key = String(row['idempotency_key'] ?? '')
+    let resolved: string | null = null
+    let matches = 0
+    for (const task of tasks) {
+      const taskId = String(task['id'] ?? '')
+      const prefix = `task-finish:${taskId}:`
+      if (taskId.length === 0 || key.length <= prefix.length || !key.startsWith(prefix)) continue
+      matches += 1
+      const threadKey = String(task['thread_key'] ?? '')
+      resolved = threadKey.length > 0 ? threadKey : null
+    }
+    if (matches === 1 && resolved !== null) update.run(resolved, String(row['id']))
+  }
+}
+
 /** Every migration this build knows, indexed by the version it upgrades from. */
-export const MIGRATIONS: readonly Migration[] = [schema1, schema2]
+export const MIGRATIONS: readonly Migration[] = [schema1, schema2, schema3]

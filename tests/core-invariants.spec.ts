@@ -342,6 +342,8 @@ describe('user error categories', () => {
       notQueued: 'refused',
       notClassified: 'refused',
       notDrafted: 'refused',
+      notReviewable: 'refused',
+      reviewContextMissing: 'refused',
       notSending: 'refused',
       notDeferrable: 'refused',
       notRetryable: 'refused',

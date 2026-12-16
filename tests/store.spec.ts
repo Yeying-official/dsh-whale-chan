@@ -64,6 +64,8 @@ describe('store schema', () => {
       'tasks_status_updated',
       'approvals_status_expires',
       'outbound_status',
+      'outbound_thread_sent',
+      'decisions_status_updated',
       'effects_due',
       'effects_active',
     ]) {

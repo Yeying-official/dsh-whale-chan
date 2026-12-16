@@ -139,13 +139,16 @@ describe('management API contract', () => {
     'POST knowledge/search',
     'POST monitor/pause',
     'GET audit',
+    'GET reviews',
+    'POST reviews/:id/approve',
+    'POST reviews/:id/reject',
   ]
 
   it('declares every endpoint exactly once', () => {
     expect(API_ROUTES.map((route) => route.key).sort()).toEqual([...expectedRoutes].sort())
     expect(new Set(API_ROUTES.map((route) => route.key)).size).toBe(API_ROUTES.length)
     expect(new Set(API_ROUTES.map((route) => `${route.method} ${route.path}`)).size).toBe(API_ROUTES.length)
-    expect(API_ROUTES).toHaveLength(24)
+    expect(API_ROUTES).toHaveLength(27)
   })
 
   it('uses the frozen prefix and consistent HTTP methods', () => {
@@ -165,6 +168,9 @@ describe('management API contract', () => {
       '/whale-chan/api/targets/a%20b%2Fc/archive-sessions',
     )
     expect(apiUrl('PUT settings/:block', { block: 'monitor' })).toBe('/whale-chan/api/settings/monitor')
+    expect(apiUrl('GET reviews')).toBe('/whale-chan/api/reviews')
+    expect(apiUrl('POST reviews/:id/approve', { id: 'a b/c' })).toBe('/whale-chan/api/reviews/a%20b%2Fc/approve')
+    expect(apiUrl('POST reviews/:id/reject', { id: 'decision-1' })).toBe('/whale-chan/api/reviews/decision-1/reject')
     expect(() => apiUrl('GET threads/:key')).toThrow(/Missing API path parameter/)
     for (const route of API_ROUTES) {
       expect(apiUrl(route.key, { key: 'k', id: 'id', block: 'monitor' })).toMatch(/^\/whale-chan\/api\//)

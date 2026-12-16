@@ -248,15 +248,18 @@ describe('settings history', () => {
 })
 
 describe('settings schema migration', () => {
-  it('upgrades a version 1 database to version 2 and is idempotent', () => {
+  it('upgrades a version 1 database to the current version and is idempotent', () => {
     const file = join(root, 'state.db')
     const raw = new DatabaseSync(file)
+    // A real v1 database already carries the schema-1 tables; creating them
+    // first keeps this a faithful v1 → latest upgrade rather than an empty file.
+    MIGRATIONS[0]?.(raw)
     raw.exec('PRAGMA user_version = 1')
     raw.close()
 
     const first = Store.open(root)
     expect(first.schemaVersion()).toBe(SCHEMA_VERSION)
-    expect(SCHEMA_VERSION).toBe(2)
+    expect(SCHEMA_VERSION).toBe(3)
     const tables = first.db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
       .all()

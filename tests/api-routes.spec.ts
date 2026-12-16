@@ -341,7 +341,7 @@ describe('read routes', () => {
     expect(body.status).toBe('ok')
     const ids = body.checks.map((check) => check.id)
     expect(ids).toEqual(expect.arrayContaining(['stateDir', 'database', 'settings']))
-    expect(body.checks.find((check) => check.id === 'database')?.detail).toMatch(/schema v2/)
+    expect(body.checks.find((check) => check.id === 'database')?.detail).toMatch(/schema v3/)
     expect(body.checks.find((check) => check.id === 'channel')?.detail).toContain('unknown')
     expect(body.dws).toEqual({ binaryPath: 'dws', available: false, authenticated: null })
     expect(JSON.stringify(body)).not.toContain(runtime.stateDir)

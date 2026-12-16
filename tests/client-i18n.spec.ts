@@ -33,6 +33,7 @@ describe('client i18n', () => {
     for (const key of [
       'tabs.overview',
       'tabs.threads',
+      'tabs.reviews',
       'tabs.tasks',
       'tabs.targets',
       'tabs.persona',
@@ -106,6 +107,88 @@ describe('client i18n', () => {
         expect(String(en[key as keyof typeof en]).trim().length, key).toBeGreaterThan(0)
       }
     }
+  })
+
+  it('has complete review inbox copy in both languages', () => {
+    for (const key of [
+      'tabs.reviews',
+      'reviews.subtitle',
+      'reviews.list.title',
+      'reviews.refreshAria',
+      'reviews.loadError',
+      'reviews.loadMore',
+      'reviews.loadMoreError',
+      'reviews.loadMoreRetry',
+      'reviews.empty.title',
+      'reviews.empty.hint',
+      'reviews.card.title',
+      'reviews.card.badge',
+      'reviews.card.id',
+      'reviews.card.createdAt',
+      'reviews.card.updatedAt',
+      'reviews.draft.label',
+      'reviews.draft.readonlyNote',
+      'reviews.target.label',
+      'reviews.target.title',
+      'reviews.target.type',
+      'reviews.target.type.group',
+      'reviews.target.type.dm',
+      'reviews.target.threadKey',
+      'reviews.target.targetId',
+      'reviews.target.conversationId',
+      'reviews.target.peer',
+      'reviews.target.missing',
+      'reviews.target.missingShort',
+      'reviews.action.approve',
+      'reviews.action.reject',
+      'reviews.action.approveAria',
+      'reviews.action.rejectAria',
+      'reviews.action.objectFallback',
+      'reviews.action.busy',
+      'reviews.action.unconfirmed',
+      'reviews.approve.unavailable.history',
+      'reviews.history.label',
+      'reviews.history.unavailable',
+      'reviews.history.empty',
+      'reviews.history.direction.incoming',
+      'reviews.history.direction.outgoing',
+      'reviews.history.author.assistant',
+      'reviews.confirm.title.approve',
+      'reviews.confirm.title.reject',
+      'reviews.confirm.readonlyNote',
+      'reviews.confirm.approveConsequence',
+      'reviews.confirm.rejectConsequence',
+      'reviews.confirm.approveButton',
+      'reviews.confirm.rejectButton',
+      'reviews.confirm.pending',
+      'reviews.confirm.pendingHint',
+      'reviews.confirm.refresh',
+      'reviews.success.approve',
+      'reviews.success.reject',
+      'reviews.error.processed',
+      'reviews.error.contextMissing',
+      'reviews.error.unavailable',
+      'reviews.error.actionFailed',
+      'reviews.notice.unconfirmedPending',
+      'reviews.notice.unconfirmedRemoved',
+      'reviews.notice.unconfirmedStillPresent',
+      'reviews.notice.unconfirmedCheckedMixed',
+      'reviews.notice.unconfirmedReloadFailed',
+      'reviews.notice.processedPending',
+      'reviews.notice.processedResolved',
+      'reviews.notice.contextMissingPending',
+      'reviews.notice.contextMissingResolved',
+    ]) {
+      expect(zh[key as keyof typeof zh], `zh:${key}`).toEqual(expect.any(String))
+      expect(en[key as keyof typeof en], `en:${key}`).toEqual(expect.any(String))
+      expect(String(zh[key as keyof typeof zh]).trim().length, `zh:${key}`).toBeGreaterThan(0)
+      expect(String(en[key as keyof typeof en]).trim().length, `en:${key}`).toBeGreaterThan(0)
+    }
+    expect(zh['reviews.success.approve']).toBe('已批准并进入发送队列')
+    expect(zh['reviews.success.reject']).toBe('已驳回且不会发送')
+    expect(zh['reviews.success.approve']).not.toContain('已发送')
+    expect(zh['reviews.success.approve']).not.toContain('已送达')
+    expect(zh['reviews.success.reject']).not.toContain('已发送')
   })
 
   it('translates every delivery state, count bucket and stable reason code', () => {

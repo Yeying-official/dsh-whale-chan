@@ -7,8 +7,10 @@ import { zh } from '../src/client/locale.ts'
 import {
   overviewFixture,
   pathOf,
+  requestCount,
   reply,
   renderPanel,
+  reviewPage,
   resetPanelTest,
   tasksPage,
   threadsPage,
@@ -24,15 +26,16 @@ function overviewHandler() {
     if (path === 'tasks') return reply(200, tasksPage([]))
     if (path === 'audit') return reply(200, auditPage([]))
     if (path === 'threads') return reply(200, threadsPage([]))
+    if (path === 'reviews') return reply(200, reviewPage([]))
     return undefined
   }
 }
 
 describe('panel shell', () => {
-  it('renders all eight tabs and persists the active one', async () => {
+  it('renders all nine tabs and persists the active one', async () => {
     const user = userEvent.setup()
     renderPanel(overviewHandler())
-    expect(screen.getAllByRole('tab')).toHaveLength(8)
+    expect(screen.getAllByRole('tab')).toHaveLength(9)
     expect(screen.getByRole('tab', { name: zh['tabs.overview'] }).getAttribute('aria-selected')).toBe('true')
 
     await user.click(screen.getByRole('tab', { name: zh['tabs.tasks'] }))
@@ -41,6 +44,26 @@ describe('panel shell', () => {
     expect(window.location.hash).toBe('#tasks')
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('wc-tab-tasks')
     expect(screen.getByRole('tab', { name: zh['tabs.tasks'] }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('opens the reviews tab from the strip with #reviews', async () => {
+    const user = userEvent.setup()
+    const view = renderPanel(overviewHandler())
+    await user.click(screen.getByRole('tab', { name: zh['tabs.reviews'] }))
+    expect(window.localStorage.getItem('whale-chan.tab')).toBe('reviews')
+    expect(window.location.hash).toBe('#reviews')
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('wc-tab-reviews')
+    expect(screen.getByRole('tab', { name: zh['tabs.reviews'] }).getAttribute('aria-selected')).toBe('true')
+    await waitFor(() => expect(requestCount(view.fetchMock, 'GET', 'reviews')).toBeGreaterThanOrEqual(1))
+    expect(await screen.findByText(zh['reviews.empty.title'])).toBeTruthy()
+  })
+
+  it('deep links to #reviews before the stored tab', async () => {
+    window.localStorage.setItem('whale-chan.tab', 'targets')
+    window.location.hash = '#reviews'
+    renderPanel(overviewHandler())
+    expect(screen.getByRole('tab', { name: zh['tabs.reviews'] }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('wc-tab-reviews')
   })
 
   it('brands the sidebar label and the panel header with the renamed product', () => {
@@ -81,13 +104,13 @@ describe('panel shell', () => {
     expect(screen.getByRole('tab', { name: zh['tabs.overview'] }).getAttribute('aria-selected')).toBe('true')
   })
 
-  it('keeps all eight tabs reachable while the strip can scroll', async () => {
+  it('keeps all nine tabs reachable while the strip can scroll', async () => {
     const user = userEvent.setup()
     renderPanel(overviewHandler())
     const tabs = screen.getAllByRole('tab')
-    expect(tabs).toHaveLength(8)
+    expect(tabs).toHaveLength(9)
     tabs[0]?.focus()
-    for (let index = 0; index < 7; index += 1) {
+    for (let index = 0; index < 8; index += 1) {
       await user.keyboard('{ArrowRight}')
     }
     const audit = screen.getByRole('tab', { name: zh['tabs.audit'] })
@@ -130,7 +153,7 @@ describe('panel shell', () => {
       if (pathOf(request.url) === 'audit') return reply(200, auditPage([]))
       return undefined
     })
-    expect(screen.getAllByRole('tab')).toHaveLength(8)
+    expect(screen.getAllByRole('tab')).toHaveLength(9)
     await waitFor(() =>
       expect(within(screen.getByLabelText(zh['aria.health'])).getByText(zh['health.unknown'])).toBeTruthy(),
     )

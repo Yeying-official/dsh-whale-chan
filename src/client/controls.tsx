@@ -1,5 +1,5 @@
 /** Small context-free UI primitives shared by every panel page. */
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 
 /** Join conditional class names. */
@@ -8,11 +8,13 @@ export const cx = (...names: (string | false | undefined | null)[]) => names.fil
 export type ButtonProps = {
   readonly variant?: 'primary' | 'secondary' | 'danger' | 'ghost'
   readonly size?: 'sm' | 'md'
+  readonly ref?: Ref<HTMLButtonElement>
 } & ButtonHTMLAttributes<HTMLButtonElement>
 
-export function Button({ variant = 'secondary', size = 'md', className, type = 'button', ...props }: ButtonProps) {
+export function Button({ variant = 'secondary', size = 'md', className, type = 'button', ref, ...props }: ButtonProps) {
   return (
     <button
+      ref={ref}
       type={type}
       className={cx('wc-button', `wc-button-${variant}`, `wc-button-${size}`, className)}
       {...props}
@@ -133,33 +135,85 @@ export interface ModalProps {
   readonly onClose: () => void
   readonly children: ReactNode
   readonly footer?: ReactNode
+  /** When true, Escape, overlay clicks and the close button do nothing. */
+  readonly closeDisabled?: boolean
+  /** Optional preferred element to receive focus when the dialog opens. */
+  readonly initialFocusRef?: { readonly current: HTMLElement | null }
 }
 
 /**
  * Accessible modal dialog.
  *
- * Escape closes it, the first focusable control receives focus on open, and
- * focus returns to the triggering element on close.
+ * Escape closes it, the first focusable control receives focus on open, Tab
+ * stays inside the dialog and focus returns to the triggering element on
+ * close. Callers can hold the dialog open while a request is pending and pick
+ * the initial focus target.
  */
-export function Modal({ open, title, closeLabel, onClose, children, footer }: ModalProps) {
+export function Modal({
+  open,
+  title,
+  closeLabel,
+  onClose,
+  children,
+  footer,
+  closeDisabled = false,
+  initialFocusRef,
+}: ModalProps) {
   const id = useId()
   const panel = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  const disabledRef = useRef(closeDisabled)
+  disabledRef.current = closeDisabled
+  const initialRef = useRef(initialFocusRef)
+  initialRef.current = initialFocusRef
 
   useEffect(() => {
     if (!open) return
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    const focusableSelector =
+      'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"]):not([disabled])'
+    const focusables = (): HTMLElement[] => {
+      const root = panel.current
+      if (!root) return []
+      return Array.from(root.querySelectorAll<HTMLElement>(focusableSelector))
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation()
-        closeRef.current()
+        if (!disabledRef.current) closeRef.current()
+        return
+      }
+      if (event.key === 'Tab') {
+        const nodes = focusables()
+        if (nodes.length === 0) {
+          event.preventDefault()
+          return
+        }
+        const first = nodes[0]
+        const last = nodes[nodes.length - 1]
+        if (!first || !last) return
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+        const inside = active !== undefined && panel.current?.contains(active) === true
+        if (event.shiftKey) {
+          if (!inside || active === first) {
+            event.preventDefault()
+            last.focus()
+          }
+        } else if (!inside || active === last) {
+          event.preventDefault()
+          first.focus()
+        }
       }
     }
     document.addEventListener('keydown', onKeyDown)
-    const field = panel.current?.querySelector<HTMLElement>('input, textarea, select')
-    const focusable = field ?? panel.current?.querySelector<HTMLElement>('button, [href]')
-    focusable?.focus()
+    const preferred = initialRef.current?.current
+    const usable = preferred && !preferred.matches(':disabled') ? preferred : undefined
+    const field = panel.current?.querySelector<HTMLElement>(
+      'input:not([disabled]), textarea:not([disabled]), select:not([disabled])',
+    )
+    const fallback = panel.current?.querySelector<HTMLElement>('button:not([disabled]), [href]')
+    ;(usable ?? field ?? fallback)?.focus()
     return () => {
       document.removeEventListener('keydown', onKeyDown)
       previous?.focus()
@@ -171,13 +225,19 @@ export function Modal({ open, title, closeLabel, onClose, children, footer }: Mo
     <div
       className="wc-overlay"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
+        if (event.target === event.currentTarget && !closeDisabled) onClose()
       }}
     >
       <div ref={panel} className="wc-modal" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}>
         <header className="wc-modal-head">
           <h2 id={`${id}-title`}>{title}</h2>
-          <button type="button" className="wc-icon-button" aria-label={closeLabel} onClick={onClose}>
+          <button
+            type="button"
+            className="wc-icon-button"
+            aria-label={closeLabel}
+            disabled={closeDisabled}
+            onClick={onClose}
+          >
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
             </svg>

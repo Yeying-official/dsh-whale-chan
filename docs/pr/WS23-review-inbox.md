@@ -1,6 +1,6 @@
 # WS23 · 消息审核收件箱设计及实施计划
 
-> 状态：**实现/独立审核完成，待最终验证与合并**。§1–§12 保留 2026-12-16 设计评审时的原始设计正文（其中 §12“未完成后端/前端/测试/版本”是设计阶段当时状态，不随后事改写）；实施偏差、独立审核发现与修复、实测证据见文末 **§13 实施与审核记录**。
+> 状态：**实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`，首次即通过；仅 F1 文档状态由后续仅文档回填关闭），待创建 PR、合并 `main` 与回填实际 merge/tag 坐标（由 lead 做）**。§1–§12 保留 2026-12-16 设计评审时的原始设计正文（其中 §12“未完成后端/前端/测试/版本”是设计阶段当时状态，不随后事改写）；实施偏差、独立审核发现与修复、实测证据见文末 **§13 实施与审核记录**。
 > 目标版本：`0.12.0`。工作树：`dsh-4a7cc911-900c`。
 > 关联：[001 领域模型](../001-domain.md)、[002 授权与回复策略](../002-authorization.md)、[005 面板](../005-panel.md)、[007 架构](../007-architecture.md)、[011 设置合约](../011-settings-contract.md)、[013 安全](../013-security.md)、[WS22 全部会话](WS22-all-conversations.md)。
 
@@ -415,8 +415,8 @@ type ReviewAction = {
 ### 13.1 状态与提交坐标
 
 - **分支**：`feat/ws23-review-inbox`，工作树 `E:\DSHWork\dsh-Whale-chan-Assistant\.agents\worktrees\dsh-4a7cc911-900c`；基线 `main` = `1d2702b`（v0.11.1 合并提交，annotated tag `v0.11.1`）。
-- **当前提交**：`d470747 docs(ws23): outline review inbox design`（本设计正文 407 行）；`cab2d86 feat(ws23): add reply review backend`；`4286157 feat(ws23): add message review inbox page`。其后的文档/版本切片位于工作树（未提交，由 lead 收口）。
-- **状态**：**实现/独立审核完成，待 lead 最终验证、PR 与合并**。未合并 `main`、未创建 PR、未打 tag、未发布 npm/GitHub Release；未修改用户运行态 `state.db`/设置。目标版本 `0.12.0`；下一步由 lead 做最终验证、PR/合并。
+- **当前提交**：`d470747 docs(ws23): outline review inbox design`（本设计正文 407 行）；`cab2d86 feat(ws23): add reply review backend`；`4286157 feat(ws23): add message review inbox page`。文档/版本切片已提交为 `b1cd704 docs(ws23): document review inbox and bump v0.12.0`（v0.12.0）；验证时 HEAD `b1cd704`、工作树干净；后续仅文档状态回填提交见 `git log`（由 lead 收口）。
+- **状态**：**实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`，首次即通过，验证时工作树干净），待创建 PR、合并 `main` 与回填实际 merge/tag 坐标（由 lead 做）**。未合并 `main`、未创建 PR、未打 tag、未发布 npm/GitHub Release；未修改用户运行态 `state.db`/设置。目标版本 `0.12.0`；独立 verifier 结论：产品代码/测试/门禁/核心需求覆盖通过，仅 F1 文档状态已由本轮仅文档回填关闭；真实钉钉发送、真实浏览器/真机面板 E2E 与真实读屏软件仍未验证。后续仅文档状态回填提交见 `git log`。
 
 ### 13.2 实际文件变化
 
@@ -430,7 +430,7 @@ type ReviewAction = {
   - 新增 `src/client/pages/reviews.tsx`（712 行）、`tests/client-reviews.spec.tsx`（25 tests）；`src/client/client.css`（审核样式与 live region 视觉隐藏）、`src/client/tabs.ts`（9 页签）、`src/client/app.tsx`、`src/client/provider.tsx`。
   - 通用控件/错误：`src/client/controls.tsx`（`Modal` Tab 焦点圈定、`initialFocusRef`、`closeDisabled`、`Button ref`）、`src/client/errors.ts`（`unknownDecision`/`notReviewable`/`reviewContextMissing`/`reviews_unavailable`）。
   - `locale/zh.json`、`locale/en.json` 各 **+69** 个 `tabs.reviews`/`reviews.*` key（各 778 顶层 key，含 `meta`）；`tests/client-harness.tsx`、`tests/client-i18n.spec.ts`、`tests/client-shell.spec.tsx` 随之更新。
-- **版本/文档切片**（本轮未提交）：`package.json`、`src/shared/limits.ts`、`scripts/check-pack.mjs` 三处版本 `0.11.1 → 0.12.0`；`scripts/generate-settings-docs.mjs` 当前状态/API 清单/错误码/测试指引更新并重新生成 `docs/011-settings-contract.md`（字段表 64 字段/11 block 未手改）；同步 `CHANGELOG.md`、`README.md`、`docs/001-domain.md`、`002-authorization.md`、`005-panel.md`、`006-deployment.md`、`007-architecture.md`、`010-design.md`、`012-release.md`、`013-security.md`、`PROGRESS.md`、`compatibility.md`、本文件与新增 `docs/test-reports/WS23.md`。`engines.dsh`、`dsh.compatibility`、依赖、`cordis.patch.yml` 与测试源码的断言逻辑未改。
+- **版本/文档切片**（提交 `b1cd704 docs(ws23): document review inbox and bump v0.12.0`，v0.12.0）：`package.json`、`src/shared/limits.ts`、`scripts/check-pack.mjs` 三处版本 `0.11.1 → 0.12.0`；`scripts/generate-settings-docs.mjs` 当前状态/API 清单/错误码/测试指引更新并重新生成 `docs/011-settings-contract.md`（字段表 64 字段/11 block 未手改）；同步 `CHANGELOG.md`、`README.md`、`docs/001-domain.md`、`002-authorization.md`、`005-panel.md`、`006-deployment.md`、`007-architecture.md`、`010-design.md`、`012-release.md`、`013-security.md`、`PROGRESS.md`、`compatibility.md`、本文件与新增 `docs/test-reports/WS23.md`。`engines.dsh`、`dsh.compatibility`、依赖、`cordis.patch.yml` 与测试源码的断言逻辑未改。
 
 ### 13.3 实现偏差与落地细节（相对原设计）
 
@@ -463,6 +463,7 @@ type ReviewAction = {
 - `pnpm pack:check`：exit 0，`pack check passed: 16 artifacts, icon 711 bytes`（版本断言 `0.12.0`）。
 - `pnpm format:check`：修改文档经 Prettier 格式化后 exit 0（`prettier --check .`：`All matched files use Prettier code style!`）。
 - 收尾最终复跑 `pnpm check` exit 0（80 passed + 1 skipped 文件 / 1424 passed + 3 skipped tests，Duration `32.00s`）；首次 `pnpm check` exit 0（Duration `33.44s`）。**一次性抖动如实记录**：收尾前一次中段 `pnpm check` exit 1，失败为既有 WS22 `tests/channel-supervisor.spec.ts` 的 `spawns two single-key processes and reports one aggregated ready entry`（期望 ready trace 2 行实际 1 行；1 failed / 1423 passed / 3 skipped；Duration `44.28s`）；未改任何测试/产品代码，立即原样重跑恢复 exit 0 且产物哈希不变，详见 [WS23 测试报告](../test-reports/WS23.md) §7.4。收尾 `pnpm docs:settings` 仍输出 `wrote docs/011-settings-contract.md with 64 fields`（哈希不变），`pnpm pack:check` 再跑 exit 0（16 artifacts, icon 711 bytes）。
+- **final-verifier 最终独立验证（2026-12-16，HEAD `b1cd704`，Windows Node `v24.15.0`、pnpm `11.4.0`，首次即通过）**：`pnpm check` exit 0——typecheck 0 错误；Vitest **80 passed + 1 skipped 文件（81）/ 1424 passed + 3 skipped tests（1427）**，Duration `38.28s`；构建 `lib/client.js` 377.46 kB（gzip 78.36 kB）、`lib/index.js` 537.30 kB（gzip 152.29 kB）、`lib/index.d.ts` 0.90 kB（gzip 0.43 kB）。`pnpm format:check` exit 0（`All matched files use Prettier code style!`）；`pnpm pack:check` exit 0（`16 artifacts, icon 711 bytes`，version `0.12.0`）；`pnpm docs:settings` exit 0（`64 fields`）后 `git diff --exit-code docs/011-settings-contract.md` exit 0（28,290 bytes，SHA-256 `685bbe474b56e924ce05059333e6578d228913f18a9a3f44a94dc6627318af89`）；完成后 `git status` 干净。本次 `pnpm check` 出现 `[vitest-pool] Timeout terminating forks worker for tests/state.spec.ts` 清理告警：`tests/state.spec.ts` **16/16 passed**、整体 exit 0，是运行器清理告警而非断言失败；最终 verifier 未遇到断言失败。此前的 `review-read` worker 告警与 `channel-supervisor` 一次性抖动记录保留在 [WS23 测试报告](../test-reports/WS23.md) §4.1/§7.4，最终独立证据见其 §10。
 
 ### 13.6 未验证项与已知限制
 
@@ -470,4 +471,4 @@ type ReviewAction = {
 - 旧无 `thread_key` 归属的 Outbound 保持 NULL、不进入审核历史；历史只取同 `thread_key` 入站（排除 `deferred/echo`）与 `status='sent'` 且 `sent_at` 非空的出站；每线程最多 5 条；历史不可用或目标缺失时禁用批准、保留驳回；无实时推送（手动刷新+分页）；无编辑正文、换目标、批量、撤回、重发；批准后不撤销已入队发送。
 - schema v3 单向迁移不可逆：升级前必须备份 `state.db`，旧程序不能打开 v3，回退必须恢复升级前备份；迁移失败事务回滚。
 - 极少数损坏行接口映射不一致为既有非阻断 Minor（如不可解码 `draft` 的 `reject` 可能 500，正常数据不可达）；畸形/不可读草稿不影响审核列表分页与批准。
-- 合并待办：lead 最终验证（含最终 `pnpm check`/`format:check`/`pack:check` 与 diff 审核）→ 提交文档/版本切片 → 创建 PR → 合并且仅由有权限者处理 tag/发布；本次未 merge/tag/PR。
+- 合并待办（由 lead 做）：创建 PR → 合并 `main` → 回填实际 merge/tag 坐标；后续仅文档状态回填提交见 `git log`；tag 与发布由有权限者按流程处理；本次未 merge/tag/PR。

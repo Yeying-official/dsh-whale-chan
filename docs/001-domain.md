@@ -1,6 +1,6 @@
 # 001 领域模型
 
-> 当前状态：WS1 已实现。领域类型在 `src/core/model.ts`，规则在 `src/core/engine.ts`。本文与实现不一致时，以本文的语义为准并修正实现。WS15 补了 §5：线程键的推导与“权威目标”为什么在策略层而不是 `Thread.targetId` 上解析。WS22（v0.11.0）补了 §7：`all`（全部会话）只是持久化目标行的一种逻辑类型，消息、线程、任务与工作区仍按具体的 `group`/`dm` 会话成立。**WS23（v0.12.0，分支 `feat/ws23-review-inbox`，实现与独立审核完成、待合并）补了 §8：人工审核允许将 `drafted` 经既有 `queueReply` 推进到 `sending`，或经 `rejectDraftReply` 进入终态 `rejected`；`Outbound` 增加可选 `threadKey` 供审核历史精确归属；`state.db` schema 升至 v3。**
+> 当前状态：WS1 已实现。领域类型在 `src/core/model.ts`，规则在 `src/core/engine.ts`。本文与实现不一致时，以本文的语义为准并修正实现。WS15 补了 §5：线程键的推导与“权威目标”为什么在策略层而不是 `Thread.targetId` 上解析。WS22（v0.11.0）补了 §7：`all`（全部会话）只是持久化目标行的一种逻辑类型，消息、线程、任务与工作区仍按具体的 `group`/`dm` 会话成立。**WS23（v0.12.0，分支 `feat/ws23-review-inbox`，实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`），待创建 PR、合并 `main` 与回填实际 merge/tag 坐标）补了 §8：人工审核允许将 `drafted` 经既有 `queueReply` 推进到 `sending`，或经 `rejectDraftReply` 进入终态 `rejected`；`Outbound` 增加可选 `threadKey` 供审核历史精确归属；`state.db` schema 升至 v3。**
 
 ## 1. 概念
 

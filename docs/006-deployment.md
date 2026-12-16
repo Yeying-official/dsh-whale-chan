@@ -1,6 +1,6 @@
 # 006 部署
 
-> 当前状态：**当前实现 v0.12.0（WS23 消息审核收件箱）位于分支 `feat/ws23-review-inbox`（worktree `dsh-4a7cc911-900c`），实现与独立审核完成，待 lead 最终验证、PR 与合并**；提交 `d470747`（设计）、`cab2d86`（后端）、`4286157`（前端），文档/版本切片随后；未合并 `main`、未建 PR、未打 tag、未发布 npm。本版新增面板「审核」页签（9 页签）、审核 3 条管理 API（合计 27 条）、`state.db` schema v2 → **v3**（`outbound.thread_key` 可空列 + 索引 + 仅按可证明归属回填）；设置仍 64 字段 / 11 block；`engines.dsh`/`dsh.compatibility`/依赖/`cordis.patch.yml` 未改。**升级前必须停写并备份 `state.db`；schema v3 为单向迁移，旧程序不能打开 v3，回退只能恢复升级前备份**（§9.4/§10.8）。`main` 上最近合并的是 v0.11.1（merge `1d2702b`，annotated tag `v0.11.1`）；下文 v0.10.x/v0.11.x“当前/候选”记录为当时历史快照，保留不改写（v0.11.1 原“修复候选/未合并”文字见 §10.7 注记）。
+> 当前状态：**当前实现 v0.12.0（WS23 消息审核收件箱）位于分支 `feat/ws23-review-inbox`（worktree `dsh-4a7cc911-900c`），实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`，首次即通过），待创建 PR、合并 `main` 与回填实际 merge/tag 坐标（由 lead 做）**；提交 `d470747`（设计）、`cab2d86`（后端）、`4286157`（前端）、`b1cd704`（文档/版本，v0.12.0）；验证时工作树干净，后续仅文档状态回填提交见 `git log`；未合并 `main`、未建 PR、未打 tag、未发布 npm。本版新增面板「审核」页签（9 页签）、审核 3 条管理 API（合计 27 条）、`state.db` schema v2 → **v3**（`outbound.thread_key` 可空列 + 索引 + 仅按可证明归属回填）；设置仍 64 字段 / 11 block；`engines.dsh`/`dsh.compatibility`/依赖/`cordis.patch.yml` 未改。**升级前必须停写并备份 `state.db`；schema v3 为单向迁移，旧程序不能打开 v3，回退只能恢复升级前备份**（§9.4/§10.8）。`main` 上最近合并的是 v0.11.1（merge `1d2702b`，annotated tag `v0.11.1`）；下文 v0.10.x/v0.11.x“当前/候选”记录为当时历史快照，保留不改写（v0.11.1 原“修复候选/未合并”文字见 §10.7 注记）。
 
 ## 1. 前置条件
 
@@ -410,11 +410,11 @@ v0.7.0 增加一个可选的本地知识库通道：面板「知识库」页配�
 
 ### 10.8 升级到 0.12.0（WS23 消息审核收件箱；分支 `feat/ws23-review-inbox`，待合并）
 
-- **状态与坐标**：目标版本 `0.12.0`（`package.json`、`PLUGIN_VERSION`、`check-pack` 三处）；分支 `feat/ws23-review-inbox`（worktree `dsh-4a7cc911-900c`，基线 `main` `1d2702b`），设计 `d470747`、后端 `cab2d86`、前端 `4286157`，文档/版本提交随后；**实现与独立审核完成，待 lead 最终验证、PR 与合并**；未合并 `main`、未建 PR、未打 tag、未发布 npm。本轮未修改用户运行态 `state.db`/设置。
+- **状态与坐标**：目标版本 `0.12.0`（`package.json`、`PLUGIN_VERSION`、`check-pack` 三处）；分支 `feat/ws23-review-inbox`（worktree `dsh-4a7cc911-900c`，基线 `main` `1d2702b`），设计 `d470747`、后端 `cab2d86`、前端 `4286157`、文档/版本 `b1cd704`（v0.12.0）；**实现/独立审核/final-verifier 最终独立验证通过（HEAD `b1cd704`，验证时工作树干净），待创建 PR、合并 `main` 与回填实际 merge/tag 坐标（由 lead 做）**；未合并 `main`、未建 PR、未打 tag、未发布 npm。未修改用户运行态 `state.db`/设置。
 - **新增/变更**：面板新增「审核」页签（第 3 个，位于会话之后，hash `#reviews`）：只读展示 `drafted` 草稿原文、目标与同线程最近 5 条历史；批准/驳回均需只读确认弹窗，单请求防重，pending/焦点圈定/Esc 禁用，live region 常驻；超时/网络失败不自动重发 POST，先重载并只读跨页完整核对。管理 API 24 → **27 条**（`GET reviews`、`POST reviews/:id/approve`、`POST reviews/:id/reject`）；领域新增终态 `rejected`、`Engine.rejectDraftReply`、`Engine.queueReply` 可选人工来源（追加 `reply.approved`，保留 `reply.queued`）、`Outbound.threadKey`；`ReplyReviewService` 为审核唯一服务入口，批准不重跑模型/闸门、只取库内原文与持久目标，窄口径 fail-closed；设置仍 **64 字段 / 11 block**，`cordis.patch.yml`、依赖、`engines.dsh`、`dsh.compatibility` 未改。
 - **迁移与回退（重要）**：`state.db` schema v2 → **v3**（`outbound.thread_key` 可空列、`outbound_thread_sent(thread_key,status,sent_at)`、额外 `decisions_status_updated(status,updated_at,id)`；只按精确证据回填，歧义/无证据 NULL；迁移失败回滚，v3 重开幂等）。升级前必须按 §9.4 做一致备份；旧版程序（≤0.11.1）拒绝打开 v3。**回退方法**：停 v3 插件并保留当前 v3 文件用于排查，恢复升级前备份的 `state.db`（含一致 WAL/SHM 或停机整目录备份），再用旧版启动；不支持删列/降 schema/手改 `user_version`。
 - **生效方式**：`pnpm install --frozen-lockfile && pnpm build` 后由宿主重新求值/重载 bundle（直接替换 profile `lib/` 时应停用→启用一次）；当前未在运行中的 DSH 做本分支装载/重载验证。运行后 `GET state` 应报告 `0.12.0`，健康检查 `database` 应为 schema v3。
-- **验证摘要**：实际自动化/构建/打包/格式/docs:settings 结果见 [WS23 测试报告](test-reports/WS23.md) 与 `CHANGELOG.md [0.12.0]`；**未验证**：真实钉钉账号发送/回执、真实浏览器/真机面板 E2E、真实读屏软件；历史无归属 Outbound 不进审核历史，仅 `sent` 入历史、每线程最多 5 条；损坏行接口映射有既有非阻断 Minor。
+- **验证摘要**：实际自动化/构建/打包/格式/docs:settings 结果及 final-verifier 于 HEAD `b1cd704` 的最终独立实跑证据（首次 `pnpm check` exit 0，80 passed + 1 skipped 文件 / 1424 passed + 3 skipped tests，38.28s；`format:check`/`pack:check`/`docs:settings`+`docs/011` 无 diff 均 exit 0；完成后工作树干净；仅 `tests/state.spec.ts` forks worker 清理告警，16/16 passed、整体 exit 0，无断言失败）见 [WS23 测试报告](test-reports/WS23.md) §10 与 `CHANGELOG.md [0.12.0]`；**未验证**：真实钉钉账号发送/回执、真实浏览器/真机面板 E2E、真实读屏软件；历史无归属 Outbound 不进审核历史，仅 `sent` 入历史、每线程最多 5 条；损坏行接口映射有既有非阻断 Minor。
 
 ## 相关文档
 

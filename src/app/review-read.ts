@@ -1,19 +1,23 @@
 /**
  * Read-only projection of the human review inbox.
  *
- * Everything here is derived from durable domain rows: the drafted decisions,
- * the persisted inbound messages/threads that prove a target, and the persisted
- * conversation history. Nothing in this module writes, enqueues or mutates a
- * row, so loading a page (or refreshing it) can never send or approve anything.
+ * Everything here is derived from durable domain rows: the drafted decisions
+ * and the persisted inbound messages/threads that prove a target. History is
+ * read from the target conversation's real DWS messages through an injected
+ * asynchronous reader, never from local messages/outbound rows. Nothing in
+ * this module writes, enqueues or mutates a row, so loading a page (or
+ * refreshing it) can never send or approve anything.
  *
  * The projection is deliberately batched: one keyset query selects the page of
  * decisions, then a constant number of `IN (...)` queries load the target
- * context and the history of every thread on the page. Grouping and the
- * per-thread "latest 5" cut happen in memory, never as one query per card.
+ * context. History is read from each target conversation through an injected
+ * asynchronous reader, deduplicated per conversation and bounded by a small
+ * concurrency limit; local messages/outbound rows never stand in for it.
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Decision, Draft, InboundMessage, IsoTime, Thread } from '../core/index.ts'
 import type { ReviewHistoryItem, ReviewItem, ReviewPage, ReviewTarget } from '../shared/models.ts'
+import type { ChannelHistoryMessage, ChannelHistoryTarget } from './channel-port.ts'
 import { decisionFromRow, messageFromRow, threadFromRow, type Row } from './store-read.ts'
 import type { Store } from './store.ts'
 import { threadTarget } from './thread-state.ts'
@@ -22,10 +26,16 @@ import { threadTarget } from './thread-state.ts'
 export const REVIEW_PAGE_DEFAULT_LIMIT = 20
 /** Largest page a caller may request. */
 export const REVIEW_PAGE_MAX_LIMIT = 100
-/** Most recent messages shown per thread. */
+/** Most recent readable messages shown per target conversation. */
 export const REVIEW_HISTORY_LIMIT = 5
 /** Stable local author marker for the assistant's own sent history. */
 export const REVIEW_ASSISTANT_AUTHOR = 'assistant' as const
+/** Maximum concurrent target-conversation history reads for one page. */
+export const REVIEW_HISTORY_CONCURRENCY = 8
+/** Per-conversation ceiling for one history read. */
+export const REVIEW_HISTORY_TIMEOUT_MS = 4_000
+/** Whole-page budget for history reads; unresolved conversations degrade. */
+export const REVIEW_HISTORY_DEADLINE_MS = 12_000
 
 const CURSOR_VERSION = 1
 const CURSOR_SORT = 'updatedAt:desc,id:desc'
@@ -218,213 +228,209 @@ function reviewTargetOf(decision: Decision, context: PageContext): ReviewTarget 
   }
 }
 
-interface HistoryItemInternal {
-  readonly item: ReviewHistoryItem
-  readonly atMs: number
-  readonly rank: number
-  readonly id: string
+/** Async source of one target conversation's real recent history. */
+export interface ReviewHistoryReader {
+  recentMessages(target: ChannelHistoryTarget, limit?: number): Promise<readonly ChannelHistoryMessage[]>
 }
 
-function directionRank(direction: ReviewHistoryItem['direction']): number {
-  return direction === 'incoming' ? 0 : 1
+/** Optional seams for the read-only inbox projection. */
+export interface ReviewReadIo {
+  /** Target-conversation history reader; absent means every card is unavailable. */
+  readonly history?: ReviewHistoryReader
+  /** Maximum concurrent history reads; defaults to 8. */
+  readonly historyConcurrency?: number
+  /** Per-conversation read timeout; defaults to 4 s. */
+  readonly historyTimeoutMs?: number
+  /** Whole-page history budget; defaults to 12 s. */
+  readonly historyDeadlineMs?: number
 }
 
-/** Ascending order: time, then incoming before outgoing, then id. */
-function compareHistory(left: HistoryItemInternal, right: HistoryItemInternal): number {
+function positiveInt(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : fallback
+}
+
+function compareHistoryItems(
+  left: { readonly atMs: number; readonly ordinal: number },
+  right: { readonly atMs: number; readonly ordinal: number },
+): number {
   if (left.atMs !== right.atMs) return left.atMs - right.atMs
-  if (left.rank !== right.rank) return left.rank - right.rank
-  if (left.id < right.id) return -1
-  if (left.id > right.id) return 1
-  return 0
+  return left.ordinal - right.ordinal
 }
 
-interface GroupedHistory {
-  readonly items: Map<string, ReviewHistoryItem[]>
-  readonly unavailable: Set<string>
-}
-
-function groupHistory(incoming: readonly Row[], outgoing: readonly Row[], keys: ReadonlySet<string>): GroupedHistory {
-  const grouped = new Map<string, HistoryItemInternal[]>()
-  const unavailable = new Set<string>()
-  const push = (
-    key: string,
-    direction: ReviewHistoryItem['direction'],
-    id: string,
-    authorId: string,
-    authorName: string,
-    text: string,
-    at: string,
-    atMs: number,
-  ) => {
-    if (!keys.has(key)) return
-    const list = grouped.get(key) ?? []
-    list.push({
-      item: { id, direction, authorId, authorName, text, at },
-      atMs,
-      rank: directionRank(direction),
-      id,
-    })
-    grouped.set(key, list)
-  }
-
-  for (const row of incoming) {
-    const key = nonEmptyString(row['thread_key'])
-    // The window query computes malformed counts across the whole eligible
-    // partition before truncating, so a bad row beyond the top five still
-    // degrades this thread exactly as a full scan used to.
-    if (key !== null && keys.has(key) && Number(row['malformed_count'] ?? 0) > 0) unavailable.add(key)
-    const id = nonEmptyString(row['id'])
-    const authorId = nonEmptyString(row['sender_id'])
-    const authorName = typeof row['sender_nick'] === 'string' ? (row['sender_nick'] as string) : null
-    const text = typeof row['text'] === 'string' ? (row['text'] as string) : null
-    const at = typeof row['at'] === 'string' ? (row['at'] as string) : null
-    const atMs = at === null ? Number.NaN : Date.parse(at)
-    if (
-      key === null ||
-      id === null ||
-      authorId === null ||
-      authorName === null ||
-      text === null ||
-      at === null ||
-      !Number.isFinite(atMs)
-    ) {
-      if (key !== null && keys.has(key)) unavailable.add(key)
-      continue
-    }
-    push(key, 'incoming', id, authorId, authorName, text, at, atMs)
-  }
-
-  for (const row of outgoing) {
-    const key = nonEmptyString(row['thread_key'])
-    if (key !== null && keys.has(key) && Number(row['malformed_count'] ?? 0) > 0) unavailable.add(key)
-    const id = nonEmptyString(row['id'])
-    const text = typeof row['text'] === 'string' ? (row['text'] as string) : null
-    const at = typeof row['sent_at'] === 'string' ? (row['sent_at'] as string) : null
-    const atMs = at === null ? Number.NaN : Date.parse(at)
-    if (key === null || id === null || text === null || at === null || !Number.isFinite(atMs)) {
-      if (key !== null && keys.has(key)) unavailable.add(key)
-      continue
-    }
-    push(key, 'outgoing', id, REVIEW_ASSISTANT_AUTHOR, REVIEW_ASSISTANT_AUTHOR, text, at, atMs)
-  }
-
-  const items = new Map<string, ReviewHistoryItem[]>()
-  for (const key of keys) {
-    if (unavailable.has(key)) continue
-    const list = (grouped.get(key) ?? []).sort(compareHistory)
-    // Latest five of this thread, returned oldest → newest for reading.
-    items.set(
-      key,
-      list.slice(-REVIEW_HISTORY_LIMIT).map((entry) => entry.item),
-    )
-  }
-  return { items, unavailable }
+/** Stable dedupe key: groups by conversation id, DMs by peer address. */
+function historyKey(target: ChannelHistoryTarget): string {
+  return target.kind === 'dm' ? `dm:${target.peer}` : `group:${target.conversationId}`
 }
 
 /**
- * Per-thread bounded history reads.
+ * Derive the read-only history target from the already proven ReviewTarget.
  *
- * Each direction ranks its eligible rows inside SQLite and materializes at
- * most `REVIEW_HISTORY_LIMIT` rows per thread (`ORDER BY at DESC, id DESC`).
- * `malformed_count` is computed over the whole eligible partition before that
- * top-N cut, so a malformed or unreadable row anywhere in the thread still
- * marks that thread's history unavailable without shipping every row to JS.
- * The caller merges the ≤5 + ≤5 rows per thread, sorts ascending and keeps the
- * latest five — exactly the global latest five because each direction only
- * needs its own latest five to compete for that union.
+ * `reviewTargetOf` uses the same persisted message/thread and `threadTarget`
+ * as approval/sending. A missing thread, missing/mismatched message or a DM
+ * whose peer cannot be proven has no history target, so its card degrades to
+ * unavailable instead of guessing from a stored conversation id.
  */
-const INCOMING_HISTORY_SQL = (placeholders: string): string =>
-  `WITH eligible AS (
-     SELECT m.id AS id, m.thread_key AS thread_key, m.sender_id AS sender_id, m.sender_nick AS sender_nick,
-            m.text AS text, m.at AS at,
-            CASE
-              WHEN typeof(m.id) = 'text' AND length(m.id) > 0
-               AND typeof(m.thread_key) = 'text' AND length(m.thread_key) > 0
-               AND typeof(m.sender_id) = 'text' AND length(m.sender_id) > 0
-               AND typeof(m.sender_nick) = 'text'
-               AND typeof(m.text) = 'text'
-               AND typeof(m.at) = 'text' AND julianday(m.at) IS NOT NULL
-              THEN 0 ELSE 1
-            END AS malformed
-     FROM messages m
-     WHERE m.thread_key IN (${placeholders})
-       AND NOT EXISTS (
-         SELECT 1 FROM decisions d
-         WHERE d.message_id = m.id AND d.status = 'deferred' AND d.reason = 'echo'
-       )
-   ),
-   marked AS (
-     SELECT *, SUM(malformed) OVER (PARTITION BY thread_key) AS malformed_count FROM eligible
-   ),
-   ranked AS (
-     SELECT *, ROW_NUMBER() OVER (PARTITION BY thread_key ORDER BY at DESC, id DESC) AS rn FROM marked
-   )
-   SELECT id, thread_key, sender_id, sender_nick, text, at, malformed_count
-   FROM ranked
-   WHERE rn <= ${REVIEW_HISTORY_LIMIT}`
-
-const OUTGOING_HISTORY_SQL = (placeholders: string): string =>
-  `WITH eligible AS (
-     SELECT o.id AS id, o.thread_key AS thread_key, o.text AS text, o.sent_at AS sent_at,
-            CASE
-              WHEN typeof(o.id) = 'text' AND length(o.id) > 0
-               AND typeof(o.thread_key) = 'text' AND length(o.thread_key) > 0
-               AND typeof(o.text) = 'text'
-               AND typeof(o.sent_at) = 'text' AND julianday(o.sent_at) IS NOT NULL
-              THEN 0 ELSE 1
-            END AS malformed
-     FROM outbound o
-     WHERE o.thread_key IN (${placeholders}) AND o.status = 'sent' AND o.sent_at IS NOT NULL
-   ),
-   marked AS (
-     SELECT *, SUM(malformed) OVER (PARTITION BY thread_key) AS malformed_count FROM eligible
-   ),
-   ranked AS (
-     SELECT *, ROW_NUMBER() OVER (PARTITION BY thread_key ORDER BY sent_at DESC, id DESC) AS rn FROM marked
-   )
-   SELECT id, thread_key, text, sent_at, malformed_count
-   FROM ranked
-   WHERE rn <= ${REVIEW_HISTORY_LIMIT}`
-
-function readGrouped(store: Store, keys: readonly string[]): GroupedHistory {
-  const placeholders = keys.map(() => '?').join(', ')
-  const incoming = store.db.prepare(INCOMING_HISTORY_SQL(placeholders)).all(...keys) as unknown as Row[]
-  const outgoing = store.db.prepare(OUTGOING_HISTORY_SQL(placeholders)).all(...keys) as unknown as Row[]
-  return groupHistory(incoming, outgoing, new Set(keys))
+function historyTargetOf(target: ReviewTarget | null): ChannelHistoryTarget | undefined {
+  if (target === null) return undefined
+  if (target.conversationType === 'dm') {
+    const peer = (target.peer ?? '').trim()
+    if (peer === '' || peer.startsWith('-')) return undefined
+    if (peer.startsWith('open:') && peer.slice('open:'.length).trim() === '') return undefined
+    const conversationId = target.conversationId.trim()
+    return { kind: 'dm', peer, ...(conversationId === '' ? {} : { conversationId }) }
+  }
+  const conversationId = target.conversationId.trim()
+  if (conversationId === '' || conversationId.startsWith('-')) return undefined
+  return { kind: 'group', conversationId }
 }
 
 /**
- * Load history for every thread on the page with two batched queries. If a
- * batch query fails, each thread is retried alone so one unreadable thread
- * degrades only its own card; a failure of the per-thread read marks that
- * thread unavailable instead of failing the page.
+ * Map one target conversation's reader result onto the wire history shape.
+ *
+ * The whole list is refused when any row is unusable or belongs to another
+ * conversation: a group requires every row's conversationId to equal the
+ * target; a DM accepts any single non-empty returned conversationId (the
+ * stored id may be the peer id) but rejects mixed/missing ids. The result is
+ * ordered oldest → newest, cut to the latest five and never deduplicated by
+ * text. Equal instants keep the reader's input order (stable ordinal tie,
+ * never an id sort). Outgoing assistant messages use the stable `assistant`
+ * author the UI already localizes; incoming messages keep the service's
+ * sender identity.
  */
-function loadHistories(store: Store, threadKeys: readonly string[]): Map<string, ReviewHistoryItem[] | null> {
-  const result = new Map<string, ReviewHistoryItem[] | null>()
-  const keys = [...new Set(threadKeys)]
-  const valid = keys.filter((key) => key.length > 0)
-  for (const key of keys) if (key.length === 0) result.set(key, null)
-  if (valid.length === 0) return result
+function normalizeHistory(messages: unknown, target: ChannelHistoryTarget): ReviewHistoryItem[] | null {
+  if (!Array.isArray(messages)) return null
+  let responseConversationId: string | undefined
+  const entries: {
+    readonly atMs: number
+    readonly ordinal: number
+    readonly item: ReviewHistoryItem
+  }[] = []
+  for (let ordinal = 0; ordinal < messages.length; ordinal += 1) {
+    const raw = messages[ordinal] as unknown
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const record = raw as Record<string, unknown>
+    const id = record['id']
+    const sourceConversationId = record['conversationId']
+    const outgoing = record['outgoing']
+    const text = record['text']
+    const at = record['at']
+    if (typeof id !== 'string' || id.trim() === '') return null
+    if (typeof sourceConversationId !== 'string' || sourceConversationId.trim() === '') return null
+    if (target.kind === 'group') {
+      if (sourceConversationId !== target.conversationId) return null
+    } else {
+      if (responseConversationId === undefined) responseConversationId = sourceConversationId
+      else if (sourceConversationId !== responseConversationId) return null
+    }
+    if (typeof outgoing !== 'boolean') return null
+    if (typeof text !== 'string' || text.trim() === '') return null
+    if (typeof at !== 'string') return null
+    const atMs = Date.parse(at)
+    if (!Number.isFinite(atMs)) return null
+    let authorId: string
+    let authorName: string
+    if (outgoing) {
+      authorId = REVIEW_ASSISTANT_AUTHOR
+      authorName = REVIEW_ASSISTANT_AUTHOR
+    } else {
+      const senderId = record['senderId']
+      const senderName = record['senderName']
+      if (typeof senderId !== 'string' || senderId.trim() === '') return null
+      if (typeof senderName !== 'string' || senderName.trim() === '') return null
+      authorId = senderId
+      authorName = senderName
+    }
+    entries.push({
+      atMs,
+      ordinal,
+      item: {
+        id,
+        direction: outgoing ? 'outgoing' : 'incoming',
+        authorId,
+        authorName,
+        text,
+        at: new Date(atMs).toISOString(),
+      },
+    })
+  }
+  entries.sort(compareHistoryItems)
+  return entries.slice(-REVIEW_HISTORY_LIMIT).map((entry) => ({ ...entry.item }))
+}
 
-  let grouped: GroupedHistory
-  try {
-    grouped = readGrouped(store, valid)
-  } catch {
-    grouped = { items: new Map(), unavailable: new Set() }
-    for (const key of valid) {
-      try {
-        const one = readGrouped(store, [key])
-        if (one.unavailable.has(key)) grouped.unavailable.add(key)
-        else grouped.items.set(key, one.items.get(key) ?? [])
-      } catch {
-        grouped.unavailable.add(key)
+/**
+ * Read each distinct target's history once, bounded by the
+ * configured concurrency, per-read timeout and page deadline. A failed,
+ * malformed, timed-out or missing reader affects only that target's cards;
+ * successful targets already observed keep their results.
+ */
+async function loadHistories(
+  targets: readonly ChannelHistoryTarget[],
+  io: ReviewReadIo,
+): Promise<Map<string, ReviewHistoryItem[] | null>> {
+  const unique = new Map<string, ChannelHistoryTarget>()
+  for (const target of targets) {
+    const key = historyKey(target)
+    if (!unique.has(key)) unique.set(key, target)
+  }
+  const result = new Map<string, ReviewHistoryItem[] | null>()
+  if (unique.size === 0) return result
+  const reader = io.history
+  if (reader === undefined || typeof reader.recentMessages !== 'function') {
+    for (const key of unique.keys()) result.set(key, null)
+    return result
+  }
+  const concurrency = positiveInt(io.historyConcurrency, REVIEW_HISTORY_CONCURRENCY)
+  const timeoutMs = positiveInt(io.historyTimeoutMs, REVIEW_HISTORY_TIMEOUT_MS)
+  const deadlineMs = positiveInt(io.historyDeadlineMs, REVIEW_HISTORY_DEADLINE_MS)
+  const deadlineAt = Date.now() + deadlineMs
+
+  const entries = [...unique.entries()]
+  const readOne = (target: ChannelHistoryTarget): Promise<ReviewHistoryItem[] | null> =>
+    new Promise((resolve) => {
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finish = (value: ReviewHistoryItem[] | null): void => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        resolve(value)
       }
+      const remaining = deadlineAt - Date.now()
+      if (remaining <= 0) {
+        finish(null)
+        return
+      }
+      timer = setTimeout(() => finish(null), Math.min(timeoutMs, remaining))
+      let pending: Promise<readonly ChannelHistoryMessage[]> | readonly ChannelHistoryMessage[]
+      try {
+        pending = reader.recentMessages(target, REVIEW_HISTORY_LIMIT)
+      } catch {
+        finish(null)
+        return
+      }
+      Promise.resolve(pending).then(
+        (messages) => {
+          try {
+            finish(normalizeHistory(messages, target))
+          } catch {
+            finish(null)
+          }
+        },
+        () => finish(null),
+      )
+    })
+
+  let next = 0
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = next
+      next += 1
+      if (index >= entries.length) return
+      const [key, target] = entries[index] as [string, ChannelHistoryTarget]
+      result.set(key, await readOne(target))
     }
   }
-  for (const key of valid) {
-    if (grouped.unavailable.has(key)) result.set(key, null)
-    else result.set(key, grouped.items.get(key) ?? [])
-  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, entries.length) }, () => worker()))
   return result
 }
 
@@ -436,7 +442,11 @@ function loadHistories(store: Store, threadKeys: readonly string[]): Map<string,
  * `drafted` decision without a readable draft object is not a reviewable draft
  * and is not listed.
  */
-export function readReviewPage(store: Store, options: ReviewListOptions = {}): ReviewPage {
+export async function readReviewPage(
+  store: Store,
+  options: ReviewListOptions = {},
+  io: ReviewReadIo = {},
+): Promise<ReviewPage> {
   const limit = pageLimit(options.limit)
   let position = options.cursor === undefined ? undefined : decodeReviewCursor(options.cursor)
   // Scan in bounded batches. Only readable drafts count toward the page and
@@ -486,21 +496,26 @@ export function readReviewPage(store: Store, options: ReviewListOptions = {}): R
     store,
     page.map((entry) => entry.decision),
   )
-  const histories = loadHistories(
-    store,
-    page.map((entry) => entry.decision.threadKey),
-  )
+  const cards = page.map(({ decision, draft }) => {
+    const target = reviewTargetOf(decision, context)
+    return { decision, draft, target, historyTarget: historyTargetOf(target) }
+  })
+  const historyTargets: ChannelHistoryTarget[] = []
+  for (const { historyTarget } of cards) {
+    if (historyTarget !== undefined) historyTargets.push(historyTarget)
+  }
+  const histories = await loadHistories(historyTargets, io)
 
-  const items: ReviewItem[] = page.map(({ decision, draft }) => {
-    const historyItems = histories.get(decision.threadKey)
+  const items: ReviewItem[] = cards.map(({ decision, draft, target, historyTarget }) => {
+    const historyItems = historyTarget === undefined ? null : (histories.get(historyKey(historyTarget)) ?? null)
     return {
       id: decision.id,
       draft: { text: draft.text, researched: draft.researched, sources: [...draft.sources] },
-      target: reviewTargetOf(decision, context),
+      target,
       history:
-        historyItems === undefined || historyItems === null
+        historyItems === null
           ? { status: 'unavailable' as const, items: [] }
-          : { status: 'ok' as const, items: historyItems },
+          : { status: 'ok' as const, items: historyItems.map((item) => ({ ...item })) },
       createdAt: decision.at,
       updatedAt: decision.updatedAt,
     }

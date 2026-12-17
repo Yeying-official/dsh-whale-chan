@@ -1,6 +1,8 @@
 # 002 授权与回复策略
 
 > 当前状态：WS3 已实现回复策略（`src/brain/policy.ts`、`rate-limit.ts`、`loop-guard.ts`）；WS15 让目标行的 `mentionOnly` 真正参与判定，并按消息来源解析目标行（见 §6.1）；WS18 新增目标级审批模式（§7.1）与自聊单通道例外（§5.1）；WS22（v0.11.0）新增 `all` 全部会话目标（§11）；WS22-fix1（v0.11.1，已合并 `main` `1d2702b`）修订 §11：全量单聊流在识别到主人发送者时继承自聊输入放行（全量群流不继承）；且 `all` 启用时只有 `enabled` 的显式目标行能覆盖 `all`，被禁用的显式 group/dm 行被忽略、由 `all` 接管；`all` 未启用时旧规则不变。**WS23（v0.12.0，已通过 PR #3 合并到 `main`，merge commit `c05a880`（parents `1d2702b` + `6d972c1`；提交链 `d470747→cab2d86→4286157→b1cd704→6d972c1→c05a880`）；已构建/验证；未打 tag、未发布 npm/GitHub Release；合并后主检出 `main` `c05a880` 实跑 `pnpm check` exit 0，1424 passed + 3 skipped tests，Duration 47.69s）新增 §12：`review` 草稿可由人工在面板「审核」页原样批准进入既有发送队列或驳回不发送；批准不重跑模型/闸门/设置、不撤销已入队发送。**（详见 §11.2、§11.3、§11.6、§12）。
+>
+> **v0.12.1 修复候选注记（2026-12-16，WS23 审核历史目标会话纠正）**：分支 `fix/ws23-review-history-conversation`（基于 `main` `b68627d`，修复提交 `83271d4`；独立审核通过，待 lead 最终门禁、PR、合并与发布；未合并、未打 tag、未发布）。本次不改回复策略/审批模式/授权模型，仅将审核历史读源改为目标会话的只读 DWS 最近消息（不再读本地 `messages`/`outbound` 拼历史，无本地回退；外部历史不缓存、不落库）；§12 已补正：历史不可用只降级该卡并由 UI 既有门禁禁用批准、保留驳回，服务端批准仍只依持久 target/context 校验、不因历史不可用拒绝；无自动发送、无重跑模型不变量不变。
 > 本文说明“一条消息什么时候可以被回复、以什么方式回复”，以及为什么它**不授予**任何
 > 任务执行权。任务批准见 [003 执行](003-execution.md)，发送与 AI 角标见
 > [010 设计摘要](010-design.md) §2。
@@ -304,7 +306,7 @@
 - **全量群流不继承**：`all-group` 流中主人自己的消息仍按 `skip:'self'` 过滤（即使正文 @ 主人/`@我`）；普通显式目标不变。**识别不出主人时不保证被视为自聊**：若真实 `auth status` 返回 staff id，而全量事件 only 带另一 open id，`selfById` 不命中；此时 `ownerNick` 与事件昵称严格相等才会被识别为主人（在 all-dm 上 → 自聊输入放行；在 all-group 上 → `skip:'self'`）。如果 `ownerNick` 缺失/不同，all-dm 消息**不会被过滤**，而是按普通 DM（发送者 open id、`addressed:true`）进入分类/回复；all-group 消息按普通群消息进入（是否 `addressed` 由正文 @ownerNick/`@我` 决定）。这是 SF-2 身份命名空间的边界，v0.11.1 未改变识别方式，也没有引入持久别名/身份猜测。
 - **启用前必须真机验证（未验证前不得宣称保证）**：用真实账号核对 `dws auth status --format json`（或等价命令）返回的 `userId`/`staff_id`/`user_name` 等别名与全量事件 `sender_open_dingtalk_id`/`sender` 的对应关系；实际让主人自己的账号在测试群 @ 与测试单聊中各发一条：① 单聊消息应被本地识别为主人（id 等值或昵称兜底命中）并作为自聊输入进入、按 `all`/显式行策略得到回复或草稿（而不是在 state.db 中完全没有 DM 记录）；② 助手回复的回流被 `deferred / echo`、模型不重复调用；③ 群聊里主人自己的消息仍被 `skip:'self'` 过滤；④ 昵称缺失或改名时记录实际行为（是否会按普通 DM 进入）。dws skill 文档称当前用户自发消息会做 self-loop 过滤，但本插件未真机验证该上游保证，仍保留本地 self 过滤作为第二道。自动化回归只覆盖合成事件的本地逻辑（`channel-normalize`、`brain-policy`、`pipeline-all-conversations`），不代替真实账号验收；详见 [WS22-fix1 报告](test-reports/WS22-fix1.md) 与 [013 安全](013-security.md) §16。
 
-## 12. 人工审核与发送授权（WS23 / v0.12.0）
+## 12. 人工审核与发送授权（WS23 / v0.12.0；v0.12.1 历史读源纠正）
 
 `review` 模式（显式 `replyMode='review'`、静默时段、限速、最小间隔、`autoReply=false` 或 `all` 默认策略等导致的降级）只产生 `drafted` 草稿，**绝不自动外发**。v0.12.0 起，主人在面板「审核」页签可对每张卡二选一：
 
@@ -318,8 +320,9 @@
 - **批准是唯一的人工发送入口，不是第二条发送路径**：仍只经 `Engine.queueReply → Outbound → effects('send') → channel.send`；没有直接调用通道或另造 effect。可选人工审核来源是 `queueReply` 的增量参数，自动回复调用不传它，自动回复的事件/状态/发送行为不变。
 - **不重查、不撤回**：批准只验证决策仍 `drafted`、草稿可读、持久化原消息/线程存在且归属该线程并能推导出可发送目标（否则 `409 reviewContextMissing`，不推进状态、仍可驳回）。批准成功后不重新执行 `gateReply`、不重读 `replyMode`/名单/静默/限速/审批模式，也不因之后目标行被停用、删除或模式改变而撤回已入队发送——人工批准即对该原文与目标的一次性授权。批准成功后再调用批准/驳回会被拒为 `409 notReviewable`（重复/并发失败方或已有 Outbound 状态/归属不一致 fail-closed，不复用旧 Outbound）。
 - **不新增外发能力**：不能编辑草稿、换目标、批注、批量批准/驳回、重新生成、撤回已批准发送或重发；批准不改变发送者名单、任务审批门、任务自动模式（`approvalMode`）、`dryRun` 或发送层 AI 角标/幂等/回执规则。`dryRun` 等发送层设置仍按原语义作用于入队后的发送。
-- **历史/上下文降级是安全收紧**：卡片目标缺失时批准禁用（API 也拒绝）；历史不可用（查询失败或该线程存在畸形/不可读行）时该卡批准禁用、驳回仍可；空历史 `status='ok'` 不妨碍批准。列表/历史读取只读，不改变任何状态或入队。
-- **撤销与限制**：已入队发送不能在审核页撤销；无实时推送（手动刷新/分页）；每线程历史最多 5 条且只纳入 `status='sent'` 的已确认出站；旧无 `thread_key` 归属的 Outbound 不进历史；历史不可用仅降级该卡。详见 [WS23 设计](pr/WS23-review-inbox.md) 与 [WS23 测试报告](test-reports/WS23.md)。
+- **审核历史只读且来自外部目标会话（v0.12.1）**：审核历史由 `ReplyReviewService.list`/`review-read` 经可选 `ChannelHistoryPort.recentMessages` 只读查询目标会话的 DWS 最近消息——群聊 `--group <conversationId>`；单聊按目标 peer `--open-dingtalk-id`/`--user`（不再把存储 cid 当群查询）；每卡最近 5 条可读文本、时间升序（同秒按 DWS raw desc 反转）、合法空文本/媒体/系统消息跳过；历史不缓存、不落库、无本地回退，不读本地 `messages`/`outbound`。目标必须由持久 message+thread 证明（`threadKey` 一致；DM 可证明 peer），否则该卡不查 reader、`unavailable`。历史读取不改变任何状态或入队，也不触发模型调用/发送。
+- **历史/上下文降级是安全收紧（边界以 v0.12.1 为准）**：卡片目标/上下文缺失时 UI 禁用批准（API 批准以 `409 reviewContextMissing` 拒绝、不推进状态、仍可驳回）；历史不可用/畸形/超时只令该目标卡 `history.status='unavailable'`，UI 禁用批准、驳回仍可；空历史 `status='ok'` 不妨碍批准。**服务端批准 API 仍仅依持久 target/context 校验、不因历史不可用拒绝（既有语义），但 UI 保留历史 unavailable 禁用批准并提示；** 目标/历史读取均为只读，不改变任何状态、不入队。
+- **撤销与限制**：已入队发送不能在审核页撤销；无实时推送（手动刷新/分页）；每卡历史最多 5 条可读文本、来自目标会话只读 DWS 的一页 `desc` 窗口（`--limit` 50–100 行；wanted=5 时为 50；可读不足 wanted 返回已有、未做第二页续读）；外部历史不缓存、不落库；失败/超时只降级该目标卡；旧本地 `outbound.thread_key`/索引/回填仅 schema 兼容、不再是历史读源。审核批准仍不重查设置、不撤销已入队发送、无自动发送、不重跑模型/分类/检索/闸门（v0.12.1 未改）。详见 [WS23 设计](pr/WS23-review-inbox.md)、[WS23 历史会话纠正设计](pr/WS23-history-conversation-fix.md) 与 [WS23-fix1 测试报告](test-reports/WS23-fix1.md)。
 
 ## 相关文档
 

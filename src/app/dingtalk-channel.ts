@@ -8,6 +8,7 @@
  */
 import { DingTalkChannel, type DingTalkChannelOptions } from '../channel/index.ts'
 import type { Settings } from '../shared/settings.ts'
+import type { ChannelHistoryMessage, ChannelHistoryTarget } from './channel-port.ts'
 import type { ChannelAuthState, ChannelHealthState, ChannelRuntime, ChannelSendDetail } from './channel-runtime.ts'
 import { ALL_TARGET_ID, type TargetKind } from '../shared/limits.ts'
 import type { TargetCandidate, TargetDraft, TargetValidation } from '../shared/models.ts'
@@ -34,6 +35,10 @@ export class DingTalkChannelRuntime implements ChannelRuntime {
 
   async probeAuth(): Promise<ChannelAuthState> {
     return await this.channel.probeAuth()
+  }
+
+  async recentMessages(target: ChannelHistoryTarget, limit?: number): Promise<readonly ChannelHistoryMessage[]> {
+    return await this.channel.recentMessages(target, limit)
   }
 
   health(): ChannelHealthState {

@@ -102,7 +102,66 @@ const api = (path: string) => `/whale-chan/api${path}`
 
 describe('review inbox over the real runtime and HTTP API', () => {
   it('drafts under the review gate without an outbound or send, and GET reviews is read-only', async () => {
-    const h = await start({ settings: REVIEW_SETTINGS })
+    const channel = new FakeChannel()
+    // Six real target-conversation messages, newest first, so the HTTP page
+    // must return the latest five ascending from this conversation only.
+    channel.historyByConversation.set('conv-1', [
+      {
+        id: 'dws-6',
+        conversationId: 'conv-1',
+        senderId: 'real-user-6',
+        senderName: '真实用户六',
+        text: '最新真实消息',
+        at: '2026-11-02T08:59:30.000Z',
+        outgoing: false,
+      },
+      {
+        id: 'dws-5',
+        conversationId: 'conv-1',
+        senderId: 'real-user-5',
+        senderName: '真实用户五',
+        text: '真实消息五',
+        at: '2026-11-02T08:58:30.000Z',
+        outgoing: false,
+      },
+      {
+        id: 'dws-4',
+        conversationId: 'conv-1',
+        senderId: 'bot-1',
+        senderName: '鲸鱼酱',
+        text: '助手已经发出的真实回复',
+        at: '2026-11-02T08:57:30.000Z',
+        outgoing: true,
+      },
+      {
+        id: 'dws-3',
+        conversationId: 'conv-1',
+        senderId: 'real-user-3',
+        senderName: '真实用户三',
+        text: '真实消息三',
+        at: '2026-11-02T08:56:30.000Z',
+        outgoing: false,
+      },
+      {
+        id: 'dws-2',
+        conversationId: 'conv-1',
+        senderId: 'real-user-2',
+        senderName: '真实用户二',
+        text: '真实消息二',
+        at: '2026-11-02T08:55:30.000Z',
+        outgoing: false,
+      },
+      {
+        id: 'dws-1',
+        conversationId: 'conv-1',
+        senderId: 'real-user-1',
+        senderName: '真实用户一',
+        text: '最早的一条应被截掉',
+        at: '2026-11-02T08:54:30.000Z',
+        outgoing: true,
+      },
+    ])
+    const h = await start({ settings: REVIEW_SETTINGS, channel })
     await deliver(h)
 
     const decision = latestDecision(h)
@@ -152,26 +211,211 @@ describe('review inbox over the real runtime and HTTP API', () => {
         status: 'ok',
         items: [
           {
-            id: 'message-1',
+            id: 'dws-2',
             direction: 'incoming',
-            authorId: 'user-1',
-            authorName: 'Alice',
-            text: '你好',
-            at: '2026-11-02T08:59:00.000Z',
+            authorId: 'real-user-2',
+            authorName: '真实用户二',
+            text: '真实消息二',
+            at: '2026-11-02T08:55:30.000Z',
+          },
+          {
+            id: 'dws-3',
+            direction: 'incoming',
+            authorId: 'real-user-3',
+            authorName: '真实用户三',
+            text: '真实消息三',
+            at: '2026-11-02T08:56:30.000Z',
+          },
+          {
+            id: 'dws-4',
+            direction: 'outgoing',
+            authorId: 'assistant',
+            authorName: 'assistant',
+            text: '助手已经发出的真实回复',
+            at: '2026-11-02T08:57:30.000Z',
+          },
+          {
+            id: 'dws-5',
+            direction: 'incoming',
+            authorId: 'real-user-5',
+            authorName: '真实用户五',
+            text: '真实消息五',
+            at: '2026-11-02T08:58:30.000Z',
+          },
+          {
+            id: 'dws-6',
+            direction: 'incoming',
+            authorId: 'real-user-6',
+            authorName: '真实用户六',
+            text: '最新真实消息',
+            at: '2026-11-02T08:59:30.000Z',
           },
         ],
       },
       createdAt: decision.at,
       updatedAt: decision.updatedAt,
     })
+    // The local message row ('message-1' / '你好') never stands in for the
+    // target conversation's real history.
+    expect(JSON.stringify(body.items[0]?.history)).not.toContain('你好')
+    expect(JSON.stringify(body.items[0]?.history)).not.toContain('最早的一条应被截掉')
+    expect(channel.historyCalls).toEqual([{ target: { kind: 'group', conversationId: 'conv-1' }, limit: 5 }])
 
     const second = await request(server.baseUrl, api('/reviews'))
     expect(second.status).toBe(200)
     expect(await second.json()).toEqual(body)
+    expect(channel.historyCalls).toEqual([
+      { target: { kind: 'group', conversationId: 'conv-1' }, limit: 5 },
+      { target: { kind: 'group', conversationId: 'conv-1' }, limit: 5 },
+    ])
     expect(snapshot()).toEqual(before)
     expect(h.channel.sends).toEqual([])
     expect(rawOutbounds(h)).toHaveLength(0)
     expect(countEffects(h, 'send')).toBe(0)
+  })
+
+  it('keeps GET reviews 200 with unavailable history when DWS history fails; approval context is unchanged', async () => {
+    const channel = new FakeChannel()
+    channel.historyByConversation.set('conv-1', new Error('dws chat +chat-messages exited 3'))
+    const h = await start({ settings: REVIEW_SETTINGS, channel })
+    await deliver(h)
+    const decision = latestDecision(h)
+    const server = await serve(h)
+
+    const listed = await request(server.baseUrl, api('/reviews'))
+    expect(listed.status).toBe(200)
+    const body = (await listed.json()) as {
+      items: {
+        id: string
+        draft: { text: string; researched: boolean; sources: string[] }
+        target: Record<string, unknown> | null
+        history: { status: string; items: unknown[] }
+      }[]
+    }
+    expect(body.items).toHaveLength(1)
+    expect(body.items[0]).toMatchObject({
+      id: decision.id,
+      draft: decision.draft,
+      target: {
+        title: 'target-1',
+        conversationType: 'group',
+        threadKey: decision.threadKey,
+        targetId: 'target-1',
+        conversationId: 'conv-1',
+      },
+      history: { status: 'unavailable', items: [] },
+    })
+    expect(channel.historyCalls).toEqual([{ target: { kind: 'group', conversationId: 'conv-1' }, limit: 5 }])
+
+    // History is read-only display data: its failure neither fails the list
+    // nor changes the existing persisted-context approval semantics.
+    const approved = await request(server.baseUrl, api(`/reviews/${encodeURIComponent(decision.id)}/approve`), {
+      method: 'POST',
+    })
+    expect(approved.status).toBe(200)
+    expect(await approved.json()).toMatchObject({
+      decisionId: decision.id,
+      action: 'approved',
+      status: 'sending',
+    })
+    await h.runtime.effects.idle()
+    expect(channel.sends).toHaveLength(1)
+    expect(channel.sends[0]).toMatchObject({
+      text: decision.draft?.text,
+      threadKey: decision.threadKey,
+      target: { kind: 'at-me', conversationId: 'conv-1' },
+    })
+    expect(h.runtime.store.outbound.get(channel.sends[0]?.id ?? '')?.status).toBe('sent')
+  })
+
+  it('reads DM rail card history via the real HTTP path using the proven peer and actual returned cid', async () => {
+    const channel = new FakeChannel()
+    channel.historyByPeer.set('open:od-dm-real', [
+      {
+        id: 'dm-dws-old',
+        conversationId: 'cidRkV-actual-dm',
+        senderId: 'dm-peer',
+        senderName: '私聊用户',
+        text: '私聊较早真实消息',
+        at: '2026-11-02T08:00:00.000Z',
+        outgoing: false,
+      },
+      {
+        id: 'dm-dws-new',
+        conversationId: 'cidRkV-actual-dm',
+        senderId: 'bot',
+        senderName: '鲸鱼酱',
+        text: '私聊较新真实回复',
+        at: '2026-11-02T08:01:00.000Z',
+        outgoing: true,
+      },
+    ])
+    const h = await start({ settings: REVIEW_SETTINGS, channel })
+    const { decision } = h.runtime.engine.receive(
+      inboundMessage({
+        id: 'message-dm-http',
+        kind: 'dm',
+        threadKey: 'dm:user-dm-http',
+        targetId: 'target-1',
+        conversationId: 'DO2-stored-peer-id',
+        conversationType: 'direct',
+        title: '私聊用户',
+        sender: { userId: 'user-dm-http', nick: '私聊用户', openDingTalkId: 'od-dm-real' },
+        text: '私聊原始消息',
+      }),
+    )
+    h.runtime.engine.classify(decision.id, { intent: 'chat' })
+    h.runtime.engine.draft(decision.id, { text: '私聊草稿', researched: false, sources: [] })
+    const server = await serve(h)
+
+    const listed = await request(server.baseUrl, api('/reviews'))
+    expect(listed.status).toBe(200)
+    const body = (await listed.json()) as {
+      items: {
+        id: string
+        target: Record<string, unknown> | null
+        history: { status: string; items: Record<string, unknown>[] }
+      }[]
+    }
+    expect(body.items).toHaveLength(1)
+    expect(channel.historyCalls).toEqual([
+      {
+        target: { kind: 'dm', peer: 'open:od-dm-real', conversationId: 'DO2-stored-peer-id' },
+        limit: 5,
+      },
+    ])
+    expect(body.items[0]).toMatchObject({
+      id: decision.id,
+      target: {
+        title: '私聊用户',
+        conversationType: 'dm',
+        threadKey: 'dm:user-dm-http',
+        targetId: 'target-1',
+        conversationId: 'DO2-stored-peer-id',
+        peer: 'open:od-dm-real',
+      },
+      history: {
+        status: 'ok',
+        items: [
+          {
+            id: 'dm-dws-old',
+            direction: 'incoming',
+            authorId: 'dm-peer',
+            authorName: '私聊用户',
+            text: '私聊较早真实消息',
+            at: '2026-11-02T08:00:00.000Z',
+          },
+          {
+            id: 'dm-dws-new',
+            direction: 'outgoing',
+            authorId: 'assistant',
+            authorName: 'assistant',
+            text: '私聊较新真实回复',
+            at: '2026-11-02T08:01:00.000Z',
+          },
+        ],
+      },
+    })
   })
 
   it('approves the persisted draft verbatim to the persisted target, ignoring every body field', async () => {
@@ -375,6 +619,7 @@ describe('review inbox over the real runtime and HTTP API', () => {
       id: decision.id,
       draft: { text: '收到，我来看看。' },
       target: null,
+      history: { status: 'unavailable', items: [] },
     })
 
     const refused = await request(server.baseUrl, api(`/reviews/${encodeURIComponent(decision.id)}/approve`), {

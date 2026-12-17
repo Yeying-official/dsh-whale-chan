@@ -1,6 +1,8 @@
 # 008 开发手册
 
 > 状态：WS7 补全。面向在本仓库做二次开发或评审的人；安装与发布见 [012 发布](012-release.md)，架构见 [007 架构](007-architecture.md)。
+>
+> **版本注记（2026-12-16）**：当前修复候选为 **v0.12.1**（WS23 审核历史目标会话纠正；分支 `fix/ws23-review-history-conversation`，基于 `main` `b68627d`，修复提交 `83271d4`；未合并、未打 tag、未发布）。管理 API 仍 27 条、设置仍 64 字段/11 block、面板仍 9 页签、schema 仍 v3；审核历史改读目标会话的 DWS 最近 5 条可读文本，不读本地 `messages`/`outbound`、无本地回退、不缓存/不落库，`outbound.thread_key` 仅 schema 兼容不再是历史读源。详见 [WS23-fix1 报告](test-reports/WS23-fix1.md) 与 [纠正设计](pr/WS23-history-conversation-fix.md)。
 
 ## 1. 环境
 
@@ -8,7 +10,7 @@
 - pnpm 11.4.0（`packageManager` 固定；`pnpm install --frozen-lockfile` 必须可复现）。
 - Windows 10/11 为当前验证平台；macOS/Linux 未验证，见 [兼容矩阵](compatibility.md)。
 - DSH 包固定在 `0.3.0-rc.1`（devDeps），peer 声明为 `^0.2.1-rc.5 || ^0.3.0-rc.1`；`engines.dsh` 用同一双区间。**不要在未评估 `engines.dsh` 的情况下自行升级**——0.3.0 的 `DshManifest` 已不读 `dsh.compatibility`，真正的门禁只剩 `engines.dsh`。
-- 当前版本（v0.10.1，WS21，已合并到 `main` 并打 annotated tag `v0.10.1`，未发布 npm、未创建 GitHub Release）的全量门禁：**75 个测试文件（74 passed + 1 skipped）/ 1219 passed / 3 skipped**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。v0.10.0 的历史门禁为 74 files / 1180 passed / 3 skipped；本次增量是 `tests/channel-send-stdin.spec.ts`（20 条）与既有通道 spec（19 条），见 [WS21 报告](test-reports/WS21.md)。
+- 当前版本（v0.12.1，WS23 审核历史目标会话纠正，修复候选；分支 `fix/ws23-review-history-conversation`，基于 `main` `b68627d`，修复提交 `83271d4`；未合并、未打 tag、未发布）的全量门禁：**81 passed + 1 skipped 文件（82）/ 1450 passed + 3 skipped tests（1453）**。跳过的 3 条是 `tests/knowledge-live.spec.ts` 的真机用例（需要 `WHALE_KNOWLEDGE_LIVE=1` 与真实 OntoRAG），默认 `pnpm test` 不访问任何外部服务。聚焦相关 6 文件 152 passed（`channel-chat-history` 16、`review-read` 25、`reply-review` 36、`pipeline-review` 13、`api-routes` 47、`contract` 15），`client-reviews` 25 通过（客户端未改）。历史门禁：v0.12.0 为 80 passed + 1 skipped 文件 / 1424 passed + 3 skipped；v0.10.1（WS21，已合并 `main` 并打 annotated tag `v0.10.1`，未发布 npm）为 75 files / 1219 passed / 3 skipped；v0.10.0 为 74 files / 1180 passed / 3 skipped。本次增量/改写见 [WS23-fix1 报告](test-reports/WS23-fix1.md)。
 
 ## 2. 常用命令
 
@@ -115,7 +117,7 @@ app（存储、effect、HTTP、组合根）→ core / shared / Node
 - **brain**：stub `ModelPort` / `ResearchPort`；覆盖分类失败、低置信、回复清洗、限流、防环、静默。
 - **执行器**：fake `SessionHost`；覆盖批准门、工作区、模型路由、超时/取消、重试、回调次数、清单解析与 `summary` 剥离。
 - **投递**：`delivery-manifest`（纯解析，不需要宿主）、`effects-delivery`（fake channel + 临时 KV/Store）、`channel-file-send`（fake `dws` 夹具），覆盖工作区越界、大小/数量上限、名字歧义、`unknown` 不重发与崩溃槽位。真实 `dws` 文件发送不在自动化范围内，见 [WS19 报告](test-reports/WS19.md)。
-- **API**：真实 handler + 临时 Store；覆盖 27 条路由、错误码、分页、同源头；知识库三条路由用 fake `KnowledgeGateway` 覆盖 200/400/404/503/405 与“永不序列化 API key”；审核三条路由另由 `tests/reply-review.spec.ts`、`tests/review-read.spec.ts`、`tests/pipeline-review.spec.ts`、`tests/review-migration.spec.ts`、`tests/client-reviews.spec.tsx` 覆盖（受限列表/历史、确认与原样批准、并发与 fail-closed、schema v3 迁移与跨页超时核对，详见 [WS23 验收报告](test-reports/WS23.md)）。
+- **API**：真实 handler + 临时 Store；覆盖 27 条路由、错误码、分页、同源头；知识库三条路由用 fake `KnowledgeGateway` 覆盖 200/400/404/503/405 与“永不序列化 API key”；审核三条路由另由 `tests/reply-review.spec.ts`、`tests/review-read.spec.ts`、`tests/pipeline-review.spec.ts`、`tests/review-migration.spec.ts`、`tests/client-reviews.spec.tsx` 覆盖（v0.12.1：审核历史改为目标会话只读 DWS，新增 `tests/channel-chat-history.spec.ts` 覆盖只读参数/DM peer/解析/失败关闭，`review-read`/`reply-review`/`pipeline-review`/`api-routes`/`contract` 覆盖异步列表、并发/超时/整页 deadline、失败隔离、无本地回退与 Runtime 懒注入；受限列表/历史、确认与原样批准、并发与 fail-closed、schema v3 迁移与跨页超时核对，详见 [WS23 验收报告](test-reports/WS23.md) 与 [WS23-fix1 报告](test-reports/WS23-fix1.md)）。
 - **宿主接缝**：`tests/host-route.spec.ts` 用记录型 fake `webServer` 捕获 `registerHttp` 挂载的 route，直接调用 handler 的 stub 请求/响应，钉住 `kind`/`path`/`auth: 'anonymous'` 与“缺 `x-whale-chan-request` 即 403”。它不开 socket、不构造 `Runtime`，因此在没有宿主的环境里也能回归装载契约。
 - **知识库**：`tests/fixtures/mcp-server.ts` 起一个真实的本地 HTTP JSON-RPC 服务器（不是 mock `fetch`），覆盖 tools/list、tools/call、SSE、401、超大响应与超时；`knowledge-*.spec.ts` 不访问外网，`knowledge-live.spec.ts` 默认跳过，只有显式 `WHALE_KNOWLEDGE_LIVE=1` 才连真实 OntoRAG。
 - **会话身份/归档**：`tests/session-recovery.spec.ts` 与 `tests/session-archive.spec.ts` 用 fake registry、persistence 与 `SessionHost` 覆盖 generation、工作区重建、候选并集与轮换；归档的破坏性边界（不删目录、不 unarchive）由这些 spec 钉住，不要改成真实文件系统删除。

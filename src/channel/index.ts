@@ -8,6 +8,7 @@
 import type { Outbound } from '../core/model.ts'
 import type { Settings } from '../shared/settings.ts'
 import { probeAuth } from './auth.ts'
+import { CHAT_HISTORY_DEFAULT_LIMIT, recentChatMessages } from './chat-history.ts'
 import { discoverGroups, discoverPeers } from './discover.ts'
 import { ChannelError } from './errors.ts'
 import { sendFileDetailed } from './file-send.ts'
@@ -18,6 +19,8 @@ import { dedupeTargets, resolveOwnerUserId, targetsFromSettings } from './target
 import { validateTarget } from './validate.ts'
 import type {
   AuthState,
+  ChatHistoryMessage,
+  ChatHistoryTarget,
   ChannelHealth,
   ChannelLogger,
   CommandRunner,
@@ -180,6 +183,17 @@ export class DingTalkChannel {
     return probeAuth(settings, { runner: await this.#runner() })
   }
 
+  /**
+   * Read the target conversation's real recent history (oldest first).
+   *
+   * Read-only and bounded to `limit` messages; any failure propagates as a
+   * `ChannelError` so the caller degrades instead of inventing history.
+   */
+  async recentMessages(target: ChatHistoryTarget, limit = CHAT_HISTORY_DEFAULT_LIMIT): Promise<ChatHistoryMessage[]> {
+    const settings = await this.#options.settingsProvider()
+    return recentChatMessages(target, limit, settings, { runner: await this.#runner() })
+  }
+
   health(): ChannelHealth {
     return this.#supervisor?.health() ?? STOPPED
   }
@@ -238,4 +252,14 @@ export {
 export { validateTarget } from './validate.ts'
 export { discoverGroups, discoverPeers } from './discover.ts'
 export { probeAuth } from './auth.ts'
+export {
+  CHAT_HISTORY_DEFAULT_LIMIT,
+  CHAT_HISTORY_MAX_LIMIT,
+  CHAT_HISTORY_TIMEOUT_MS,
+  buildChatHistoryArgs,
+  parseChatHistoryPayload,
+  parseChatHistoryTime,
+  recentChatMessages,
+} from './chat-history.ts'
+export type { ChatHistoryIo } from './chat-history.ts'
 export * from './types.ts'

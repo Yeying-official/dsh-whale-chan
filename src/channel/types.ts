@@ -153,6 +153,37 @@ export interface ChannelLogger {
   error(message: string): void
 }
 
+/**
+ * One message of a target conversation's read-only history.
+ *
+ * `at` is an ISO-8601 instant and `outgoing` identifies a message sent by the
+ * assistant/webhook rather than a person. Legal rows without a readable body
+ * (media/system messages) are skipped while the rest of the history is still
+ * returned; only structural damage or a cross-conversation response fails the
+ * whole read.
+ */
+export interface ChatHistoryMessage {
+  readonly id: string
+  readonly conversationId: string
+  readonly senderId: string
+  readonly senderName: string
+  readonly text: string
+  readonly at: string
+  readonly outgoing: boolean
+}
+
+/**
+ * The target conversation whose read-only history is requested.
+ *
+ * A group is addressed by its `openConversationId`; a direct message is
+ * addressed by its peer (`open:<openDingTalkId>` or a userId), not by the
+ * stored event conversation id. `conversationId` on a dm target is optional
+ * display context from the persisted thread.
+ */
+export type ChatHistoryTarget =
+  | { readonly kind: 'group'; readonly conversationId: string }
+  | { readonly kind: 'dm'; readonly peer: string; readonly conversationId?: string }
+
 /** Why a raw line was not turned into an event. */
 export type SkipReason = 'self' | 'broadcast' | 'empty' | 'malformed' | 'unsupported'
 

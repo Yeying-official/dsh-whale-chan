@@ -1,6 +1,8 @@
 # 001 领域模型
 
 > 当前状态：WS1 已实现。领域类型在 `src/core/model.ts`，规则在 `src/core/engine.ts`。本文与实现不一致时，以本文的语义为准并修正实现。WS15 补了 §5：线程键的推导与“权威目标”为什么在策略层而不是 `Thread.targetId` 上解析。WS22（v0.11.0）补了 §7：`all`（全部会话）只是持久化目标行的一种逻辑类型，消息、线程、任务与工作区仍按具体的 `group`/`dm` 会话成立。**WS23（v0.12.0，已通过 PR #3 合并到 `main`，merge commit `c05a880`（parents `1d2702b` + `6d972c1`；提交链 `d470747→cab2d86→4286157→b1cd704→6d972c1→c05a880`）；已构建/验证；未打 tag、未发布 npm/GitHub Release；合并后主检出 `main` `c05a880` 实跑 `pnpm check` exit 0，1424 passed + 3 skipped tests，Duration 47.69s）补了 §8：人工审核允许将 `drafted` 经既有 `queueReply` 推进到 `sending`，或经 `rejectDraftReply` 进入终态 `rejected`；`Outbound` 增加可选 `threadKey` 供审核历史精确归属；`state.db` schema 升至 v3。**
+>
+> **v0.12.1 修复候选注记（2026-12-16，WS23 审核历史目标会话纠正）**：当前修复分支 `fix/ws23-review-history-conversation`（基于 `main` `b68627d`，修复提交 `83271d4`；独立审核通过，待 lead 最终门禁、PR、合并与发布；**未合并、未打 tag、未发布**）。本次**不新增领域状态**、不改 `Engine` 规则、schema 仍 v3、管理 API 仍 27 条、设置仍 64 字段/11 block、面板仍 9 页签：审核历史不再是本地 `messages`/`outbound` 的领域投影，而是**外部目标会话的只读 DWS 最近 5 条可读文本历史**（群 `--group <conversationId>`；单聊按目标 peer `--open-dingtalk-id`/`--user`；时间升序、同秒按 raw desc 反转；不缓存/不落库/无本地回退）；本地 `outbound.threadKey`/`outbound.thread_key` 自 v0.12.1 起不再用于历史（列/索引/回填保留仅 schema 兼容）。§8.2 已按当前口径改写并保留 v0.12.0 历史注记。
 
 ## 1. 概念
 
@@ -143,15 +145,17 @@ awaiting-approval ──expire──> expired
 - **人工驳回**：`ReplyReviewService.reject(decisionId)` → `Engine.rejectDraftReply(decisionId)`；只允许 `drafted → rejected`，追加 `reply.rejected { decisionId }`，不创建 Outbound、不写 `threadKey` 新值、不入队 `send`。驳回不要求可发送目标，因此上下文/目标缺失时仍可驳回。
 - **送达真源仍是 Outbound**：`sent` 只在发送层确认回执后由 `replySent` 推进；`replyUnknown` → `send_unknown` 是终态、不自动重发；`replyFailed` → `send_failed`。既有 `effects` 的 `send` handler 与 `resumeOutbox` 是命令后恢复未执行发送的唯一路径（命令提交后、enqueue 前崩溃时由 `pending` Outbox 恢复补建发送，不再次批准、不产生第二个 Outbound）。
 - **并发与冲突**：领域命令同步串行执行，并发批准/驳回恰一胜出，失败方看到非 `drafted` 得 `notReviewable`；重复批准不产生第二个 Outbound/`send`。批准遇到已有 Outbound（`decision.outboundId !== null` 或 `byIdempotencyKey('reply:'+id)` 已存在）而状态/归属不一致时必须 fail-closed（`notReviewable`），不复用、不误绑、不发送；未知决策 `unknownDecision`。
-- **审计与隐私**：`reply.approved`、`reply.rejected` 与既有 `reply.queued` 事件只含决策/Outbound/幂等键等标识，不含草稿或历史正文；审核页的列表与历史是只读投影，不写回消息、不改变 Outbound 状态。
+- **审计与隐私**：`reply.approved`、`reply.rejected` 与既有 `reply.queued` 事件只含决策/Outbound/幂等键等标识，不含草稿或历史正文；审核页的列表是只读投影，历史来自目标会话的只读 DWS 查询（v0.12.1 起；外部历史不落库、不缓存、不写回消息、不改变 Outbound 状态，也不产生发送或模型调用）。
 
-### 8.2 Outbound 线程归属与审核历史
+### 8.2 审核历史来源与 Outbound 线程归属（v0.12.1 纠正）
 
-- `Outbound.threadKey?: string` 对应 `outbound.thread_key` 可空列（schema v3）。新写入：`queueReply` 写 `decision.threadKey`，`queueFollowup` 写调用方传入的 `threadKey`；旧 v2 库升级时只按 `decisions.outbound_id` 精确关联（引用决策的 `thread_key` 非空且唯一）或唯一 `task-finish:<taskId>:` 前缀对应的 `tasks.thread_key` 回填；无法证明归属的旧行保持 NULL，不按正文相似/联系人/时间猜测。
-- **历史选取**：对每张审核卡，取同一 `thread_key` 的入站消息（排除对应决策为 `deferred` 且 `reason='echo'` 的回流；同文的不同入站消息是独立事实，不去重）与出站 Outbound（必须 `thread_key` 精确相等、`status='sent'`、`sent_at` 非空；`pending`/`unknown`/`failed`/`dropped` 或 `sent_at` 为空不算已发送）。`pending/unknown/failed/dropped` 都不进入历史，出站作者投影为 `assistant`。
-- **有界查询**：SQL 用 CTE + `ROW_NUMBER() OVER (PARTITION BY thread_key ORDER BY at DESC, id DESC)` 对每个方向先取 Top5（`REVIEW_HISTORY_LIMIT = 5`），并在截断前按分区统计可解码性/时间有效性标记；随后 JS 合并两方向（≤5+≤5）、按时间升序（同时间入站先于出站、再按 id）取该线程最新 5 条输出。查询数不随卡片数增长（每页固定批量查询；批量历史查询失败时逐线程重试仅降级失败的线程）。
-- **降级**：某线程历史读取失败或存在畸形/不可解析行时，仅该卡 `history = { status: 'unavailable', items: [] }`，页面其他卡仍正常；该卡批准禁用、驳回仍可用。目标或上下文不能证明时 `target = null`、草稿仍可读并可驳回，批准被 UI 禁用且 API 返回 `409 reviewContextMissing`。空历史（`status:'ok', items:[]`）不等于不可用。
-- **schema v3**：`SCHEMA_VERSION = 3`，只增量迁移 `outbound`：加可空列 `thread_key`、索引 `outbound_thread_sent(thread_key, status, sent_at)`，并额外建立实现索引 `decisions_status_updated(status, updated_at, id)` 支撑审核页键集查询；旧 v2 数据与其他表不变，已是 v3 重开不改写。旧程序不能打开 v3，迁移不可逆，回退必须恢复升级前备份的 `state.db`（见 [006 部署](006-deployment.md) §9.4/§10.8、[013 安全](013-security.md) §17）。
+> **版本注记（v0.12.1，2026-12-16）**：v0.12.0 的审核历史按本地 `thread_key` 从 `messages`（排除 echo）与 `status='sent'` 的 `outbound` 投影（每线程每方向 SQL Top5 再合并）——那是当时版本的历史实现，现已在 v0.12.1 退役；当前审核历史来源以本节为准：外部目标会话的只读 DWS 消息，不读本地 `messages`/`outbound`。`outbound.threadKey` 列/索引/回填保留仅为 schema 兼容，不是历史读源。
+
+- `Outbound.threadKey?: string` 对应 `outbound.thread_key` 可空列（schema v3）。新写入：`queueReply` 写 `decision.threadKey`，`queueFollowup` 写调用方传入的 `threadKey`；旧 v2 库升级时只按 `decisions.outbound_id` 精确关联（引用决策的 `thread_key` 非空且唯一）或唯一 `task-finish:<taskId>:` 前缀对应的 `tasks.thread_key` 回填；无法证明归属的旧行保持 NULL，不按正文相似/联系人/时间猜测。v0.12.1 不改变 schema/回填；`outbound.thread_key`、`outbound_thread_sent` 索引与回填保留仅为兼容，**自 v0.12.1 起不再是审核历史读源**。
+- **历史来源（v0.12.1 纠正）**：审核历史是**外部目标会话**的只读摘要，不是本地领域账本的一部分；无需新增领域状态/表/事件。目标由持久化原消息与线程按发送同源 `threadTarget(thread, message)` 推导（message+thread 存在且 `threadKey` 一致；DM 须能证明 peer）；服务端只读调用 `dws chat +chat-messages`，群聊 `--group <conversationId>`，单聊按目标 peer 经 `parsePeerAddress` 走 `--open-dingtalk-id <openId>`（`open:<id>`）或 `--user <userId>`，再带 `--limit min(100,max(50,wanted*10)) --order desc --no-reactions --format json` 与 profile，无写命令/发送。每卡返回该目标最近 5 条可读文本消息（时间升序；同秒以 DWS raw desc ordinal 为权威，旧→新，不按 messageId；切片最新 wanted；不按正文去重；合法空文本/媒体/系统消息跳过）；outgoing 投影 `authorId='assistant'`/`authorName='assistant'`，incoming 保留 DWS sender id/name，`at` 为 ISO。历史不落库、不缓存、不改变状态、不产生发送或模型调用；不再按 `thread_key` 读本地 `messages`/`outbound`，无本地回退。
+- **读取边界与并发**：`review-read.ts` 的 DB 只读 `decisions`/`messages`/`threads`（分页仍为键集扫描；批量目标上下文查询数量不随卡片数增长）；历史读取按不同目标去重（key `group:<cid>` 或 `dm:<peer>`；同 peer 多卡只读一次、不同 peer/cid 隔离），每页并发上限 8、单目标超时 4s、整页 deadline 12s（< 客户端 15s）。失败/超时/畸形/缺失 reader 只令该目标卡 `history = { status:'unavailable', items:[] }`，其它卡仍工作；已完成结果保留、迟到 resolve/reject 不覆盖；同目标多卡 items 独立克隆。`ReplyReviewService.list` 变 async、HTTP GET await（wire shape/错误码不变，仍 200 即使历史不可用）；POST approve/reject 保持同步边界。
+- **降级**：目标或上下文不能证明时 `target = null`、该卡不调用历史 reader 且 `unavailable`，草稿仍可读并可驳回，批准被 UI 禁用且 API 返回 `409 reviewContextMissing`。历史不可用或畸形/超时只降级该卡并禁用批准、驳回仍可；空历史（`status:'ok', items:[]`）不等于不可用。**服务端批准 API 仍仅校验持久 target/context、不因历史不可用拒绝（既有语义），但 UI 仍以历史 unavailable 禁用批准并提示。** 历史读取只读、不入队、不改变状态。
+- **schema v3**：`SCHEMA_VERSION = 3`，只增量迁移 `outbound`：加可空列 `thread_key`、索引 `outbound_thread_sent(thread_key, status, sent_at)`，并额外建立实现索引 `decisions_status_updated(status, updated_at, id)` 支撑审核页键集查询；v0.12.1 起 schema 不变，`outbound.thread_key`/`outbound_thread_sent` 仅保留兼容、不再是审核历史读源；旧 v2 数据与其他表不变，已是 v3 重开不改写。旧程序不能打开 v3，迁移不可逆，回退必须恢复升级前备份的 `state.db`（见 [006 部署](006-deployment.md) §9.4/§10.8、[013 安全](013-security.md) §17）。
 
 ## 相关文档
 

@@ -1,6 +1,12 @@
-# 项目进度（当前 v0.12.1 / WS23 审核历史目标会话纠正：已通过 PR #5 合并到 `main` `c2ca023`；已构建/验证；未打 tag、未发布）
+# 项目进度（当前分支候选 v0.13.0 / WS24 产品售后技术支持工程师预设：独立分支 `dsh-3f0bea02-9384`，未合并 `main`、未打 tag、未发布）
 
-> **最新快照（2026-12-17，v0.12.1 · WS23 审核历史目标会话纠正；已通过 PR #5 合并到 `main` `c2ca023`；已构建/验证；未打 tag、未发布）**
+> **最新快照（2026-12-17，v0.13.0 · WS24 产品售后技术支持工程师预设；独立分支 `dsh-3f0bea02-9384`，基线 `main` `e06e1b2`，未合并 `main`、未打 tag、未发布）**
+>
+> **已完成改动**：`PERSONA_PRESETS` 由 `whale-maid` 单项扩为两项，新增 `after-sales-support-engineer`（`AFTER_SALES_SUPPORT_PERSONA`，8 条规则 / 4 条示例 / 知识背景 / 500 字回复上限 / 简体中文 / 禁用 emoji）；默认空人设与已保存人设不变。人设页由只取 `presets[0]` 改为遍历全部预设、展示描述并保留“只改草稿、保存才 PUT”；API 仍返回全部预设的深拷贝。
+>
+> **合约与验证**：管理 API 27 条、设置 64 字段 / 11 block、面板 9 页签、`state.db` schema v3 均不变；版本 `0.13.0` 在 `package.json`、`PLUGIN_VERSION`、`check-pack` 三处同步。聚焦 5 文件 / **123 passed**；`pnpm check` 首次与测试清理修复后连续两次复跑均 exit 0（**81 passed + 1 skipped files / 1454 passed + 3 skipped tests**，Duration 40.10s / 50.97s / 41.14s）。中间两次复跑暴露既有 `effects` 测试清理竞态（测试全过但 Vitest 报未处理定时器错误），已做仅测试修复 `tests/effects.spec.ts`：`afterEach` 先 `drain()` 再关闭 store，生产代码不变；修复后全量通过。未做真实浏览器/桌面端 E2E、读屏、真实模型语气或钉钉发送验收，未合并/未发布。设计见 [WS24 设计](pr/WS24-support-engineer-persona.md)，证据见 [WS24 测试报告](test-reports/WS24.md)。
+>
+> **历史快照（2026-12-17，v0.12.1 · WS23 审核历史目标会话纠正；已通过 PR #5 合并到 `main` `c2ca023`；已构建/验证；未打 tag、未发布）**
 >
 > **状态与坐标**：**v0.12.1 已通过 [PR #5](https://github.com/Yeying-official/dsh-whale-chan/pull/5)（state MERGED，mergedAt `2026-12-17T00:47:42Z`；评论审核 COMMENTED，结论审核通过可合并）合并到 `main`，merge commit `c2ca023`（`chore(merge): ws23 target conversation history fix`，parents `b68627d` + `70e3ff0`；提交链 `83271d4→70e3ff0→c2ca023`：代码修复提交 `83271d4`，文档/版本提交 `70e3ff0`），本地 `main` 已同步至 `c2ca023`（与 `origin/main` 相同）；已构建/验证；未打 tag、未发布 npm/GitHub Release**。来源分支 `fix/ws23-review-history-conversation`（worktree `dsh-4a7cc911-900c`），基线 `main` `b68627d`（v0.12.0 历史合并 `c05a880`）；代码修复提交 `83271d4`，文档/版本提交 `70e3ff0`；独立规格/质量复审通过；本次仅文档合并坐标回填提交见 `git log`。合并前独立 verifier 在 HEAD `70e3ff0` 全门禁通过（`pnpm check` exit 0、1450 passed + 3 skipped tests、`format:check`/`pack:check`/`docs:settings` 零差异）；合并后 lead 在主检出 `E:\DSHWork\dsh-Whale-chan-Assistant` 于 `main` `c2ca023` 实跑 `pnpm check` exit 0：typecheck 0 错误，Vitest **81 passed + 1 skipped 文件 / 1450 passed + 3 skipped tests**，Duration **41.97s**；build 成功 `lib/client.js` 377.46 kB（gzip 78.36 kB）、`lib/index.js` 550.53 kB（gzip 155.85 kB）、`lib/index.d.ts` 0.90 kB；无 worker 清理告警、仅 tsdown ESM 建议 WARN。未改用户运行态 `state.db`/设置。最近带 annotated tag 为 v0.11.1（`1d2702b`）。
 >

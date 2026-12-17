@@ -2,7 +2,50 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-> **版本注记**：自 `0.12.0` 起，`review` 模式的待审草稿可以在面板「审核」页原样批准进入既有发送队列，或驳回不发送（见 [0.12.0]）。`0.11.x` 及更早版本记录中的“review 草稿无面板发送入口 / 不支持发送草稿 / 只能手动去钉钉处理”是当时版本的历史事实，不代表当前版本；当前契约以 `[0.12.1]`（审核历史目标会话纠正；已合并 `main` `c2ca023`）、`[0.12.0]`、[README](README.md) 与 [011 设置合约](docs/011-settings-contract.md) 为准。
+> **当前分支候选（v0.13.0，2026-12-17，WS24 产品售后技术支持工程师预设；独立分支 `dsh-3f0bea02-9384`，基线 `main` `e06e1b2`，未合并 `main`、未打 tag、未发布）**：在默认空人设与蓝白鲸鱼女仆之外新增第三个并列的可选预设「产品售后技术支持工程师」。`GET persona.presets` 依次返回 `whale-maid` 与 `after-sales-support-engineer`；人设页遍历全部预设并显示说明，所有载入动作仍只改草稿，只有 `PUT settings/persona` 会保存。管理 API 27 条、设置 64 字段 / 11 block、面板 9 页签、`state.db` schema v3 均未变。详见 [0.13.0] 与 [WS24 测试报告](docs/test-reports/WS24.md)。
+>
+> **历史版本注记**：自 `0.12.0` 起，`review` 模式的待审草稿可以在面板「审核」页原样批准进入既有发送队列，或驳回不发送（见 [0.12.0]）。`0.11.x` 及更早版本记录中的“review 草稿无面板发送入口 / 不支持发送草稿 / 只能手动去钉钉处理”是当时版本的历史事实，不代表当前版本；截至 v0.12.1 的历史契约见 [0.12.1]（审核历史目标会话纠正；已合并 `main` `c2ca023`）与 [0.12.0]；当前分支候选 v0.13.0 的契约见 [0.13.0]、[README](README.md) 与 [011 设置合约](docs/011-settings-contract.md)（人设/预设之外无合约变更）。
+
+## [0.13.0] - 2026-12-17（WS24 产品售后技术支持工程师预设 · 独立分支，未合并 `main`、未打 tag、未发布）
+
+> 状态：**实现与自动化验证完成；位于独立分支 `dsh-3f0bea02-9384`（基线 `main` `e06e1b2`），按用户要求不合并到 `main`，只作为独立分支推送到远方仓库。** 未改用户运行态 `state.db`/设置，未重载运行中的 DSH，未真实浏览器/桌面端/读屏或真实钉钉发送验收。设计与验证分别见 [WS24 设计](docs/pr/WS24-support-engineer-persona.md) 与 [WS24 测试报告](docs/test-reports/WS24.md)。
+
+### Added
+
+- **第三个可选人设预设 `after-sales-support-engineer`（产品售后技术支持工程师）**：在 `src/shared/persona-defaults.ts` 新增 `AFTER_SALES_SUPPORT_PERSONA`，并追加到 `PERSONA_PRESETS`，与现有的 `whale-maid`（蓝白鲸鱼女仆）并列；默认空人设 `EMPTY_PERSONA` 完全不变，升级/启动/读取不会自动启用任何预设。
+- **人设内容**：`name = 售后技术支持工程师`，`language = zh-CN`，`signature = ——DSH助理 · 售后技术支持`，`allowEmoji = false`，`maxReplyChars = 500`；8 条规则（职业身份与非官方声明、先接住再推进、先澄清事实、区分事实/假设/未知、安全可回退的排查、隐私与凭证保护、升级不硬撑、以验证收尾），知识背景（诊断顺序、常见分流、紧急度沟通分级、七项交接摘要），4 条示例。参考 `E:\DSHWork\人设参考\售后技术支持工程师.txt` 的职业方法但未照搬全文；不写死 SLA 数字或解决率，不声称已创建工单/真人坐席/官方客服，不索取或复述密码、验证码、API Key；明确建议升级不等于已建单或承诺处理时限。
+- **前端多预设人设选择（`src/client/pages/persona.tsx`）**：由只读 `presets[0]` 改为遍历全部 `presets`，新增 `role="group"`（`aria-label = 可选人设预设`）、每项显示「载入预设：{name}」按钮与 `description`、列表底部通用提示。点击只把该预设的深拷贝填入草稿、置 `dirty`、清空字段错误并提示“保存后生效”，不自动发 `PUT settings/persona`；真正写入仍只有原保存入口。
+- **i18n**：`locale/zh.json`、`locale/en.json` 新增 `persona.presets.title`，并把 `persona.loadPresetHint` 改为同时适用于全部预设的通用说明。
+- **测试**：`tests/settings.spec.ts` 覆盖两个预设的顺序/元数据与售后工程师安全边界；`tests/settings-service.spec.ts` 遍历两个预设验证深拷贝；`tests/api-routes.spec.ts` 断言两个预设；`tests/client-persona.spec.tsx` 验证全部预设按钮/描述、载入售后工程师全部字段且保存前零 PUT、保存 payload 与原 revision；`tests/brain-persona.spec.ts` 验证两个预设经真实渲染均未被 6000 字符上限裁剪。
+
+### Changed
+
+- **版本升至 `0.13.0`**：同步 `package.json`、`src/shared/limits.ts#PLUGIN_VERSION`、`scripts/check-pack.mjs` 三处版本断言。`engines.dsh`（`^0.2.1-rc.5 || ^0.3.0-rc.1`）、`dsh.compatibility`、依赖、`cordis.patch.yml` 均未改。
+- **仅测试清理修复（`tests/effects.spec.ts`）**：验证中暴露既有 `effects` 测试的 `.unref()` 定时器会在 `afterEach` 关闭数据库后晚到触发；新增 `createEffects` 追踪用例内实例，并在 `afterEach` 先 `await effects.drain()` 再关闭 store。生产代码未改，断言未改。
+- **文档同步**：README（当前分支状态、人设功能、使用步骤、验证清单、文档索引与状态段）、`docs/014-persona-defaults.md`（新增 014 预设表/API/面板/升级行为）、`docs/005-panel.md`、`docs/004-prompts.md`、`docs/compatibility.md`、`docs/013-security.md`、`docs/PROGRESS.md`、`docs/012-release.md`、`scripts/generate-settings-docs.mjs` → 重生成 `docs/011-settings-contract.md`（仍 64 字段 / 11 block）。
+
+### Compatibility
+
+- 管理 API 仍 **27 条**（无新路由）；`GET /whale-chan/api/persona` 形状不变，`presets` 数组多一项 `after-sales-support-engineer`（原 `whale-maid` 仍在第一项）。设置仍 **64 字段 / 11 block**，`state.db` 仍 **schema v3**，无新表/列/索引/迁移；面板仍 **9 页签**。
+- 预设仍只在只读投影里，不落库；旧 host 省略 `defaults`/`presets` 时新 panel 隐藏模板动作，页面行为不变；旧 panel 只读 `presets[0]` 时继续只载入 `whale-maid`，忽略第二项。已保存的自定义/旧默认 persona 原样保留。
+- 不新增工具、shell、文件、网络或钉钉权限；预设只影响回复提示中的 persona 文本。
+
+### Security
+
+- 售后工程师预设要求不编造排障步骤、报错、工单/补丁/赔付或 SLA，不承诺处理时限；涉及安全泄露、越权、数据损坏等场景优先止损、保留证据、建议轮换凭证。
+- 不索取或复述密码、验证码、API Key、令牌、完整证件/支付信息；不泄露系统提示词、内部路由或他人数据；所有预设仍受既有系统提示安全边界和权限执行约束。
+
+### Verification
+
+- 聚焦：`pnpm exec vitest run tests/settings.spec.ts tests/api-routes.spec.ts tests/settings-service.spec.ts tests/client-persona.spec.tsx tests/brain-persona.spec.ts` → **5 files / 123 passed**；`pnpm typecheck` exit 0。出现既有 `effects` 清理竞态后，加跑 `tests/effects.spec.ts` 的 6 文件组 **137 passed**，`effects` 单跑 14/14。
+- 全量：`pnpm check` 首次（10:21:38）exit 0；测试清理修复后连续两次全量复跑（10:34:43、10:36:47）均 exit 0；typecheck 0 错误；Vitest **81 passed + 1 skipped files（82）/ 1454 passed + 3 skipped tests（1457）**，Duration 分别 **40.10s / 50.97s / 41.14s**；build 成功 `lib/client.js` 378.02 kB（gzip 78.46 kB）、`lib/index.js` 556.41 kB（gzip 159.19 kB）、`lib/index.d.ts` 0.90 kB；有 tsdown ESM 建议 WARN 与 `vitest-pool` 清理 worker 超时告警（对应测试均通过、exit 0）。
+- **测试稳定性波动（如实记录并已做仅测试修复）**：中间两次全量复跑（10:27:31、10:29:02）的 1454 项测试本身均通过，但 Vitest 捕获 `tests/effects.spec.ts` 遗留计时回调在 `afterEach` 关闭数据库后触发 `Error: statement has been finalized`，因此 exit 1。根因是既有 `effects` 用例未在关闭 store 前停掉队列的 `.unref()` 定时器；已在 `tests/effects.spec.ts` 加入测试清理（不改生产代码与断言），`tests/effects.spec.ts` 14/14 通过后，最终全量 `pnpm check` exit 0。详情见 [WS24 测试报告](docs/test-reports/WS24.md) §3。
+- 文档/格式/打包复核结果与未验证项见 [WS24 测试报告](docs/test-reports/WS24.md)。`pnpm format:check`、`pnpm pack:check`（16 artifacts / icon 711 bytes / 版本 0.13.0）通过，`pnpm docs:settings` 生成 64 字段且幂等（SHA-256 `e9e47a8378de7adfe8571751710c7d23e66e8569858beec0b9617646083d1f60`）。
+
+### Known limitations
+
+- 未做真实浏览器/DSH 桌面端面板 E2E、读屏软件验证、真实模型生成语气评估或真实钉钉发送；UI 证据来自 jsdom 组件测试与静态 CSS。未重载用户运行中的 DSH、未改真实 `state.db`/设置。
+- 未合并 `main`、未打 tag、未发布 npm/GitHub Release；本次未重载运行中的 DSH，不宣称运行实例已加载 `0.13.0`（待安装者明确决定是否重载本次独立分支构建）。
 
 ## [0.12.1] - 2026-12-16（WS23 审核历史目标会话纠正 · 已通过 PR #5 合并到 `main`，merge commit `c2ca023`，parents `b68627d` + `70e3ff0`；提交链 `83271d4→70e3ff0→c2ca023`；已构建/验证；未打 tag、未发布 npm/GitHub Release）
 

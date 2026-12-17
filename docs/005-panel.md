@@ -106,12 +106,12 @@ main(whale-chan)
 
 表单编辑 name/identity/tone/language/signature/rules/knowledge/samples/allowEmoji/maxReplyChars；右侧预览完全在本地渲染（示例回复、签名、字数上限、emoji 状态），不调用后端。保存 `PUT settings/persona`，冲突恢复同 3.3。
 
-表单底部 `FormActions` 上方有两个只改草稿的动作：
+表单底部 `FormActions` 上方是只改草稿的默认动作与预设列表：
 
 - **「恢复默认（空人设）」**：用 `GET persona` 的 `defaults`（只有 `name = 鲸鱼酱`，其余为空）替换草稿；清空字段错误、置 `dirty`，提示“已填入默认空人设，保存后生效”。**不会自动保存**。
-- **「载入预设：蓝白鲸鱼女仆」**：用 `presets` 里的 `whale-maid.persona` 替换草稿，同样只置 `dirty` 并提示保存后生效。预设是可选模板，默认不启用。
+- **「可选人设预设」组（v0.13.0 / WS24）**：遍历 `GET persona` 的 `presets`，每项显示一个「载入预设：{name}」按钮和该预设的 `description`；当前为「蓝白鲸鱼女仆」与「产品售后技术支持工程师」并列。点击后只把对应 `preset.persona` 的深拷贝填入草稿、置 `dirty`、清字段错误并提示保存后生效，**不自动保存**；列表下方统一提示“载入预设只会替换当前草稿，不会自动保存”。默认不启用任何预设。
 
-两者都不改变已有保存语义：真正的写入仍由 `PUT settings/persona` 完成，「撤销修改」仍恢复为服务端当前值。旧 host 的 `GET persona` 没有 `defaults` / `presets` 时，对应按钮整块隐藏，页面保持升级前的行为。默认值、预设来源与升级行为见 [014 人设默认值与预设](014-persona-defaults.md)。
+所有这些动作都不改变已有保存语义：真正的写入仍由 `PUT settings/persona` 完成，「撤销修改」仍恢复为服务端当前值。旧 host 的 `GET persona` 没有 `defaults` / `presets` 时，对应按钮整块隐藏，页面保持升级前的行为；只有第一项预设的旧 panel 仍只显示 `whale-maid`。默认值、预设来源与升级行为见 [014 人设默认值与预设](014-persona-defaults.md)。
 
 ### 3.6 审计与会话
 

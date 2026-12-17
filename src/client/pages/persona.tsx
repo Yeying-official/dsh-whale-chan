@@ -117,10 +117,9 @@ export function PersonaPage() {
     notify(message)
   }
 
-  // An older host omits both fields; either action is hidden rather than broken.
+  // An older host omits both fields; the actions are hidden rather than broken.
   const defaults = personaApi.data?.defaults as Record<string, unknown> | undefined
-  const preset = personaApi.data?.presets?.[0]
-  const presetPersona = preset?.persona as Record<string, unknown> | undefined
+  const presets = personaApi.data?.presets ?? []
 
   const name = typeof draft?.['name'] === 'string' ? draft['name'] : ''
   const tone = typeof draft?.['tone'] === 'string' ? draft['tone'] : ''
@@ -194,7 +193,7 @@ export function PersonaPage() {
                 />
               ))}
             </div>
-            {defaults || (preset && presetPersona) ? (
+            {defaults || presets.length > 0 ? (
               <div className="wc-persona-actions">
                 {defaults ? (
                   <div className="wc-persona-action">
@@ -208,16 +207,26 @@ export function PersonaPage() {
                     <span className="wc-hint">{t('persona.restoreDefaultsHint')}</span>
                   </div>
                 ) : null}
-                {preset && presetPersona ? (
-                  <div className="wc-persona-action">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => fillDraft(presetPersona, t('persona.loadPresetFilled', { name: preset.name }))}
-                      disabled={saving}
-                    >
-                      {t('persona.loadPreset', { name: preset.name })}
-                    </Button>
+                {presets.length > 0 ? (
+                  <div className="wc-persona-presets" role="group" aria-label={t('persona.presets.title')}>
+                    {presets.map((preset) => (
+                      <div className="wc-persona-action" key={preset.id}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            fillDraft(
+                              preset.persona as unknown as Record<string, unknown>,
+                              t('persona.loadPresetFilled', { name: preset.name }),
+                            )
+                          }
+                          disabled={saving}
+                        >
+                          {t('persona.loadPreset', { name: preset.name })}
+                        </Button>
+                        {preset.description ? <span className="wc-hint">{preset.description}</span> : null}
+                      </div>
+                    ))}
                     <span className="wc-hint">{t('persona.loadPresetHint')}</span>
                   </div>
                 ) : null}

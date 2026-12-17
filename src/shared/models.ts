@@ -409,7 +409,7 @@ export interface PersonaView {
   readonly revision: number
   /** Frozen default persona: a label with no character content; a fresh install uses it. */
   readonly defaults: PersonaSettings
-  /** Shipped persona templates, such as the blue-white whale maid. */
+  /** Shipped persona templates: the blue-white whale maid and after-sales support engineer. */
   readonly presets: readonly PersonaPreset[]
 }
 

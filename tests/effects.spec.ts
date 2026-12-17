@@ -2,11 +2,18 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Effects, Later, MAX_BACKOFF_MS } from '../src/app/effects.ts'
+import { Effects, Later, MAX_BACKOFF_MS, type EffectsOptions } from '../src/app/effects.ts'
 import { Store } from '../src/app/store.ts'
 
 let root = ''
 let store: Store
+const activeEffects: Effects[] = []
+
+function createEffects(options: EffectsOptions): Effects {
+  const effects = new Effects(store, options)
+  activeEffects.push(effects)
+  return effects
+}
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'whale-chan-effects-'))
@@ -14,6 +21,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  // Each queue owns an unref'd timer; drain stops it before the shared database closes.
+  for (const effects of activeEffects.splice(0)) await effects.drain()
   store.close()
   await rm(root, { recursive: true, force: true })
 })
@@ -32,7 +41,7 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 
 describe('effects queue', () => {
   it('reclaims a running row left by a crashed process on the first start', async () => {
-    const effects = new Effects(store, { now: () => 1_000_000 })
+    const effects = createEffects({ now: () => 1_000_000 })
     const seen: string[] = []
     let observedAttempts = -1
     effects.handle('job', (_payload, key) => {
@@ -54,7 +63,7 @@ describe('effects queue', () => {
   })
 
   it('retires a reclaimed row whose crash already used the last attempt', async () => {
-    const effects = new Effects(store, { now: () => 1_000_000 })
+    const effects = createEffects({ now: () => 1_000_000 })
     const seen: string[] = []
     effects.handle(
       'job',
@@ -78,7 +87,7 @@ describe('effects queue', () => {
   })
 
   it('does not reclaim running rows on a later start after a drain', async () => {
-    const effects = new Effects(store, { now: () => 1_000_000 })
+    const effects = createEffects({ now: () => 1_000_000 })
     const seen: string[] = []
     effects.handle('job', (_payload, key) => {
       seen.push(key)
@@ -100,7 +109,7 @@ describe('effects queue', () => {
 
   it('honours a custom Later delay instead of the one-second default', async () => {
     let now = 1_000_000
-    const effects = new Effects(store, { now: () => now })
+    const effects = createEffects({ now: () => now })
     let calls = 0
     effects.handle('job', async () => {
       calls += 1
@@ -125,7 +134,7 @@ describe('effects queue', () => {
 
   it('runs due effects in due order and waits for start', async () => {
     let now = 1_000_000
-    const effects = new Effects(store, { now: () => now })
+    const effects = createEffects({ now: () => now })
     const seen: string[] = []
     effects.handle('send', (payload) => {
       seen.push((payload as { id: string }).id)
@@ -145,7 +154,7 @@ describe('effects queue', () => {
   it('limits concurrent attempts and continues afterwards', async () => {
     const gate = deferred()
     let started = 0
-    const effects = new Effects(store, { now: () => 1_000_000 })
+    const effects = createEffects({ now: () => 1_000_000 })
     effects.handle('job', async () => {
       started += 1
       await gate.promise
@@ -164,7 +173,7 @@ describe('effects queue', () => {
 
   it('coalesces a waiting row into the latest payload', async () => {
     const seen: unknown[] = []
-    const effects = new Effects(store, { now: () => 1_000_000 })
+    const effects = createEffects({ now: () => 1_000_000 })
     effects.handle('job', (payload) => {
       seen.push(payload)
     })
@@ -182,7 +191,7 @@ describe('effects queue', () => {
     const gate = deferred()
     const seen: unknown[] = []
     let calls = 0
-    const effects = new Effects(store, { now: () => 1_000_000 })
+    const effects = createEffects({ now: () => 1_000_000 })
     effects.handle('job', async (payload) => {
       calls += 1
       seen.push(payload)
@@ -204,7 +213,7 @@ describe('effects queue', () => {
   it('backs off exponentially', async () => {
     let now = 1_000_000
     let attempts = 0
-    const effects = new Effects(store, { now: () => now, random: () => 0 })
+    const effects = createEffects({ now: () => now, random: () => 0 })
     effects.handle(
       'job',
       () => {
@@ -230,7 +239,7 @@ describe('effects queue', () => {
 
   it('caps retries at five minutes', async () => {
     let now = 1_000_000
-    const effects = new Effects(store, { now: () => now, random: () => 0 })
+    const effects = createEffects({ now: () => now, random: () => 0 })
     effects.handle('job', () => Promise.reject(new Error('boom')), { maxAttempts: 6, baseDelayMs: 200_000 })
     effects.enqueue('job', 'k', {})
     effects.start({ concurrency: 1 })
@@ -251,7 +260,7 @@ describe('effects queue', () => {
   it('defers a Later attempt without counting it as a failure', async () => {
     let now = 1_000_000
     let calls = 0
-    const effects = new Effects(store, { now: () => now })
+    const effects = createEffects({ now: () => now })
     effects.handle('job', async () => {
       calls += 1
       if (calls === 1) throw new Later()
@@ -271,7 +280,7 @@ describe('effects queue', () => {
   it('marks an effect dead after its attempt limit and records the error', async () => {
     let now = 1_000_000
     let calls = 0
-    const effects = new Effects(store, { now: () => now, random: () => 0 })
+    const effects = createEffects({ now: () => now, random: () => 0 })
     effects.handle(
       'job',
       () => {
@@ -298,7 +307,7 @@ describe('effects queue', () => {
   it('drain waits for running attempts and leaves the rest waiting', async () => {
     const gate = deferred()
     let completed = 0
-    const effects = new Effects(store, { now: () => 1_000_000 })
+    const effects = createEffects({ now: () => 1_000_000 })
     effects.handle('job', async () => {
       await gate.promise
       completed += 1
@@ -323,7 +332,7 @@ describe('effects queue', () => {
   })
 
   it('leaves rows of a kind without a handler waiting', async () => {
-    const effects = new Effects(store, { now: () => 1_000_000 })
+    const effects = createEffects({ now: () => 1_000_000 })
     effects.enqueue('unhandled', 'k', {})
     effects.start({ concurrency: 1 })
     await effects.idle()

@@ -1,8 +1,8 @@
 # WS23-fix1 验收报告：v0.12.1 审核历史按目标会话只读纠正
 
-> 分支：`fix/ws23-review-history-conversation`；worktree：`dsh-4a7cc911-900c`；基线：`main` `b68627d`（v0.12.0 已通过 PR #3 合并到 `main` `c05a880`）。
+> 合并结果：已通过 [PR #5](https://github.com/Yeying-official/dsh-whale-chan/pull/5)（state MERGED，mergedAt `2026-12-17T00:47:42Z`；评论审核 COMMENTED，结论审核通过可合并）合并到 `main`，merge commit `c2ca023`（`chore(merge): ws23 target conversation history fix`，parents `b68627d` + `70e3ff0`）；本地 `main` 已同步至 `c2ca023`（与 `origin/main` 相同）。原修复分支：`fix/ws23-review-history-conversation`；worktree：`dsh-4a7cc911-900c`；基线：`main` `b68627d`（v0.12.0 已通过 PR #3 合并到 `main` `c05a880`）。
 > 报告日期：2026-12-16。执行环境：Windows 开发机，Node `v24.15.0`，pnpm `11.4.0`。
-> 代码修复提交：`83271d41f6b4a74e1129cbe6fa663301ca208313`（`83271d4 fix(ws23): read review history from target conversation`，15 files / +2575 −704）；文档/版本提交在其后（见 `git log`）。版本 `0.12.1`（`package.json`、`src/shared/limits.ts` 的 `PLUGIN_VERSION`、`scripts/check-pack.mjs` 版本断言三处，`engines.dsh`/`dsh.compatibility`/依赖/manifest/`cordis.patch.yml` 未改）。**当前为修复候选：未合并、未打 tag、未发布 npm/GitHub Release；未改用户运行态 `state.db`/设置。由 lead 执行最终门禁、PR、合并与坐标回填。**
+> 代码修复提交：`83271d41f6b4a74e1129cbe6fa663301ca208313`（`83271d4 fix(ws23): read review history from target conversation`，15 files / +2575 −704）；文档/版本提交：`70e3ff0`（`docs(ws23): document target conversation history fix and bump v0.12.1`）；提交链 `83271d4→70e3ff0→c2ca023`；本次仅文档合并坐标回填提交见 `git log`。版本 `0.12.1`（`package.json`、`src/shared/limits.ts` 的 `PLUGIN_VERSION`、`scripts/check-pack.mjs` 版本断言三处，`engines.dsh`/`dsh.compatibility`/依赖/manifest/`cordis.patch.yml` 未改）。**当前状态：已合并 `main` `c2ca023`，主检出检查通过；未打 tag、未发布 npm/GitHub Release；未改用户运行态 `state.db`/设置。** 真实浏览器/钉钉发送/读屏仍未验证；后续仅真实浏览器/钉钉发送/读屏验收与发布流程可选 tag/发布（未执行）。
 > **脱敏说明**：报告中的账号/线程占位（如 `dm:DO2...`、`cidRk...`、`cidv7...`、群 `cidRWVQA+…`）均为截断占位，不代表完整真实标识；真实群冒烟只保留可区分的前缀用于说明。
 
 ## 1. 目标与范围
@@ -83,28 +83,38 @@
 - `pnpm pack:check`：**exit 0**，`pack check passed: 16 artifacts, icon 711 bytes`（版本断言已更新为 `0.12.1`）。
 - `pnpm typecheck`：**exit 0**（`tsc --noEmit`，0 错误）。
 - `pnpm test`（文档/版本提交后本次独立全量复跑）：**exit 0**，一次通过；`Test Files 81 passed | 1 skipped (82)`、`Tests 1450 passed | 3 skipped (1453)`、Duration **33.87s**；未出现失败/超时/worker 清理告警（唯一 skip 为既有 `knowledge-live` 3 条）。`pnpm test` 输出与本报告 §5.1 计数一致，证明文档/版本改动未破坏测试。
-- `pnpm check`（typecheck+test+build）本次文档子智能体**未单独复跑**（避免改动已跟踪的构建产物）；最终完整 `pnpm check` 含 build、`pack:check`、PR 审核由 lead 执行并在合并后回填最终坐标与证据。此前文档中“……`pnpm check` 的实际结果见报告 §5”的表述以本节为准：本次实际为 typecheck + test 分开通过，未在文档提交后执行 build。
+- `pnpm check`（typecheck+test+build）本次文档子智能体未单独复跑（避免改动已跟踪的构建产物）；随后由 lead 完成最终门禁：**合并前独立 verifier 于 HEAD `70e3ff0` 全门禁通过（`pnpm check` exit 0、1450 passed + 3 skipped tests、`format:check`/`pack:check`/`docs:settings` 零差异）；合并后 lead 于 `main` `c2ca023` 主检出实跑 `pnpm check` exit 0（Vitest 81 passed + 1 skipped 文件 / 1450 passed + 3 skipped tests，Duration 41.97s；build 成功 `lib/client.js` 377.46 kB/gzip 78.36 kB、`lib/index.js` 550.53 kB/gzip 155.85 kB、`lib/index.d.ts` 0.90 kB；无 worker 清理告警、仅 tsdown ESM 建议 WARN）**。详细记录见 §7.1。
 
 ## 6. 未验证项与已知限制
 
-- **未验证**：真实钉钉账号发送/订阅/回执验收；批准后的真实 `sent`/`unknown`/恢复链路；真实浏览器/DSH 桌面端面板 E2E；真实读屏软件验证（审核 UI 仍只有既有 jsdom 组件/查询/静态 CSS 测试）；未在运行中的 DSH 重载本修复分支 bundle；未改用户运行时 `state.db`/设置；未打 tag、未发布 npm/GitHub Release、未合并。
+- **未验证**：真实钉钉账号发送/订阅/回执验收；批准后的真实 `sent`/`unknown`/恢复链路；真实浏览器/DSH 桌面端面板 E2E；真实读屏软件验证（审核 UI 仍只有既有 jsdom 组件/查询/静态 CSS 测试）；未在运行中的 DSH 重载本修复分支 bundle；未改用户运行时 `state.db`/设置；已合并 `main` `c2ca023`，未打 tag、未发布 npm/GitHub Release。真实浏览器/钉钉发送/读屏仍未验证；后续仅真实浏览器/钉钉发送/读屏验收与发布流程可选 tag/发布（未执行）。
 - **历史有界与外部依赖**：每卡每次只读一页 DWS `desc` 窗口（`--limit min(100,max(50,wanted*10))`；wanted=5 时 50 行，可达 50–100 行范围）。若一页可读不足 wanted 条则返回已有，**未做第二页续读**。历史不缓存、不落库，每次列表加载实时查询外部 DWS；单目标失败/超时/畸形/缺 reader 仅降级该卡为 `unavailable`，不阻断其它卡，不保留已完成结果之外的迟到返回。
 - **服务端批准语义**：批准 API 仍仅依持久 target/context 校验，不因历史不可用拒绝（既有语义）；历史降级时批准禁用只由 UI 既有门禁承担并在界面提示原因，驳回仍可用。`target=null` 时同样 UI 禁用批准、保留驳回。
 - **schema v3 兼容**：`outbound.thread_key` 列、`outbound_thread_sent` 索引与回填保留，但自 v0.12.1 起不再是审核历史读源；schema 仍 v3，升级前备份/旧程序不能打开/回退恢复备份等既有约束与 `dryRun`/发送层规则不变。
 - **运行器抖动**：审查时高负载偶发既有 5s timeout / vitest worker 清理提示；重跑通过，如实记录。文档子智能体本次完整 `pnpm test` 一次通过（Duration 33.87s，无清理告警）。
 
-## 7. 当前交付坐标与待办（由 lead 执行）
+## 7. 交付坐标、合并结果与合并后验收（已完成）
 
-- **当前分支/提交**：`fix/ws23-review-history-conversation`，基线 `main` `b68627d`，代码修复 `83271d4`；文档/版本提交在其后（具体哈希见 `git log`；本子智能体未执行 Git 写命令）。
-- **待 lead 最终门禁/PR/合并**：最终 `pnpm check`（typecheck+test+build）、审核 diff、创建 PR、合并到 `main`、回填最终合并坐标与提交链、打 tag/发布（未执行）；合并后可将各文档“修复候选/待合并”状态更新为最终坐标。真实浏览器/面板 E2E、真实钉钉发送与读屏验收仍待后续。
-- **残留风险**：历史来自外部 DWS 一页窗口且不缓存；高负载下既有测试超时/worker 清理提示已记录；服务端批准不因历史不可用拒绝的既有语义需依赖 UI 门禁提醒（本次未改客户端/文案）；未做真实发送/浏览器/读屏验收。
+- **合并坐标**：v0.12.1 已通过 [PR #5](https://github.com/Yeying-official/dsh-whale-chan/pull/5)（state MERGED，mergedAt `2026-12-17T00:47:42Z`；评论审核 COMMENTED，结论审核通过可合并）合并到 `main`，merge commit `c2ca023`（`chore(merge): ws23 target conversation history fix`，parents `b68627d` + `70e3ff0`；提交链 `83271d4→70e3ff0→c2ca023`：代码修复提交 `83271d4`，文档/版本提交 `70e3ff0`），本地 `main` 已同步至 `c2ca023`（与 `origin/main` 相同）；已构建/验证；未打 tag、未发布 npm/GitHub Release。
+- **PR 审核**：[PR #5](https://github.com/Yeying-official/dsh-whale-chan/pull/5)，state **MERGED**，mergedAt `2026-12-17T00:47:42Z`；评论审核 **COMMENTED**，结论审核通过可合并。
+- **提交链/版本**：代码修复 `83271d4` → 文档/版本 `70e3ff0` → 合并 `c2ca023`；版本 `0.12.1` 为 `package.json`、`PLUGIN_VERSION`、`check-pack` 三处；管理 API 仍 27、设置仍 64/11、面板仍 9 页签、schema 仍 v3；无 schema/API/设置/客户端变更；升级前备份/旧程序不能打开 v3/回退恢复备份等既有规则不变。
+- **合并前独立 verifier（HEAD `70e3ff0`）**：全门禁通过——`pnpm check` exit 0、1450 passed + 3 skipped tests、`format:check`/`pack:check`/`docs:settings` 零差异。
+- **当前状态与后续**：**已合并 `main` `c2ca023`，主检出检查通过；未打 tag、未发布 npm/GitHub Release；真实浏览器/钉钉发送/读屏仍未验证**。后续仅真实浏览器/钉钉发送/读屏验收与发布流程可选 tag/发布（未执行）；本次仅文档合并坐标回填提交见 `git log`。
 
-## 8. 相关文档
+### 7.1 合并后主检出验证（lead，2026-12-17，`main` `c2ca023`）
 
-- [WS23 历史会话纠正设计](../pr/WS23-history-conversation-fix.md)
-- [WS23 原设计（历史快照）](../pr/WS23-review-inbox.md)
-- [WS23 原测试报告（v0.12.0 历史）](WS23.md)
-- [007 架构](../007-architecture.md) §6.16
-- [013 安全](../013-security.md) §17.1
-- [011 设置合约](../011-settings-contract.md)
-- [CHANGELOG](../../CHANGELOG.md) `[0.12.1]`
+- **命令与结果**：`pnpm check` → **exit 0**；在 `E:\DSHWork\dsh-Whale-chan-Assistant` 主检出执行；本地 `main` 已同步至 `c2ca023`（与 `origin/main` 相同）。
+- **typecheck**：0 错误。
+- **Vitest**：**81 passed + 1 skipped 文件（82）/ 1450 passed + 3 skipped tests（1453）**，Duration **41.97s**；唯一 skip 为既有 `knowledge-live`。
+- **构建**：成功——`lib/client.js` 377.46 kB（gzip 78.36 kB）、`lib/index.js` 550.53 kB（gzip 155.85 kB）、`lib/index.d.ts` 0.90 kB。
+- **告警**：无 worker 清理告警、仅 tsdown ESM 建议 WARN。
+- **结论**：合并前独立 verifier 于 HEAD `70e3ff0` 全门禁通过；合并后主检出 `pnpm check` 再次通过。
+
+### 7.1 合并后主检出验证（lead，2026-12-17，`main` `c2ca023`）
+
+- **命令与结果**：`pnpm check` → **exit 0**；在 `E:\DSHWork\dsh-Whale-chan-Assistant` 主检出执行；本地 `main` 已同步至 `c2ca023`（与 `origin/main` 相同）。
+- **typecheck**：0 错误。
+- **Vitest**：**81 passed + 1 skipped 文件（82）/ 1450 passed + 3 skipped tests（1453）**，Duration **41.97s**；唯一 skip 为既有 `knowledge-live`。
+- **构建**：成功——`lib/client.js` 377.46 kB（gzip 78.36 kB）、`lib/index.js` 550.53 kB（gzip 155.85 kB）、`lib/index.d.ts` 0.90 kB。
+- **告警**：无 worker 清理告警、仅 tsdown ESM 建议 WARN。
+- **结论**：合并前独立 verifier 于 HEAD `70e3ff0` 全门禁通过；合并后主检出 `pnpm check` 再次通过。

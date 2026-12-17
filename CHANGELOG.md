@@ -2,11 +2,49 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-> **版本注记**：自 `0.12.0` 起，`review` 模式的待审草稿可以在面板「审核」页原样批准进入既有发送队列，或驳回不发送（见 [0.12.0]）。`0.11.x` 及更早版本记录中的“review 草稿无面板发送入口 / 不支持发送草稿 / 只能手动去钉钉处理”是当时版本的历史事实，不代表当前版本；当前契约以 `[0.12.0]`、[README](README.md) 与 [011 设置合约](docs/011-settings-contract.md) 为准。
+> **版本注记**：自 `0.12.0` 起，`review` 模式的待审草稿可以在面板「审核」页原样批准进入既有发送队列，或驳回不发送（见 [0.12.0]）。`0.11.x` 及更早版本记录中的“review 草稿无面板发送入口 / 不支持发送草稿 / 只能手动去钉钉处理”是当时版本的历史事实，不代表当前版本；当前契约以 `[0.12.1]`（审核历史目标会话纠正；修复候选）、`[0.12.0]`、[README](README.md) 与 [011 设置合约](docs/011-settings-contract.md) 为准。
+
+## [0.12.1] - 2026-12-16（WS23 审核历史目标会话纠正 · 修复候选：分支 `fix/ws23-review-history-conversation`，基于 `main` `b68627d`，修复提交 `83271d4`；**未合并、未打 tag、未发布**）
+
+> 状态：**v0.12.1 修复候选（实现 + 独立规格/质量复审通过；待 lead 最终门禁、PR、合并、打 tag/发布）**。分支 `fix/ws23-review-history-conversation`（worktree `dsh-4a7cc911-900c`），基线 `main` `b68627d`（v0.12.0 已合并 `c05a880`），代码修复提交 `83271d4 fix(ws23): read review history from target conversation`；文档/版本提交在其后（见 `git log`）。管理 API 仍 **27 条**、面板仍 **9 页签**、设置仍 **64 字段 / 11 block**、`state.db` 仍 **schema v3**；`engines.dsh`、`dsh.compatibility`、依赖与 `cordis.patch.yml` 未改。完整验收见 [WS23-fix1 测试报告](docs/test-reports/WS23-fix1.md) 与 [WS23 历史会话纠正设计](docs/pr/WS23-history-conversation-fix.md)。
+
+### Fixed
+
+- **审核页历史不是目标会话的最近消息（真实根因）**：旧实现按 `decision.threadKey` 从本地 `messages`/`outbound` 拼历史，把内部 `thread_key` 当作目标会话。真实 `dm:DO2...` 曾跨多个 `conversationId`（`cidRk...` 与 `cidv7...`）；`cidRk...` 本地最新消息只到 `05:33Z`，而 DWS 直接读同一 `cid` 最新到 `09:41Z`、包含本地没有的新消息（lead 只读 state.db + 只读 DWS 核实）。本地消息/出站会落后、也可能归属不到同一目标会话，因此不能再用本地库冒充目标会话历史。
+- **目标会话只读历史**：新增 `src/channel/chat-history.ts` 只读调用 `dws chat +chat-messages`。群聊用 `--group <conversationId>`；单聊按目标 peer 经 `parsePeerAddress` 走 `--open-dingtalk-id <openId>`（`open:<id>`）或 `--user <userId>`，不再把存储 cid/peer 误当群查询。另带 `--limit min(100,max(50,wanted*10)) --order desc --no-reactions --format json` 与可选 profile；无写命令、无发送。`ChannelHistoryPort.recentMessages?(target, limit?)` 为可选兼容方法；`DingTalkChannel.recentMessages`/adapter 委托；Runtime 懒注入（app 不直接 import channel）。
+- **历史目标与发送同源**：历史目标由 `ReviewTarget`/`threadTarget(thread, message)` 推导，必须持久 message+thread 且 `threadKey` 一致；DM 必须能证明 peer；thread/message/peer 不可证明则该卡 `unavailable`、不猜、不调 reader。去重 key 为 `group:cid` 或 `dm:peer`；同 peer 多卡只读一次；不同 peer/cid 隔离。
+- **DWS 响应解析**：`messages[]` 最新在前；同秒顺序以 DWS raw desc ordinal 为权威（时间升序、同秒旧→新；不按 messageId 排序；`slice` 最新 wanted；不按正文去重）。`--order desc` 的 `complete:false/hasMore:true` 属正常。partial/truncated/failedCount 非 0/failures 非空/非 JSON/非零退出/超时/spawn error/跨群 cid/混合 DM cid/坏 id/坏时间/非 string-non-null text 整段失败→该目标 `unavailable`。合法无可读正文行（text null/undefined/空/空白，媒体/系统消息）**跳过**，不再整包失败。`sender` 支持 string 或身份对象（常见 name/nick/displayName/userName 等及 senderId 别名）；`createTime` 支持本地 wall-clock/带时区严格日历/epoch 秒毫秒/数字字符串；`messageAiSendFlag` 明确真值（真实 `'DWS'`、`true` 等）判助手 outbound，`false`/`'0'`/`'no'`/空判 incoming；incoming 无 sender 身份 fail-closed，outgoing 允许缺 sender。真实 DWS 群/单聊只读冒烟成功；DM 实际返回 cid 可与本地 all-dm 存储 conversationId 不同，因此 DM 只要求返回行同一个非空 cid，group 要求等于目标 cid。历史项 author：outgoing → `authorId='assistant'`、`authorName='assistant'`（UI 本地化显示助手）；incoming 保留 DWS sender id/name；`at` 为 ISO。
+- **读取边界与降级**：`review-read.ts` 历史改为异步 reader；DB 只查 decisions/messages/threads（不再查 messages/outbound 拼历史，无本地回退）；每页不同目标并发上限 8、单会话超时 4s、整页 deadline 12s（< 客户端 15s）；失败/超时/畸形只令该目标卡 history `unavailable`，其它卡仍工作；已完成结果保留、迟到 resolve/reject 不覆盖；同目标多卡 items 独立克隆。`ReplyReviewService.list` 变 async、HTTP GET await（GET reviews wire shape/错误码不变，仍 200 即使历史不可用；POST approve/reject 同步边界不变）。`History` UI 行为不变：`unavailable` 禁用批准但保留驳回；`target=null` 也禁用批准保留驳回。**注意**：服务端批准 API 仍仅依 target/context 校验、不因历史不可用拒绝（既有语义），但 UI 仍以历史 unavailable 禁用批准并提示。历史不落库、不缓存，不产生发送/状态变更。
+
+### Security
+
+- 审核历史读取新增只读 DWS 数据面：参数数组、无 shell；群/单聊目标参数经校验（空/以 `-` 开头/坏 `open:` peer 拒绝）；stdout 上限 1 MiB、单次超时 4s；并发/整页边界受限；响应仅取白名单字段，额外字段丢弃；日志不记录正文；外部历史不缓存、不落库、不写回 messages/outbound，不触发发送或状态变更。
+- 本地 `state.db` 不再作为审核历史读源；`outbound.thread_key`/`outbound_thread_sent` 索引/回填保留仅为 schema 兼容（不读历史、不改 schema）。服务端批准仍只取库内原文与持久目标，不读请求体、不重跑模型/通道；`review` 不自动发送与 `unknown` 不重发等不变量不变。
+
+### Changed / Compatibility
+
+- 版本升至 **`0.12.1`**：`package.json`、`src/shared/limits.ts` 的 `PLUGIN_VERSION`、`scripts/check-pack.mjs` 版本断言三处 `0.12.0 → 0.12.1`；`engines.dsh`（`^0.2.1-rc.5 || ^0.3.0-rc.1`）、`dsh.compatibility`、依赖、`cordis.patch.yml`、manifest 未改；插件仍为 `private: true`。
+- 管理 API 仍 **27 条**（审核批准/驳回文案、错误码、schema、设置均未变）；面板仍 **9 页签**、设置仍 **64 叶子字段 / 11 block**、`state.db` 仍 **schema v3**，无新字段/路由/表/迁移；客户端 `src/client/**` 未改，历史 unavailable/target null 的既有审批门禁与文案不变。
+- **schema v3 兼容**：`outbound.thread_key`、`outbound_thread_sent` 索引与回填仍在数据库 schema，但 **v0.12.1 起不再是审核历史读源**（旧审核历史投影已退役）；保留列/迁移兼容，不改 schema。旧 v0.12.0 的审核历史按 `thread_key` 本地投影只描述当时版本；v0.12.1 起以 DWS 目标会话只读历史为准。
+
+### Verification
+
+- 聚焦（2026-12-16，修复分支）：`channel-chat-history` 16、`review-read` 25、`reply-review` 36、`pipeline-review` 13、`api-routes` 47、`contract` 15，相关 6 文件 **152 passed**；`client-reviews` 25 亦通过（客户端未改）。全量 `pnpm test` 独立复跑多次：**81 passed + 1 skipped 文件 / 1450 passed + 3 skipped tests**（唯一 skip 为既有 `knowledge-live`）。审查时高负载下偶发既有 5s timeout / vitest worker 清理提示，重跑全绿，报告如实记录。
+- 真实只读 DWS 冒烟（无发送/写入）：群 `cidRWVQA+…` 返回真实同秒顺序最新 5 条，与 raw desc 反转一致；DM 两类（open-id 与 user 参数路径）真实只读成功，其中实际返回 cid 与本地存储 cid 不同仍成功。
+- 独立审核：规格首轮 Important（同秒按 id 排序乱序）→ raw ordinal 修复 → PASS；质量 Important（DM 参数误用 `--group`、合法媒体/系统空文本整包 fail）→ 修复 → 质量复审无 Critical/Important、Ready to merge Yes；规格再复审 PASS。文档/版本提交后的 `pnpm docs:settings`、`pnpm format:check`、`pnpm pack:check` 实跑结果见 [WS23-fix1 报告](docs/test-reports/WS23-fix1.md) §5；最终 lead 门禁、PR、合并、tag 尚未执行。
+
+### Known limitations
+
+- **未验证**：未做真实浏览器/DSH 桌面端面板 E2E、真实钉钉发送 E2E、读屏软件验证；未改用户运行时 `state.db`；未打 tag、未发布、未合并。仅做了真实 DWS 只读查询冒烟，不代表发送/回执链路验收。
+- 历史每次只读 DWS 一页 `desc` 窗口（`--limit` 为 50–100 行；每卡 wanted=5 取 `min(100,max(50,wanted*10))` 即 50 行），若一页可读不足 wanted 返回已有，未做第二页续读；历史不缓存、不落库，每次列表加载实时查询外部 DWS（失败按目标卡降级为 unavailable，不阻断其它卡）。
+- 服务端批准 API 不因历史不可用拒绝（仍依持久 target/context），历史降级只由 UI 既有门禁禁用批准并提示；`target=null` 禁用批准、保留驳回。客户端行为与文案未在本次改动。
+- 高负载偶发既有 5s timeout / vitest worker 清理提示为测试运行器现象，重跑通过；不代表断言失败。
 
 ## [0.12.0] - 2026-12-16（消息审核收件箱 · 已通过 PR #3 合并到 `main` `c05a880` · 已构建/验证 · 未打 tag、未发布）
 
 > 状态：**v0.12.0 已通过 [PR #3](https://github.com/Yeying-official/dsh-whale-chan/pull/3)（lead 审核记录为 COMMENTED review、结论审核通过可合并；PR state MERGED，mergedAt 2026-12-16T09:19:07Z）合并到 `main`，merge commit `c05a880`（`chore(merge): ws23 message review inbox`，parents `1d2702b` + `6d972c1`）；提交链 `d470747→cab2d86→4286157→b1cd704→6d972c1→c05a880`（实现提交：`d470747` 设计文档、`cab2d86` 后端、`4286157` 前端、`b1cd704` 文档/版本（v0.12.0）、`6d972c1` 最终验证与坐标记录）；全部 56 个文件 / 5 个原提交 + merge commit 已在 `main`；已构建/验证；未打 tag、未发布 npm/GitHub Release；未改用户运行态 `state.db`/设置**。目标版本 `0.12.0`；独立审核全部通过（后端规格复审 PASS、后端质量复审 Ready Yes、前端规格 PASS、前端质量第二轮无 Critical/Important Ready to merge Yes）。**合入前 final-verifier 于 HEAD `b1cd704` 最终独立实跑首次即通过**：`pnpm check` exit 0（typecheck 0 错误；Vitest 80 passed + 1 skipped 文件 / 1424 passed + 3 skipped tests；Duration 38.28s；构建 `lib/client.js` 377.46 kB / gzip 78.36 kB、`lib/index.js` 537.30 kB / gzip 152.29 kB、`lib/index.d.ts` 0.90 kB / gzip 0.43 kB）；`pnpm format:check` exit 0（`All matched files use Prettier code style!`）；`pnpm pack:check` exit 0（16 artifacts, icon 711 bytes, version 0.12.0）；`pnpm docs:settings` exit 0（64 fields）且 `git diff --exit-code docs/011-settings-contract.md` exit 0（28,290 bytes，SHA-256 `685bbe…8af89`）；完成后 `git status` 干净；本次 `pnpm check` 出现 `[vitest-pool]` 终止 `tests/state.spec.ts` forks worker 的清理告警（该文件 16/16 passed、整体 exit 0，是运行器清理告警、非断言失败；最终 verifier 未遇到断言失败）。独立 verifier 结论：产品代码/测试/门禁/核心需求覆盖通过，仅 F1 文档状态由后续仅文档回填关闭，真实钉钉/真实浏览器/读屏仍未验证。**合并后主检出独立验证（lead，`main` `c05a880`，`E:\DSHWork\dsh-Whale-chan-Assistant`）**：`pnpm check` exit 0（typecheck 0 错误；Vitest 80 passed + 1 skipped 文件（81）/ 1424 passed + 3 skipped tests（1427）；Duration 47.69s；build 成功 `lib/client.js` 377.46 kB / gzip 78.36 kB、`lib/index.js` 537.30 kB / gzip 152.29 kB、`lib/index.d.ts` 0.90 kB / gzip 0.43 kB）；stderr 仅 tsdown ESM 建议 WARN 与 vitest forks worker 退出清理告警（`passes.spec.ts`、`reply-review.spec.ts`，均 passed、整体 exit 0）；完成后 `git status` 干净。后续仅文档坐标回填提交见 `git log`。完整证据、逐 spec 计数与未验证项见 [WS23 验收报告](docs/test-reports/WS23.md) §10–§11 与 [WS23 设计·实施审核记录](docs/pr/WS23-review-inbox.md) §13。
+>
+> **版本注记（v0.12.1，2026-12-16）**：v0.12.0 的审核历史是按 `thread_key` 的本地 `messages`/`outbound` 投影（同线程入站 + `status='sent'` 出站）；该口径自 v0.12.1 起已被 DWS 目标会话只读历史替代，旧本地投影已退役（`outbound.thread_key` 仅保留 schema 兼容）。本节的 Added/Changed/Security/Known limitations 中关于审核历史来源与限制的表述均为 v0.12.0 当时历史事实；当前修复候选在分支 `fix/ws23-review-history-conversation`（基于 `main` `b68627d`，修复提交 `83271d4`），尚未合并/打 tag/发布，见 `[0.12.1]`。
 
 ### Added
 

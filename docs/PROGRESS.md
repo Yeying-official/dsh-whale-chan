@@ -1,6 +1,22 @@
-# 项目进度（当前 v0.12.0 / WS23 消息审核收件箱：已通过 PR #3 合并到 `main` `c05a880`，已构建/验证；未打 tag、未发布）
+# 项目进度（当前 v0.12.1 修复候选 / WS23 审核历史目标会话纠正；未合并、未打 tag、未发布；`main` 最新合并仍为 v0.12.0）
 
-> **最新快照（2026-12-16，v0.12.0 / WS23 消息审核收件箱；已通过 PR #3（https://github.com/Yeying-official/dsh-whale-chan/pull/3）合并到 `main`，merge commit `c05a880`（parents `1d2702b` + `6d972c1`）；已构建/验证；未打 tag、未发布 npm/GitHub Release）**
+> **最新快照（2026-12-16，v0.12.1 · WS23 审核历史目标会话纠正；修复候选；未合并、未打 tag、未发布）**
+>
+> **状态与坐标**：分支 `fix/ws23-review-history-conversation`（worktree `dsh-4a7cc911-900c`），基线 `main` `b68627d`（v0.12.0 已通过 PR #3 合并 `c05a880`），代码修复提交 `83271d4`，文档/版本提交在其后（见 `git log`）；独立规格/质量复审通过；**待 lead 最终门禁、PR、合并、坐标回填与 tag/发布**。未合并、未打 tag、未发布 npm/GitHub Release；未改用户运行态 `state.db`/设置。`main` 上最新合并版本仍为 v0.12.0（PR #3，merge `c05a880`）；最近带 annotated tag 为 v0.11.1（`1d2702b`）。
+>
+> **合约变化**：无变更——管理 API 仍 **27 条**、设置仍 **64 字段 / 11 block**、面板仍 **9 页签**、`state.db` 仍 **schema v3**；`engines.dsh`（`^0.2.1-rc.5 || ^0.3.0-rc.1`）、`dsh.compatibility`、依赖、`cordis.patch.yml`、manifest 未改。版本仅在 `package.json`、`src/shared/limits.ts#PLUGIN_VERSION`、`scripts/check-pack.mjs` 三处 `0.12.0 → 0.12.1`。
+>
+> **根因与行为摘要**：用户纠正：「审核」页历史应是目标会话的最近 5 条历史对话。旧实现按 `decision.threadKey` 从本地 `messages`/`outbound` 拼，内部 `thread_key` != 目标会话：真实 DM `thread_key` 曾跨 `cidRk...`/`cidv7...`；`cidRk...` 本地最新 `05:33Z` 而 DWS 直读同一 cid 最新 `09:41Z` 且含本地没有的消息（lead 只读 state.db+DWS 核实）。修复（`83271d4`）：新增 `src/channel/chat-history.ts` 只读调用 `dws chat +chat-messages`（群 `--group <conversationId>`；单聊按目标 peer 经 `parsePeerAddress` 走 `--open-dingtalk-id <openId>` 或 `--user <userId>`，不再把存储 cid/peer 当群查询；另带 `--limit min(100,max(50,wanted*10)) --order desc --no-reactions --format json` + profile，无写命令/发送）；`ChannelHistoryPort.recentMessages?(target, limit?)` 可选兼容，Runtime 懒注入（app 不直接 import channel），历史目标由发送同源 `threadTarget(thread, message)` 推导（持久 message+thread 且 threadKey 一致；DM 证明 peer；否则 `unavailable`、不猜、不调 reader）；去重 key `group:cid`/`dm:peer`、同 peer 多卡只读一次、不同 peer/cid 隔离。解析：`messages[]` 最新在前、同秒以 raw desc ordinal 为权威（升序旧→新、不按 messageId），切片最新 wanted、不按正文去重；合法空文本/媒体/系统跳过；partial/truncated/failedCount≠0/failures 非空/非 JSON/非零退出/超时/spawn error/跨群 cid/混合 DM cid/坏 id/坏时间/非 string-non-null text 整段失败→该目标 `unavailable`；DM 实际返回 cid 可与本地存储 conversationId 不同（只要求返回行同一非空 cid），group 必须等于目标 cid；outgoing 投影 `assistant`，incoming 保留 DWS sender id/name。`review-read.ts` DB 只读 `decisions`/`messages`/`threads`（不再查 messages/outbound 拼历史，无本地回退）；每页不同目标并发上限 8、单目标超时 4s、整页 deadline 12s（< 客户端 15s）；失败/畸形/超时只降级该目标卡，已完成结果保留、迟到 resolve/reject 不覆盖、同目标多卡 items 独立克隆；`ReplyReviewService.list` 异步、HTTP GET await（wire shape/错误码不变、历史不可用仍 200），POST approve/reject 同步边界不变；UI 既有历史不可用/目标缺失禁用批准、保留驳回的行为与文案不变。服务端批准 API 仍仅依持久 target/context 校验、不因历史不可用拒绝（既有语义），UI 保留禁用批准提示；历史不落库、不缓存，不产生发送/状态变更。**schema v3 兼容**：`outbound.thread_key` 列、`outbound_thread_sent` 索引与回填保留，但自 v0.12.1 起不再是审核历史读源（旧本地 thread 历史投影退役）；不改 schema。
+>
+> **独立审核**：规格首轮 Important（同秒按 id 排序乱序）→ raw ordinal 修复 → PASS；质量 Important（DM 参数误用 `--group`、合法媒体/系统空文本整包 fail）→ 修复 → 质量复审无 Critical/Important、Ready to merge Yes；规格再复审 PASS。
+>
+> **自动化实跑（2026-12-16，修复分支，Windows，Node `v24.15.0`，pnpm `11.4.0`）**：聚焦 `channel-chat-history` 16、`review-read` 25、`reply-review` 36、`pipeline-review` 13、`api-routes` 47、`contract` 15 → 相关 6 文件 **152 passed**；`client-reviews` 25 通过（客户端未改）；全量 `pnpm test` 独立复跑多次 **81 passed + 1 skipped 文件 / 1450 passed + 3 skipped tests**（唯一 skip 既有 `knowledge-live`）；审查时高负载偶发既有 5s timeout / vitest worker 清理提示，重跑全绿（如实记录）。真实 DWS **只读**冒烟：群 `cidRWVQA+…` 返回真实同秒顺序最新 5 条与 raw desc 反转一致；DM 两类（open-id/user 参数路径）成功，其中实际返回 cid 与本地存储 cid 不同仍成功；无真实发送/写入。文档/版本提交后的 `pnpm docs:settings`、`pnpm format:check`、`pnpm pack:check`、`pnpm check` 实跑记录见 [WS23-fix1 报告](test-reports/WS23-fix1.md) §5；**最终 lead 门禁尚未执行**。
+>
+> **未验证/限制**：未做真实浏览器/DSH 桌面端面板 E2E、真实钉钉发送/回执 E2E、真实读屏验证；未改用户运行态 `state.db`；未打 tag、未发布、未合并。历史每次仅一页 DWS `desc` 窗口（`--limit` 50–100 行；wanted=5 时 50），一页可读不足 wanted 返回已有、未做第二页续读；历史不缓存、不落库，每次加载实时查询 DWS，失败仅该目标卡降级。服务端批准 API 不因历史不可用拒绝，UI 既有门禁保留。
+>
+> **下一步**：lead 最终门禁、PR、合并、坐标回填与 tag/发布；真实浏览器/面板 E2E、真实钉钉发送与读屏验收仍待后续。完整验收与设计见 [WS23-fix1 报告](test-reports/WS23-fix1.md) 与 [WS23 历史会话纠正设计](pr/WS23-history-conversation-fix.md)。
+>
+> **历史快照（2026-12-16，v0.12.0 / WS23 消息审核收件箱；已通过 PR #3 合并到 `main` `c05a880`，已构建/验证；未打 tag、未发布；其中审核历史来源说明已被 v0.12.1 替代）**
 >
 > **状态与坐标**：**已通过 [PR #3](https://github.com/Yeying-official/dsh-whale-chan/pull/3)（lead 审核记录 COMMENTED review，结论审核通过可合并；state MERGED，mergedAt `2026-12-16T09:19:07Z`）合并到 `main`，merge commit `c05a880`（`chore(merge): ws23 message review inbox`，parents `1d2702b` + `6d972c1`）**；提交链 `d470747` 设计文档→`cab2d86` 后端→`4286157` 前端→`b1cd704` 文档/版本（v0.12.0）→`6d972c1` 最终验证与坐标记录→`c05a880` 合并；全部 56 个文件 / 5 个原提交 + merge commit 已在 `main`，本地 `main` 已 fast-forward 至 `c05a880`。已构建/验证；**未打 tag、未发布 npm/GitHub Release；未修改用户运行态 `state.db`/设置**。目标版本 `0.12.0`；当前仅文档坐标回填分支 `docs/ws23-merge-coordinates`（基于 `c05a880`，不执行 Git 写命令，后续提交见 `git log`）。
 >

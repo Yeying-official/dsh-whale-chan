@@ -15,7 +15,7 @@ const check = (condition, message) => {
 
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
 check(manifest.name === 'dsh-whale-chan-assistant', 'package name must be dsh-whale-chan-assistant')
-check(manifest.version === '0.13.0', 'package version must be 0.13.0')
+check(manifest.version === '0.14.0', 'package version must be 0.14.0')
 check(manifest.private === true, 'package must stay private')
 check(manifest.type === 'module', 'package type must be module')
 check(manifest.main === 'lib/index.js', 'main must be lib/index.js')
@@ -25,12 +25,15 @@ check(manifest.exports?.['.']?.default === './lib/index.js', 'exports["."].defau
 check(manifest.exports?.['./client'] === './lib/client.js', 'exports["./client"] must be ./lib/client.js')
 check(manifest.exports?.['./package.json'] === './package.json', 'package.json export is missing')
 check(manifest.exports?.['./locale/*.json'] === './locale/*.json', 'locale export is missing')
-check(manifest.engines?.dsh === '^0.2.1-rc.5 || ^0.3.0-rc.1', 'engines.dsh must accept 0.2.1-rc.5 and 0.3.0-rc.1')
+check(
+  manifest.engines?.dsh === '^0.2.1-rc.5 || ^0.3.0-rc.1 || ^0.4.0-rc.2',
+  'engines.dsh must accept 0.2.1-rc.5, 0.3.0-rc.1 and 0.4.0-rc.2',
+)
 check(manifest.engines?.node === '^22.19.0 || >=24.0.0', 'engines.node must match the supported Node range')
 check(manifest.dsh?.manifestVersion === 1, 'dsh.manifestVersion must be 1')
 check(manifest.dsh?.bundle?.patch === './cordis.patch.yml', 'dsh.bundle.patch is missing')
 check(manifest.dsh?.client?.platform === 'web', 'dsh.client.platform must be web')
-for (const release of ['0.2.1-rc.5', '0.3.0-rc.1']) {
+for (const release of ['0.2.1-rc.5', '0.3.0-rc.1', '0.4.0-rc.2']) {
   check(
     manifest.dsh?.compatibility?.dshReleases?.[release] === 'compatible',
     `dsh.compatibility must mark ${release} compatible`,
@@ -85,13 +88,22 @@ try {
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   const parsed = JSON.parse(output)
-  packed = Array.isArray(parsed) ? parsed[0] : parsed
+  if (Array.isArray(parsed)) {
+    packed = parsed[0]
+  } else if (parsed !== null && typeof parsed === 'object') {
+    // npm 12 returns an object keyed by the package name instead of an array.
+    packed = parsed[manifest.name] ?? Object.values(parsed)[0]
+  }
 } catch (error) {
   problems.push(`npm pack --dry-run failed: ${error instanceof Error ? error.message : String(error)}`)
 }
 
-if (packed) {
-  const paths = new Set((packed.files ?? []).map((file) => file.path))
+if (packed === null || typeof packed !== 'object' || Array.isArray(packed)) {
+  problems.push('npm pack --dry-run returned no package object')
+} else if (!Array.isArray(packed.files)) {
+  problems.push('npm pack --dry-run returned no files array')
+} else {
+  const paths = new Set(packed.files.flatMap((file) => (typeof file?.path === 'string' ? [file.path] : [])))
   for (const required of [
     'lib/index.js',
     'lib/client.js',
@@ -131,5 +143,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `pack check passed: ${packed?.files?.length ?? 0} artifacts, icon ${statSync('assets/icon.svg').size} bytes`,
+  `pack check passed: ${Array.isArray(packed?.files) ? packed.files.length : 0} artifacts, icon ${statSync('assets/icon.svg').size} bytes`,
 )

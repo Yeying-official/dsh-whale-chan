@@ -23,6 +23,12 @@
 import { mkdir } from 'node:fs/promises'
 import { replySessionIdForGeneration } from '../executor/reply-session.ts'
 import { record, type Key, type Kv } from './kv.ts'
+import {
+  selectWorkspaceRecord,
+  workspaceRecordsAt,
+  type WorkspaceRecordsQuery,
+  type WorkspaceTitledRecord,
+} from '../executor/workspace-registry.ts'
 
 /** KV key prefix of one conversation's replier generation. */
 export const REPLY_GENERATION_PREFIX = 'session.reply-generation:'
@@ -48,9 +54,7 @@ export interface WorkspaceDirectoryOptions {
 }
 
 /** The minimum of a DSH `Workspace` record this service writes to. */
-export interface SessionWorkspaceRecord {
-  readonly path: string
-  readonly title: string
+export interface SessionWorkspaceRecord extends WorkspaceTitledRecord {
   /** Present on the host record; the preflight itself never renames a record. */
   setTitle(title: string): Promise<void>
   /** Optional so a minimal test double (and a registry without the method) degrades instead of throwing. */
@@ -64,7 +68,7 @@ export interface SessionWorkspaceRecord {
  * (`SessionId`, `WorkspaceId`), and a method signature keeps those arguments
  * bivariant so the shipped registry satisfies this port structurally.
  */
-export interface SessionRecoveryRegistryPort {
+export interface SessionRecoveryRegistryPort extends WorkspaceRecordsQuery<SessionWorkspaceRecord> {
   resolveByPath(path: string): Promise<SessionWorkspaceRecord | undefined>
   create(path: string, title?: string): Promise<SessionWorkspaceRecord>
   readonly archivedSessionIds: readonly string[]
@@ -200,10 +204,11 @@ export class ConversationSessions {
    *
    * `currentSessionId` is the session the caller has cached. It is only
    * consulted when this call created the workspace record: the host can attach
-   * a session only when its header cwd still resolves to that directory, and a
-   * failed attach means the old session can never appear under the recreated
-   * record. In that case the generation advances, so the next turn builds a new
-   * session inside the new record instead of resuming an invisible one.
+   * a session only when the recreated record accepts it (DSH 0.4 no longer
+   * decides membership from the session's header cwd), and a failed attach
+   * means the old session can never appear under the recreated record. In that
+   * case the generation advances, so the next turn builds a new session inside
+   * the new record instead of resuming an invisible one.
    */
   async prepareReply(threadKey: string, title: string, currentSessionId?: string): Promise<PreparedReplySession> {
     return await this.runExclusive(
@@ -407,11 +412,15 @@ export class ConversationSessions {
     await this.makeDirectory(path, { recursive: true, mode: WORKSPACE_DIRECTORY_MODE })
     const registry = this.registry
     if (registry === undefined) return { created: false }
-    const existing = await registry.resolveByPath(path)
+    const existing = await workspaceRecordsAt(registry, path)
     // Deliberately no setTitle: an existing record keeps the title its owner
     // gave it. The replier preflight runs on every turn and a task joins the
-    // same record, so retitling here would make either of them the owner.
-    if (existing !== undefined) return { created: false, record: existing }
+    // same record, so retitling here would make either of them the owner. When
+    // DSH 0.4 reports several workspaces in one directory, an exact title match
+    // chooses the conversation's record; otherwise the first registry record is
+    // reused, following DSH's own order.
+    const selected = selectWorkspaceRecord(existing, title)
+    if (selected !== undefined) return { created: false, record: selected }
     const created = await registry.create(path, title)
     return { created: true, record: created }
   }

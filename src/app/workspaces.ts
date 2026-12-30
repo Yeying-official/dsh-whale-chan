@@ -34,19 +34,22 @@ import {
 import type { TargetKind } from '../shared/limits.ts'
 import type { TargetWorkspace } from '../shared/models.ts'
 import type { Settings } from '../shared/settings.ts'
+import {
+  workspaceRecordsAt,
+  type WorkspaceRecordsQuery,
+  type WorkspaceTitledRecord,
+} from '../executor/workspace-registry.ts'
 
 /** Directory under the state directory that holds per-conversation workspaces. */
 export const WORKSPACES_DIRECTORY = 'workspaces'
 
 /** The minimum of a `Workspace` this service writes to. */
-export interface WorkspaceRecord {
-  readonly path: string
-  readonly title: string
+export interface WorkspaceRecord extends WorkspaceTitledRecord {
   setTitle(title: string): Promise<void>
 }
 
 /** The subset of `ctx.workspaceRegistry` this service depends on. */
-export interface WorkspaceRegistryPort {
+export interface WorkspaceRegistryPort extends WorkspaceRecordsQuery<WorkspaceRecord> {
   create(path: string, title?: string): Promise<WorkspaceRecord>
   resolveByPath(path: string): Promise<WorkspaceRecord | undefined>
 }
@@ -76,6 +79,7 @@ export interface WorkspaceRoot {
 
 /** The logging seam this service uses; a missing method means no logging. */
 export interface WorkspaceLogger {
+  debug?(message: string): void
   warn?(message: string): void
 }
 
@@ -265,18 +269,36 @@ export class WorkspaceService {
       try {
         const workspace = this.resolveFor(settings, threadKey, row.label)
         await this.makeDirectory(workspace.path)
-        const existing = await registry.resolveByPath(workspace.path)
-        if (existing === undefined) {
+        const existing = await workspaceRecordsAt(registry, workspace.path)
+        if (existing.length === 0) {
           await registry.create(workspace.path, workspace.title)
           created += 1
           continue
         }
-        if (existing.title !== workspace.title) {
-          await existing.setTitle(workspace.title)
-          updated += 1
+        if (existing.length === 1) {
+          const [record] = existing
+          if (record !== undefined && record.title !== workspace.title) {
+            await record.setTitle(workspace.title)
+            updated += 1
+            continue
+          }
+          unchanged += 1
           continue
         }
+        // DSH 0.4 allows several workspaces to start in one directory. The
+        // plugin cannot tell which one the owner meant for this conversation,
+        // so it never retitles any of them: an existing exact title means the
+        // record is already provisioned, and otherwise the pass leaves the
+        // records untouched and counts the target as unchanged.
+        if (existing.some((record) => record.title === workspace.title)) {
+          unchanged += 1
+          continue
+        }
+        this.logger?.debug?.(
+          `dsh-whale-chan: ${String(existing.length)} workspaces share ${workspace.path}; leaving their titles unchanged for ${threadKey}`,
+        )
         unchanged += 1
+        continue
       } catch (error) {
         failed += 1
         this.logger?.warn?.(`dsh-whale-chan: could not provision the workspace of ${threadKey}: ${describe(error)}`)

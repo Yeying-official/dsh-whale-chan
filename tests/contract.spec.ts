@@ -266,18 +266,24 @@ describe('repository and layer invariants', () => {
     const manifest = JSON.parse(readFileSync('package.json', 'utf8')) as Record<string, unknown>
     expect(manifest.name).toBe(PLUGIN_NAME)
     expect(manifest.version).toBe(PLUGIN_VERSION)
+    expect(manifest.version).toBe('0.14.0')
+    expect(PLUGIN_VERSION).toBe('0.14.0')
     expect(manifest.type).toBe('module')
     expect(manifest.main).toBe('lib/index.js')
     expect(manifest.icon).toBe('assets/icon.svg')
-    expect(manifest.engines).toEqual({ node: '^22.19.0 || >=24.0.0', dsh: '^0.2.1-rc.5 || ^0.3.0-rc.1' })
+    expect(manifest.engines).toEqual({
+      node: '^22.19.0 || >=24.0.0',
+      dsh: '^0.2.1-rc.5 || ^0.3.0-rc.1 || ^0.4.0-rc.2',
+    })
     const dsh = manifest.dsh as Record<string, unknown>
     expect(dsh.manifestVersion).toBe(1)
     expect(dsh.compatibility).toEqual({
-      dshReleases: { '0.2.1-rc.5': 'compatible', '0.3.0-rc.1': 'compatible' },
+      dshReleases: { '0.2.1-rc.5': 'compatible', '0.3.0-rc.1': 'compatible', '0.4.0-rc.2': 'compatible' },
     })
-    // The range must keep admitting the previous release while it admits 0.3.0.
+    // The range must keep admitting every previously verified release while it admits 0.4.0-rc.2.
     expect(manifest.engines).toMatchObject({ dsh: expect.stringContaining('0.2.1-rc.5') })
     expect(manifest.engines).toMatchObject({ dsh: expect.stringContaining('0.3.0-rc.1') })
+    expect(manifest.engines).toMatchObject({ dsh: expect.stringContaining('0.4.0-rc.2') })
     expect((dsh.client as Record<string, unknown>).platform).toBe('web')
     expect(manifest.files).toEqual(
       expect.arrayContaining(['lib', 'assets', 'prompts', 'locale/*.json', 'cordis.patch.yml', 'README.md', 'LICENSE']),

@@ -2,15 +2,15 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-> **当前分支候选（v0.14.0，2026-12-30，WS25 DSH 0.4.0-rc.2 兼容；分支 `feat/ws25-dsh-0.4-compat`，基线 `de0bf63`，实现提交 `529db80`，远端 PR 分支同树 `de6a389`；PR #8 审核中，尚未合并 `main`、未打 tag、未发布）**：让插件被 DSH `0.4.0-rc.2` 接受并适配其工作区模型。`engines.dsh` 扩为 `^0.2.1-rc.5 || ^0.3.0-rc.1 || ^0.4.0-rc.2`，所有 DSH peer 同步、devDeps 对齐 `0.4.0-rc.2`（cordis `4.3.0`、schemastery `3.21.0`）；新增纯模块 `src/executor/workspace-registry.ts` 处理旧 `Workspace.path` 与 0.4 `defaultEnvironmentId + environments.mainDirectory`；同目录多工作区时预建/恢复/执行器不误改名；归档按 0.4 环境目录与显式 `sessionIds` 归属并对 header `cwd` 回退做属主过滤；`MessageSourceMap` 增强迁到 `@deepseek-ai/dsh-llm/types`；`check-pack` 兼容 npm 12 对象形状并 fail-closed。管理 API 仍 27 条、设置仍 64 字段 / 11 block、面板仍 9 页签、`state.db` 仍 schema v3；无设置/API/DB/schema 变更。**真实 DSH 0.4.0-rc.2 桌面装载/启用/preset/面板/只读路由/真实会话归档尚未验收（待 Lead 合并后回填）；`0.2.1-rc.5`/`0.3.0-rc.1` 本轮未重跑（历史验证）；其它 `0.4.x` 未验证。** 详见 [0.14.0] 与 [WS25 测试报告](docs/test-reports/WS25.md)。
+> **当前版本（v0.14.0，2026-12-30，WS25 DSH 0.4.0-rc.2 兼容；已通过 [PR #8](https://github.com/Yeying-official/dsh-whale-chan/pull/8)（state MERGED，mergedAt `2026-12-30T05:53:01Z`）合并到 `main`，远程 merge commit `93480b67b6d9f47676883c441807e7020dfaede9`；本机主检出用同树本地 merge `4a9e2ed` 同步；PR head `a8c14cc`；未打 tag、未发布）**：让插件被 DSH `0.4.0-rc.2` 接受并适配其工作区模型。`engines.dsh` 扩为 `^0.2.1-rc.5 || ^0.3.0-rc.1 || ^0.4.0-rc.2`，所有 DSH peer 同步、devDeps 对齐 `0.4.0-rc.2`（cordis `4.3.0`、schemastery `3.21.0`）；新增纯模块 `src/executor/workspace-registry.ts` 处理旧 `Workspace.path` 与 0.4 `defaultEnvironmentId + environments.mainDirectory`；同目录多工作区时预建/恢复/执行器不误改名；归档按 0.4 环境目录与显式 `sessionIds` 归属并对 header `cwd` 回退做属主过滤；`MessageSourceMap` 增强迁到 `@deepseek-ai/dsh-llm/types`；`check-pack` 兼容 npm 12 对象形状并 fail-closed。管理 API 仍 27 条、设置仍 64 字段 / 11 block、面板仍 9 页签、`state.db` 仍 schema v3；无设置/API/DB/schema 变更。**真实 DSH `0.4.0-rc.2` 上已完成装载/启用、只读 HTTP 与浏览器面板验收（`0.14.0`、无 `incompatible-version`、`/state` 200、`/health` ok、面板 9 页签/设置 8 block/人设两个预设渲染正常、控制台仅 info）；真实钉钉收发/任务执行/模型调用未验收，实际会话归档操作未在本次运行态证据中执行（仅自动化覆盖）；`0.2.1-rc.5`/`0.3.0-rc.1` 本轮未重跑（历史验证）；其它 `0.4.x` 未验证。** 详见 [0.14.0] 与 [WS25 测试报告](docs/test-reports/WS25.md)。
 >
 > **历史版本状态（v0.13.0，WS24 产品售后技术支持工程师预设）**：原独立分支 `dsh-3f0bea02-9384`（基线 `main` `e06e1b2`，未合并、未打 tag、未发布）已于 2026-12-30 通过 [PR #7](https://github.com/Yeying-official/dsh-whale-chan/pull/7) 合并到 `main`（merge commit `9273d21`）；下文 [0.13.0] 保留当时独立分支的实现与验证记录并加合并注记。当前候选 v0.14.0 的契约见 [0.14.0]、[README](README.md) 与 [011 设置合约](docs/011-settings-contract.md)（人设/预设之外无合约变更）。
 >
 > **历史版本注记**：自 `0.12.0` 起，`review` 模式的待审草稿可以在面板「审核」页原样批准进入既有发送队列，或驳回不发送（见 [0.12.0]）。`0.11.x` 及更早版本记录中的“review 草稿无面板发送入口 / 不支持发送草稿 / 只能手动去钉钉处理”是当时版本的历史事实，不代表当前版本；截至 v0.12.1 的历史契约见 [0.12.1]（审核历史目标会话纠正；已合并 `main` `c2ca023`）与 [0.12.0]；当前分支候选 v0.14.0 的契约见 [0.14.0]、[README](README.md) 与 [011 设置合约](docs/011-settings-contract.md)（v0.13.0 的契约见 [0.13.0]；人设/预设之外无合约变更）。
 
-## [0.14.0] - 2026-12-30（WS25 DSH 0.4.0-rc.2 兼容 · 分支 `feat/ws25-dsh-0.4-compat`，PR #8 审核中；未合并 `main`、未打 tag、未发布）
+## [0.14.0] - 2026-12-30（WS25 DSH 0.4.0-rc.2 兼容 · 已通过 PR #8 合并 `main` `93480b67`；未打 tag、未发布）
 
-> 状态：**已实现并通过独立规格/质量审核；[PR #8](https://github.com/Yeying-official/dsh-whale-chan/pull/8) 审核中，尚未合并 `main`、未打 tag、未发布。** 真实 DSH `0.4.0-rc.2` 桌面装载/启用/preset/面板/只读路由/真实会话归档待 Lead 合并后验收并回填；`0.2.1-rc.5`/`0.3.0-rc.1` 本轮未重跑（历史验证）；其它 `0.4.x` 未验证。设计与审核见 [WS25 设计](docs/pr/WS25-dsh-0.4-compat.md)，证据见 [WS25 测试报告](docs/test-reports/WS25.md)。
+> 状态：**已实现并通过独立规格/质量审核；已通过 [PR #8](https://github.com/Yeying-official/dsh-whale-chan/pull/8)（state MERGED，mergedAt `2026-12-30T05:53:01Z`）合并到 `main`（远程 merge commit `93480b67b6d9f47676883c441807e7020dfaede9`；本机主检出用同树本地 merge `4a9e2ed` 同步）；未打 tag、未发布。** 真实 DSH `0.4.0-rc.2` 上已完成装载/启用、只读 HTTP 与浏览器面板验收（见 Verification）；真实钉钉收发/任务执行/模型调用未验收，实际会话归档操作未在本次运行态证据中执行（仅自动化覆盖）；`0.2.1-rc.5`/`0.3.0-rc.1` 本轮未重跑（历史验证）；其它 `0.4.x` 未验证。设计与审核见 [WS25 设计](docs/pr/WS25-dsh-0.4-compat.md)，证据见 [WS25 测试报告](docs/test-reports/WS25.md)。
 
 ### Fixed
 
@@ -39,10 +39,12 @@
 - `pnpm typecheck` exit 0；聚焦 7 文件 **155 passed**（workspace-registry 12、compat-types 1、executor-session 28、contract 15、workspaces 35、session-recovery 30、session-archive 34）；全量 `pnpm test` **83 passed + 1 skipped 文件 / 1491 passed + 3 skipped 用例**（唯一 skip 为 `knowledge-live`）；`pnpm build` exit 0（`lib/index.js` 561.56 kB / gzip 160.61 kB、`lib/index.d.ts` 0.90 kB、`lib/client.js` 378.02 kB / gzip 78.46 kB）；`pnpm pack:check` 在 npm 12.2.3 下 exit 0（`16 artifacts, icon 711 bytes`）；`pnpm format:check` exit 0。
 - 独立规格审核 PASS；质量审核 Ready to merge Yes（`check-pack` fail-closed 与 `ensureWorkspace` 多工作区误改名两项 Important 已修复并复审）。
 - 文档子任务实跑结果见 [WS25 测试报告](docs/test-reports/WS25.md)（`pnpm docs:settings`、`pnpm format:check`、`pnpm exec vitest run tests/contract.spec.ts`）。
+- **最终独立 verifier（`a8c14cc`）**：`pnpm install --frozen-lockfile` 无改动；`pnpm typecheck` 0 错误；全量 83 passed + 1 skipped 文件 / 1491 passed + 3 skipped 用例；聚焦 7 文件 155 passed；`pnpm build`、`pnpm pack:check`（16 artifacts）、`pnpm format:check`、`pnpm docs:settings`（64 fields 且 SHA-256 一致）通过；`git status` 干净。
+- **真实运行态（2026-12-30，DSH Desktop `0.4.0-rc.2`）**：主检出（本地 merge `4a9e2ed`，tree 与远程 merge `93480b67` 相同）`pnpm install --frozen-lockfile --store-dir 'E:\.pnpm-store\v11'` 与 `pnpm build` exit 0；`plugin_manager install_bundle` 从主检出安装/启用 `0.14.0`（source `link:E:\DSHWork\dsh-Whale-chan-Assistant`，enabled true；rows 为 host + replier/worker preset，无 `incompatible-version`；`list_plugins` 三行 enabled true / fiberPhase active）；`/state` 200 返回 `0.14.0`（`startedAt` `2026-12-30T05:57:42.053Z`）、`/health` 200 `ok:true,status:"ok"`（checks 全 ok，schema v3、channel ready 1 target、effects 0/0）；浏览器面板 9 页签、设置页 8 个 block、人设页两个预设渲染正常，控制台仅 info。
 
 ### Known limitations
 
-- **未验证**：真实 DSH `0.4.0-rc.2` 桌面装载/启用/preset 挂载/面板渲染/只读路由/真实会话归档（待 Lead 合并后执行并回填）；真实钉钉收发/发送与真实模型链路未验收；`0.2.1-rc.5`/`0.3.0-rc.1` 本轮未重跑；其它 `0.4.x` 未验证；未从干净 store 重跑 `pnpm install --frozen-lockfile`。
+- **未验证**：真实钉钉收发/发送、任务执行与真实模型链路未验收；实际会话归档操作未在本次运行态验收中执行（仅自动化覆盖）；`0.2.1-rc.5`/`0.3.0-rc.1` 真实宿主本轮未重跑；其它 `0.4.x` 未验证；未做干净环境从零删除 `node_modules` 重装（`pnpm install --frozen-lockfile` 为增量、无改动）。
 - worker 恢复后的 Workspace 成员重挂边角未处理（0.4 显式成员模型；插件归档仍可经持久化 header 找到旧 worker）。
 - `snapshotEvents()`/`requestHeader()` 在 0.4 已 deprecated，当前仍工作；后续宿主若移除需迁移。
 - 多工作区同目录且无精确标题时，插件沿用注册表顺序首个记录（不猜主人意图、不改名）；`ensureWorkspace` 与 `ensureRecord` 在 `workspaceTitle` 缺省且 `sessionTitle` 恰好等于第二条标题时有极窄选择差异（不改名、不丢数据），见质量审核 Minor。

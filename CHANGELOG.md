@@ -2,13 +2,54 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 的结构与 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-> **当前分支候选（v0.13.0，2026-12-17，WS24 产品售后技术支持工程师预设；独立分支 `dsh-3f0bea02-9384`，基线 `main` `e06e1b2`，未合并 `main`、未打 tag、未发布）**：在默认空人设与蓝白鲸鱼女仆之外新增第三个并列的可选预设「产品售后技术支持工程师」。`GET persona.presets` 依次返回 `whale-maid` 与 `after-sales-support-engineer`；人设页遍历全部预设并显示说明，所有载入动作仍只改草稿，只有 `PUT settings/persona` 会保存。管理 API 27 条、设置 64 字段 / 11 block、面板 9 页签、`state.db` schema v3 均未变。详见 [0.13.0] 与 [WS24 测试报告](docs/test-reports/WS24.md)。
+> **当前分支候选（v0.14.0，2026-12-30，WS25 DSH 0.4.0-rc.2 兼容；分支 `feat/ws25-dsh-0.4-compat`，基线 `de0bf63`，实现提交 `529db80`，远端 PR 分支同树 `de6a389`；PR #8 审核中，尚未合并 `main`、未打 tag、未发布）**：让插件被 DSH `0.4.0-rc.2` 接受并适配其工作区模型。`engines.dsh` 扩为 `^0.2.1-rc.5 || ^0.3.0-rc.1 || ^0.4.0-rc.2`，所有 DSH peer 同步、devDeps 对齐 `0.4.0-rc.2`（cordis `4.3.0`、schemastery `3.21.0`）；新增纯模块 `src/executor/workspace-registry.ts` 处理旧 `Workspace.path` 与 0.4 `defaultEnvironmentId + environments.mainDirectory`；同目录多工作区时预建/恢复/执行器不误改名；归档按 0.4 环境目录与显式 `sessionIds` 归属并对 header `cwd` 回退做属主过滤；`MessageSourceMap` 增强迁到 `@deepseek-ai/dsh-llm/types`；`check-pack` 兼容 npm 12 对象形状并 fail-closed。管理 API 仍 27 条、设置仍 64 字段 / 11 block、面板仍 9 页签、`state.db` 仍 schema v3；无设置/API/DB/schema 变更。**真实 DSH 0.4.0-rc.2 桌面装载/启用/preset/面板/只读路由/真实会话归档尚未验收（待 Lead 合并后回填）；`0.2.1-rc.5`/`0.3.0-rc.1` 本轮未重跑（历史验证）；其它 `0.4.x` 未验证。** 详见 [0.14.0] 与 [WS25 测试报告](docs/test-reports/WS25.md)。
 >
-> **历史版本注记**：自 `0.12.0` 起，`review` 模式的待审草稿可以在面板「审核」页原样批准进入既有发送队列，或驳回不发送（见 [0.12.0]）。`0.11.x` 及更早版本记录中的“review 草稿无面板发送入口 / 不支持发送草稿 / 只能手动去钉钉处理”是当时版本的历史事实，不代表当前版本；截至 v0.12.1 的历史契约见 [0.12.1]（审核历史目标会话纠正；已合并 `main` `c2ca023`）与 [0.12.0]；当前分支候选 v0.13.0 的契约见 [0.13.0]、[README](README.md) 与 [011 设置合约](docs/011-settings-contract.md)（人设/预设之外无合约变更）。
+> **历史版本状态（v0.13.0，WS24 产品售后技术支持工程师预设）**：原独立分支 `dsh-3f0bea02-9384`（基线 `main` `e06e1b2`，未合并、未打 tag、未发布）已于 2026-12-30 通过 [PR #7](https://github.com/Yeying-official/dsh-whale-chan/pull/7) 合并到 `main`（merge commit `9273d21`）；下文 [0.13.0] 保留当时独立分支的实现与验证记录并加合并注记。当前候选 v0.14.0 的契约见 [0.14.0]、[README](README.md) 与 [011 设置合约](docs/011-settings-contract.md)（人设/预设之外无合约变更）。
+>
+> **历史版本注记**：自 `0.12.0` 起，`review` 模式的待审草稿可以在面板「审核」页原样批准进入既有发送队列，或驳回不发送（见 [0.12.0]）。`0.11.x` 及更早版本记录中的“review 草稿无面板发送入口 / 不支持发送草稿 / 只能手动去钉钉处理”是当时版本的历史事实，不代表当前版本；截至 v0.12.1 的历史契约见 [0.12.1]（审核历史目标会话纠正；已合并 `main` `c2ca023`）与 [0.12.0]；当前分支候选 v0.14.0 的契约见 [0.14.0]、[README](README.md) 与 [011 设置合约](docs/011-settings-contract.md)（v0.13.0 的契约见 [0.13.0]；人设/预设之外无合约变更）。
 
-## [0.13.0] - 2026-12-17（WS24 产品售后技术支持工程师预设 · 独立分支，未合并 `main`、未打 tag、未发布）
+## [0.14.0] - 2026-12-30（WS25 DSH 0.4.0-rc.2 兼容 · 分支 `feat/ws25-dsh-0.4-compat`，PR #8 审核中；未合并 `main`、未打 tag、未发布）
 
-> 状态：**实现与自动化验证完成；位于独立分支 `dsh-3f0bea02-9384`（基线 `main` `e06e1b2`），按用户要求不合并到 `main`，只作为独立分支推送到远方仓库。** 未改用户运行态 `state.db`/设置，未重载运行中的 DSH，未真实浏览器/桌面端/读屏或真实钉钉发送验收。设计与验证分别见 [WS24 设计](docs/pr/WS24-support-engineer-persona.md) 与 [WS24 测试报告](docs/test-reports/WS24.md)。
+> 状态：**已实现并通过独立规格/质量审核；[PR #8](https://github.com/Yeying-official/dsh-whale-chan/pull/8) 审核中，尚未合并 `main`、未打 tag、未发布。** 真实 DSH `0.4.0-rc.2` 桌面装载/启用/preset/面板/只读路由/真实会话归档待 Lead 合并后验收并回填；`0.2.1-rc.5`/`0.3.0-rc.1` 本轮未重跑（历史验证）；其它 `0.4.x` 未验证。设计与审核见 [WS25 设计](docs/pr/WS25-dsh-0.4-compat.md)，证据见 [WS25 测试报告](docs/test-reports/WS25.md)。
+
+### Fixed
+
+- **DSH 0.4 装载门禁**：`engines.dsh` 原为 `^0.2.1-rc.5 || ^0.3.0-rc.1`，DSH 0.4 在加载插件代码前以 `incompatible-version` 拒绝整个 bundle；`dsh.compatibility.dshReleases` 只是本项目的人类可读声明，不参与宿主判定。现扩为 `^0.2.1-rc.5 || ^0.3.0-rc.1 || ^0.4.0-rc.2`，所有 `@deepseek-ai/dsh-*` peer 追加 `|| ^0.4.0-rc.2`，`dshReleases` 新增 `0.4.0-rc.2: compatible`。
+- **工作区记录形状**：DSH 0.4 Host `Workspace` 移除 `path`/`status()`，改为 `defaultEnvironmentId` + `workspaceRegistry.environments.mainDirectory(id)`；插件三个端口仍要求必填 `path`，导致 `src/app/runtime.ts` 3 个 TS2345；`session-archive.ts` 直接读取 `record.path`，在 0.4 形状下归档候选匹配抛 `TypeError`。新增纯模块 `src/executor/workspace-registry.ts`（无任何 import）统一 `workspaceDirectory`（非空 `path` 优先，否则 `defaultEnvironmentId` → `environments.mainDirectory`；缺失/抛错/空串返回 `undefined`）、`workspaceRecordsAt`（优先 `findByMainDirectory`，否则 `resolveByPath`）与 `selectWorkspaceRecord`（精确标题优先，否则首个）；三个 app 端口与 `session-host.ts` 复用。
+- **同目录多工作区误改名**：`workspaces.ts` 预建在 0 条时 `create`、1 条且标题不同时 `setTitle`、多条时仅精确标题视为 unchanged，否则不改名并记 debug；`session-recovery.ts` 的 `ensureRecord` 多条按精确标题优先否则首个且不改名；`session-host.ts` 的 `ensureWorkspace` 多条按 `workspaceTitle ?? sessionTitle` 精确优先否则首个、绝不改名，仅单条且显式 `workspaceTitle` 时保留旧改名；`ensureSession` 使用选中记录的 `workspace.id`。
+- **归档成员/属主**：`session-archive.ts` 按 0.4 环境目录解析记录、纳入目标目录工作区的显式 `sessionIds`；无法解析目录的记录 warn 跳过，不阻断其它来源；保留 header `cwd` 回退，但若 `resolveBySession` 证明属主为其它工作区（主目录不匹配目标）则跳过；无属主、属主匹配目标、属主目录不可解析或查询抛错时回退旧行为（抛错记 warn）。错误分类、当前 replier 保留、500 上限与审计不变。
+- **LLM 类型增强入口**：`MessageSourceMap` 的 `declare module` 从 `@deepseek-ai/dsh-llm` 根入口迁到 `@deepseek-ai/dsh-llm/types`（0.4 alpha.3 升级指南要求；根入口在本机未复现丢组，但属加载顺序相关风险）。
+- **npm 12 打包门禁**：`scripts/check-pack.mjs` 兼容 `npm pack --dry-run --json` 的数组与 npm 12 以包名为键的对象形状（`parsed[0]` 或按 `manifest.name`/首值取包对象），并对 `null`/非对象/无 `files` 数组/空或异常输出 fail-closed（记 problems 并 exit 1），不再静默打印 0 artifacts 通过。
+
+### Changed
+
+- **版本与依赖**：版本 `0.14.0` 在 `package.json`、`src/shared/limits.ts#PLUGIN_VERSION`、`scripts/check-pack.mjs` 三处同步；devDependencies 的 DSH 包对齐 `0.4.0-rc.2`，`@deepseek-ai/cordis` `4.3.0`、`@deepseek-ai/schemastery` `3.21.0`；`pnpm-lock.yaml` 更新；新增 `pnpm-workspace.yaml`（pnpm 11 自动生成的 77 条 `minimumReleaseAgeExclude`，均为 `@deepseek-ai/dsh-*@0.4.0-rc.2`）。
+- **测试**：新增 `tests/workspace-registry.spec.ts`（12）、`tests/compat-types.spec.ts`（1）；扩充 `tests/workspaces.spec.ts`（35）、`tests/session-recovery.spec.ts`（30）、`tests/session-archive.spec.ts`（34）、`tests/executor-session.spec.ts`（28）、`tests/contract.spec.ts`（15，版本/engines/compatibility 三项与旧版本保留）；fixture 支持 0.4 环境形状、`findByMainDirectory`、`resolveBySession` 属主查询。
+- **文档**：README、CHANGELOG、compatibility、006/007/008/012/013、PROGRESS、011 生成脚本与产物、新增 WS25 设计/测试报告；无设置字段/block、API、DB/schema 或前端设置界面变更（WS24 人设页行为保持）。
+
+### Compatibility
+
+- DSH：`0.4.0-rc.2` 本次适配（自动化；真实桌面待验收），`0.2.1-rc.5`/`0.3.0-rc.1` 历史验证、本轮未重跑；其它 `0.4.x` 未验证；`0.13.0` 及更早仍不接受 `0.4.0-rc.2`。
+- 合约不变：管理 API **27 条**、设置 **64 字段 / 11 block**、面板 **9 页签**、`state.db` **schema v3**（无迁移）、`cordis.patch.yml` 未改。
+- 管理路由：DSH 0.4 的 `webServer.register` 默认仍为 `required`；插件继续显式 `auth: 'anonymous'` + 自有 `x-whale-chan-request: 1` 守卫与宿主 Host/Origin 栅栏，不新增匿名面/数据面/权限。
+- **宿主存储升级注意**：DSH 0.4 自身把 workspace 存储域升到 v3；首次启动 0.4 前需备份 `<DSH_HOME>/storages/workspace.json` 与 `schedule.json`（若可能回退旧 DSH）；旧 DSH 无法读 v3，且含 `environment/change` 的会话日志旧版会拒绝。插件 `state.db` 不变。
+
+### Verification
+
+- `pnpm typecheck` exit 0；聚焦 7 文件 **155 passed**（workspace-registry 12、compat-types 1、executor-session 28、contract 15、workspaces 35、session-recovery 30、session-archive 34）；全量 `pnpm test` **83 passed + 1 skipped 文件 / 1491 passed + 3 skipped 用例**（唯一 skip 为 `knowledge-live`）；`pnpm build` exit 0（`lib/index.js` 561.56 kB / gzip 160.61 kB、`lib/index.d.ts` 0.90 kB、`lib/client.js` 378.02 kB / gzip 78.46 kB）；`pnpm pack:check` 在 npm 12.2.3 下 exit 0（`16 artifacts, icon 711 bytes`）；`pnpm format:check` exit 0。
+- 独立规格审核 PASS；质量审核 Ready to merge Yes（`check-pack` fail-closed 与 `ensureWorkspace` 多工作区误改名两项 Important 已修复并复审）。
+- 文档子任务实跑结果见 [WS25 测试报告](docs/test-reports/WS25.md)（`pnpm docs:settings`、`pnpm format:check`、`pnpm exec vitest run tests/contract.spec.ts`）。
+
+### Known limitations
+
+- **未验证**：真实 DSH `0.4.0-rc.2` 桌面装载/启用/preset 挂载/面板渲染/只读路由/真实会话归档（待 Lead 合并后执行并回填）；真实钉钉收发/发送与真实模型链路未验收；`0.2.1-rc.5`/`0.3.0-rc.1` 本轮未重跑；其它 `0.4.x` 未验证；未从干净 store 重跑 `pnpm install --frozen-lockfile`。
+- worker 恢复后的 Workspace 成员重挂边角未处理（0.4 显式成员模型；插件归档仍可经持久化 header 找到旧 worker）。
+- `snapshotEvents()`/`requestHeader()` 在 0.4 已 deprecated，当前仍工作；后续宿主若移除需迁移。
+- 多工作区同目录且无精确标题时，插件沿用注册表顺序首个记录（不猜主人意图、不改名）；`ensureWorkspace` 与 `ensureRecord` 在 `workspaceTitle` 缺省且 `sessionTitle` 恰好等于第二条标题时有极窄选择差异（不改名、不丢数据），见质量审核 Minor。
+
+## [0.13.0] - 2026-12-17（WS24 产品售后技术支持工程师预设 · 已通过 PR #7 合并到 `main` `9273d21`；原独立分支记录保留）
+
+> 状态：**已实现并通过自动化验证；已于 2026-12-30 通过 [PR #7](https://github.com/Yeying-official/dsh-whale-chan/pull/7) 合并到 `main`（merge commit `9273d21`）。** 原文记录：位于独立分支 `dsh-3f0bea02-9384`（基线 `main` `e06e1b2`），按用户要求不合并到 `main`，只作为独立分支推送到远方仓库；该限制现已由 PR #7 合并解除，历史事实保留。未改用户运行态 `state.db`/设置，未重载运行中的 DSH，未真实浏览器/桌面端/读屏或真实钉钉发送验收。设计与验证分别见 [WS24 设计](docs/pr/WS24-support-engineer-persona.md) 与 [WS24 测试报告](docs/test-reports/WS24.md)。
 
 ### Added
 
@@ -45,7 +86,7 @@
 ### Known limitations
 
 - 未做真实浏览器/DSH 桌面端面板 E2E、读屏软件验证、真实模型生成语气评估或真实钉钉发送；UI 证据来自 jsdom 组件测试与静态 CSS。未重载用户运行中的 DSH、未改真实 `state.db`/设置。
-- 未合并 `main`、未打 tag、未发布 npm/GitHub Release；本次未重载运行中的 DSH，不宣称运行实例已加载 `0.13.0`（待安装者明确决定是否重载本次独立分支构建）。
+- 未合并 `main`、未打 tag、未发布 npm/GitHub Release（**当时状态；现已通过 PR #7 合并 `main` `9273d21`**）；本次未重载运行中的 DSH，不宣称运行实例已加载 `0.13.0`（待安装者明确决定是否重载本次独立分支构建）。
 
 ## [0.12.1] - 2026-12-16（WS23 审核历史目标会话纠正 · 已通过 PR #5 合并到 `main`，merge commit `c2ca023`，parents `b68627d` + `70e3ff0`；提交链 `83271d4→70e3ff0→c2ca023`；已构建/验证；未打 tag、未发布 npm/GitHub Release）
 

@@ -16,7 +16,7 @@ import { replySessionIdForGeneration } from '../src/executor/reply-session.ts'
 import { inboundMessage } from './fixtures/domain.ts'
 import { FakeSessionPersistence, FakeWorkspaceRegistry } from './fixtures/workspace-registry.ts'
 import { SETTINGS_BLOCKS, SETTINGS_DEFAULTS } from '../src/shared/settings.ts'
-import { EMPTY_PERSONA, WHALE_MAID_PERSONA } from '../src/shared/persona-defaults.ts'
+import { AFTER_SALES_SUPPORT_PERSONA, EMPTY_PERSONA, WHALE_MAID_PERSONA } from '../src/shared/persona-defaults.ts'
 
 let root = ''
 let server: TestServer | undefined
@@ -321,10 +321,12 @@ describe('read routes', () => {
     expect(persona.persona).toEqual(EMPTY_PERSONA)
     expect(persona.persona).toEqual(SETTINGS_DEFAULTS.persona)
     expect(persona.defaults).toEqual(EMPTY_PERSONA)
-    expect(persona.presets.map((item) => item.id)).toEqual(['whale-maid'])
+    expect(persona.presets.map((item) => item.id)).toEqual(['whale-maid', 'after-sales-support-engineer'])
     expect(persona.presets[0]?.persona).toEqual(WHALE_MAID_PERSONA)
+    expect(persona.presets[1]?.persona).toEqual(AFTER_SALES_SUPPORT_PERSONA)
     // The preset is a template, not the default: a fresh profile keeps the empty persona.
     expect(persona.presets[0]?.persona).not.toEqual(persona.defaults)
+    expect(persona.presets[1]?.persona).not.toEqual(persona.defaults)
   })
 
   it('reports host health without leaking the state directory path', async () => {

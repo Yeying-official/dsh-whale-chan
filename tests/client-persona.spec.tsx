@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { zh } from '../src/client/locale.ts'
-import { WHALE_MAID_PERSONA } from '../src/shared/persona-defaults.ts'
+import { AFTER_SALES_SUPPORT_PERSONA, PERSONA_PRESETS, WHALE_MAID_PERSONA } from '../src/shared/persona-defaults.ts'
 import {
   failure,
   pathOf,
@@ -154,6 +154,9 @@ describe('persona page', () => {
     expect((screen.getByLabelText(zh['settings.persona.identity.label']) as HTMLTextAreaElement).value).not.toBe(
       WHALE_MAID_PERSONA.identity,
     )
+    expect((screen.getByLabelText(zh['settings.persona.identity.label']) as HTMLTextAreaElement).value).not.toBe(
+      AFTER_SALES_SUPPORT_PERSONA.identity,
+    )
   })
 
   it('restores the empty default persona into the draft without saving', async () => {
@@ -217,6 +220,91 @@ describe('persona page', () => {
     expect(await screen.findByText(zh['persona.saved'])).toBeTruthy()
   })
 
+  it('lists every preset and loads the after-sales support engineer draft without auto-saving', async () => {
+    const user = userEvent.setup()
+    const view = renderPersona(personaHandler())
+    await screen.findByLabelText(zh['settings.persona.name.label'])
+    const supportPreset = PERSONA_PRESETS.find((preset) => preset.id === 'after-sales-support-engineer')
+    if (!supportPreset) throw new Error('missing after-sales support engineer preset')
+    const presetGroup = screen.getByRole('group', { name: zh['persona.presets.title'] })
+    expect(within(presetGroup).getAllByRole('button')).toHaveLength(PERSONA_PRESETS.length)
+    for (const preset of PERSONA_PRESETS) {
+      expect(
+        within(presetGroup).getByRole('button', {
+          name: zh['persona.loadPreset'].replace('{name}', preset.name),
+        }),
+      ).toBeTruthy()
+      expect(within(presetGroup).getByText(preset.description)).toBeTruthy()
+    }
+
+    await user.click(
+      within(presetGroup).getByRole('button', {
+        name: zh['persona.loadPreset'].replace('{name}', supportPreset.name),
+      }),
+    )
+    expect(await screen.findByText(zh['persona.loadPresetFilled'].replace('{name}', supportPreset.name))).toBeTruthy()
+    expect((screen.getByLabelText(zh['settings.persona.name.label']) as HTMLInputElement).value).toBe(
+      AFTER_SALES_SUPPORT_PERSONA.name,
+    )
+    expect((screen.getByLabelText(zh['settings.persona.identity.label']) as HTMLTextAreaElement).value).toBe(
+      AFTER_SALES_SUPPORT_PERSONA.identity,
+    )
+    expect((screen.getByLabelText(zh['settings.persona.tone.label']) as HTMLInputElement).value).toBe(
+      AFTER_SALES_SUPPORT_PERSONA.tone,
+    )
+    expect((screen.getByLabelText(zh['settings.persona.language.label']) as HTMLSelectElement).value).toBe(
+      AFTER_SALES_SUPPORT_PERSONA.language,
+    )
+    expect((screen.getByLabelText(zh['settings.persona.signature.label']) as HTMLInputElement).value).toBe(
+      AFTER_SALES_SUPPORT_PERSONA.signature,
+    )
+    expect((screen.getByLabelText(zh['settings.persona.knowledge.label']) as HTMLTextAreaElement).value).toBe(
+      AFTER_SALES_SUPPORT_PERSONA.knowledge,
+    )
+    expect((screen.getByLabelText(zh['settings.persona.maxReplyChars.label']) as HTMLInputElement).value).toBe(
+      String(AFTER_SALES_SUPPORT_PERSONA.maxReplyChars),
+    )
+    expect(
+      screen.getByRole('switch', { name: zh['settings.persona.allowEmoji.label'] }).getAttribute('aria-checked'),
+    ).toBe('false')
+    const rules = screen.getByRole('group', { name: zh['settings.persona.rules.label'] })
+    const samples = screen.getByRole('group', { name: zh['settings.persona.samples.label'] })
+    expect(
+      (within(rules).getByLabelText(zh['settings.list.item'].replace('{index}', '1')) as HTMLInputElement).value,
+    ).toBe(AFTER_SALES_SUPPORT_PERSONA.rules[0])
+    expect(
+      (within(rules).getByLabelText(zh['settings.list.item'].replace('{index}', '8')) as HTMLInputElement).value,
+    ).toBe(AFTER_SALES_SUPPORT_PERSONA.rules[7])
+    expect(
+      (within(samples).getByLabelText(zh['settings.list.item'].replace('{index}', '1')) as HTMLInputElement).value,
+    ).toBe(AFTER_SALES_SUPPORT_PERSONA.samples[0])
+    expect(screen.getByText(zh['persona.dirty'])).toBeTruthy()
+    expect(requestBodies(view.fetchMock, 'PUT', 'settings/persona')).toHaveLength(0)
+
+    await user.click(screen.getByRole('button', { name: zh['common.save'] }))
+    await waitFor(() => expect(requestBodies(view.fetchMock, 'PUT', 'settings/persona')).toHaveLength(1))
+    const body = requestBodies(view.fetchMock, 'PUT', 'settings/persona')[0] as {
+      value: Record<string, unknown>
+      revision: number
+    }
+    expect(body.revision).toBe(3)
+    for (const key of [
+      'name',
+      'identity',
+      'tone',
+      'language',
+      'signature',
+      'rules',
+      'knowledge',
+      'samples',
+      'allowEmoji',
+      'maxReplyChars',
+    ] as const) {
+      expect(body.value[key]).toEqual(AFTER_SALES_SUPPORT_PERSONA[key])
+    }
+    expect(await screen.findByText(zh['persona.saved'])).toBeTruthy()
+  })
+
   it('keeps a saved custom persona instead of applying a template', async () => {
     renderPersona((request) => {
       if (pathOf(request.url) !== 'persona') return undefined
@@ -232,6 +320,9 @@ describe('persona page', () => {
     expect(screen.getByRole('button', { name: zh['persona.restoreDefaults'] })).toBeTruthy()
     expect(
       screen.getByRole('button', { name: zh['persona.loadPreset'].replace('{name}', '蓝白鲸鱼女仆') }),
+    ).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: zh['persona.loadPreset'].replace('{name}', '产品售后技术支持工程师') }),
     ).toBeTruthy()
   })
 

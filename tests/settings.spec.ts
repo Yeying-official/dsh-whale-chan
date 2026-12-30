@@ -7,7 +7,12 @@ import {
   REPLY_MODES,
   TARGET_KINDS,
 } from '../src/shared/limits.ts'
-import { EMPTY_PERSONA, PERSONA_PRESETS, WHALE_MAID_PERSONA } from '../src/shared/persona-defaults.ts'
+import {
+  AFTER_SALES_SUPPORT_PERSONA,
+  EMPTY_PERSONA,
+  PERSONA_PRESETS,
+  WHALE_MAID_PERSONA,
+} from '../src/shared/persona-defaults.ts'
 import {
   SETTINGS_BLOCKS,
   SETTINGS_DEFAULTS,
@@ -84,18 +89,34 @@ describe('persona defaults and presets', () => {
     expect(EMPTY_PERSONA.rules).toEqual([])
   })
 
-  it('ships the whale maid as an opt-in preset that differs from the default', () => {
-    expect(PERSONA_PRESETS).toHaveLength(1)
-    const preset = PERSONA_PRESETS[0]
-    expect(preset?.id).toBe('whale-maid')
-    expect(preset?.name).toBe('蓝白鲸鱼女仆')
-    expect(preset?.persona).toEqual(WHALE_MAID_PERSONA)
-    expect(preset?.persona.language).toBe('zh-CN')
-    expect(preset?.persona.tone.length).toBeGreaterThan(0)
-    expect(preset?.persona.rules.length).toBeGreaterThan(0)
-    expect(preset?.persona.knowledge.length).toBeGreaterThan(0)
-    expect(preset?.persona.samples.length).toBeGreaterThan(0)
-    expect(preset?.persona).not.toEqual(EMPTY_PERSONA)
+  it('ships the whale maid and after-sales support engineer as opt-in presets', () => {
+    expect(PERSONA_PRESETS.map((preset) => preset.id)).toEqual(['whale-maid', 'after-sales-support-engineer'])
+    const [maid, support] = PERSONA_PRESETS
+    expect(maid?.name).toBe('蓝白鲸鱼女仆')
+    expect(maid?.persona).toEqual(WHALE_MAID_PERSONA)
+    expect(support?.name).toBe('产品售后技术支持工程师')
+    expect(support?.persona).toEqual(AFTER_SALES_SUPPORT_PERSONA)
+    for (const preset of PERSONA_PRESETS) {
+      expect(preset.description.length).toBeGreaterThan(0)
+      expect(preset.persona.language).toBe('zh-CN')
+      expect(preset.persona.tone.length).toBeGreaterThan(0)
+      expect(preset.persona.rules.length).toBeGreaterThan(0)
+      expect(preset.persona.knowledge.length).toBeGreaterThan(0)
+      expect(preset.persona.samples.length).toBeGreaterThan(0)
+      expect(preset.persona).not.toEqual(EMPTY_PERSONA)
+    }
+  })
+
+  it('keeps the after-sales engineer factual, practical and explicit about escalation limits', () => {
+    expect(AFTER_SALES_SUPPORT_PERSONA.name).toBe('售后技术支持工程师')
+    expect(AFTER_SALES_SUPPORT_PERSONA.allowEmoji).toBe(false)
+    expect(AFTER_SALES_SUPPORT_PERSONA.samples.length).toBeGreaterThanOrEqual(3)
+    expect(AFTER_SALES_SUPPORT_PERSONA.rules.length).toBeGreaterThanOrEqual(6)
+    expect(AFTER_SALES_SUPPORT_PERSONA.identity).toContain('不代表 DeepSeek 官方客服')
+    const guidance = [...AFTER_SALES_SUPPORT_PERSONA.rules, AFTER_SALES_SUPPORT_PERSONA.knowledge].join('\n')
+    for (const phrase of ['绝不编造', '验证码', 'API Key', '人工支持', '已创建工单', 'SLA', '回退', '验证']) {
+      expect(guidance).toContain(phrase)
+    }
   })
 })
 

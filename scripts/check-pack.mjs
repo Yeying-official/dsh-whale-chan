@@ -15,7 +15,7 @@ const check = (condition, message) => {
 
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
 check(manifest.name === 'dsh-whale-chan-assistant', 'package name must be dsh-whale-chan-assistant')
-check(manifest.version === '0.12.1', 'package version must be 0.12.1')
+check(manifest.version === '0.13.0', 'package version must be 0.13.0')
 check(manifest.private === true, 'package must stay private')
 check(manifest.type === 'module', 'package type must be module')
 check(manifest.main === 'lib/index.js', 'main must be lib/index.js')

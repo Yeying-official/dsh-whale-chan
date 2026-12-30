@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PERSONA_MAX_CHARS, renderPersona, renderPersonaSummary } from '../src/brain/persona.ts'
+import { AFTER_SALES_SUPPORT_PERSONA, PERSONA_PRESETS } from '../src/shared/persona-defaults.ts'
 import { shippedPromptStore } from './fixtures/brain.ts'
 import { makePersona } from './fixtures/brain.ts'
 
@@ -94,5 +95,30 @@ describe('renderPersona', () => {
     )
     expect(summary).toBe('「鲸鱼酱」，阿岚 的钉钉回复助理；语气：简短。')
     expect(summary).not.toContain('不要泄露')
+  })
+
+  it('renders every shipped preset without dropping its rules, knowledge or examples', () => {
+    for (const preset of PERSONA_PRESETS) {
+      const text = renderPersona(preset.persona, context, { template: shippedPromptStore().get('persona') })
+      expect(text.length).toBeLessThanOrEqual(PERSONA_MAX_CHARS)
+      expect(text).toContain(`你是「${preset.persona.name}」`)
+      expect(text).toContain(preset.persona.identity)
+      expect(text).toContain(preset.persona.knowledge)
+      for (const rule of preset.persona.rules) expect(text).toContain(`- ${rule}`)
+      for (const sample of preset.persona.samples) expect(text).toContain(sample)
+    }
+  })
+
+  it('keeps the after-sales engineer preset evidence-based and clear about privacy and escalation', () => {
+    const text = renderPersona(AFTER_SALES_SUPPORT_PERSONA, context, {
+      template: shippedPromptStore().get('persona'),
+    })
+    expect(AFTER_SALES_SUPPORT_PERSONA.allowEmoji).toBe(false)
+    expect(text).toContain('始终使用简体中文')
+    expect(text).toContain('绝不编造')
+    expect(text).toContain('绝不索取密码、验证码、API Key')
+    expect(text).toContain('不等于已创建工单')
+    expect(text).toContain('不是官方 SLA')
+    expect(text).toContain('验证')
   })
 })

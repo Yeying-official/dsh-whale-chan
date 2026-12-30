@@ -116,12 +116,12 @@ WS8 已在 Windows + `1.0.66` 上确认：群事件键与 snake_case 扁平字�
 - **DSH registry 幂等**：目录先 `mkdir -p` 再 `workspaceRegistry.create(path, title)`；已按同一 path 注册时只更新标题，不新建第二条记录。目录被手动删除后，下一次预建会重建目录并重新注册。
 - **不随目标删除而回收**：停用/删除目标不会删除目录或注册记录，因为同一会话可能经其它目标到达，历史属于主人。
 
-### 5.2 人设默认与预设（v0.3.0）
+### 5.2 人设默认与预设（v0.3.0；v0.13.0 增补第二个预设）
 
 - **默认是空人设**：`EMPTY_PERSONA` 只保留 `name = 鲸鱼酱`，`identity`、`tone`、`signature`、`knowledge` 为空，`rules`、`samples` 为空数组，`language = auto`；回复语气回落为产品默认的中性风格。
-- **蓝白鲸鱼女仆是可选预设**：`PERSONA_PRESETS` 当前只有 `whale-maid`，只出现在 `GET /whale-chan/api/persona` 的 `defaults` / `presets` 只读投影里，不落库、不会自动启用。启用必须由主人点「载入预设」→ 检查 → 保存（`PUT settings/persona`）。
+- **可选预设并列**：v0.3.0 引入 `whale-maid`；v0.13.0（WS24）增补 `after-sales-support-engineer`（产品售后技术支持工程师），`PERSONA_PRESETS` 现按顺序含两项。两者只出现在 `GET /whale-chan/api/persona` 的 `defaults` / `presets` 只读投影里，不落库、不会自动启用。启用必须由主人点对应「载入预设」→ 检查 → 保存（`PUT settings/persona`）。
 - **旧 persona 行保留**：升级不迁移、不覆盖已保存的人设；从未保存过人设（块缺失）的安装才采用空默认。想清空旧的自定义内容，需要手动「恢复默认（空人设）」并保存。
-- **不改变存储与协议**：persona 仍是 `settings.persona` 单一来源，`state.db` schema 仍是 2；新增的两个字段只是接口投影，旧 host/旧 panel 忽略即可。预设正文与来源见 [014 人设默认值与预设](014-persona-defaults.md)。
+- **不改变存储与协议**：persona 仍是 `settings.persona` 单一来源；预设只是接口投影，无新字段/路由/表/迁移（v0.13.0 的 `state.db` 仍是 schema v3，管理 API 仍 27 条）。旧 host 不返回预设时新 panel 隐藏按钮；只读 `presets[0]` 的旧 panel 仍显示 `whale-maid`，忽略新增的第二项。预设正文与来源见 [014 人设默认值与预设](014-persona-defaults.md)。
 
 ### 5.3 会话归档与恢复（v0.4.0）
 

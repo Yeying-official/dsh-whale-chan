@@ -7,7 +7,7 @@ import { MIGRATIONS, SCHEMA_VERSION } from '../src/app/migration.ts'
 import { SettingsConflictError, SettingsService, SettingsValueError } from '../src/app/settings.ts'
 import { Store } from '../src/app/store.ts'
 import { SETTINGS_BLOCKS, SETTINGS_DEFAULTS } from '../src/shared/settings.ts'
-import { EMPTY_PERSONA, PERSONA_PRESETS, WHALE_MAID_PERSONA } from '../src/shared/persona-defaults.ts'
+import { EMPTY_PERSONA, PERSONA_PRESETS } from '../src/shared/persona-defaults.ts'
 import { createClock } from './fixtures/domain.ts'
 
 let root = ''
@@ -62,19 +62,23 @@ describe('settings service defaults', () => {
     expect(first.defaults).not.toBe(EMPTY_PERSONA)
     expect(first.defaults.rules).not.toBe(EMPTY_PERSONA.rules)
     expect(first.presets).not.toBe(PERSONA_PRESETS)
-    expect(first.presets[0]).not.toBe(PERSONA_PRESETS[0])
-    expect(first.presets[0]?.persona).not.toBe(WHALE_MAID_PERSONA)
-    expect(first.presets[0]?.persona.rules).not.toBe(WHALE_MAID_PERSONA.rules)
+    for (const [index, preset] of PERSONA_PRESETS.entries()) {
+      expect(first.presets[index]).not.toBe(preset)
+      expect(first.presets[index]?.persona).not.toBe(preset.persona)
+      expect(first.presets[index]?.persona.rules).not.toBe(preset.persona.rules)
+      expect(first.presets[index]?.persona.samples).not.toBe(preset.persona.samples)
+    }
 
     // Mutating one response must not leak into the next one or into the current persona.
     first.defaults.name = '被改坏的名字'
     first.defaults.rules.push('被改坏的规则')
-    const preset = first.presets[0]
-    if (preset) preset.persona.samples.push('被改坏的示例')
+    for (const preset of first.presets) preset.persona.samples.push('被改坏的示例')
     const second = settings.persona()
     expect(second.defaults.name).toBe('鲸鱼酱')
     expect(second.defaults.rules).toEqual([])
-    expect(second.presets[0]?.persona.samples).toEqual(WHALE_MAID_PERSONA.samples)
+    for (const [index, preset] of PERSONA_PRESETS.entries()) {
+      expect(second.presets[index]?.persona.samples).toEqual(preset.persona.samples)
+    }
     expect(second.persona).toEqual(EMPTY_PERSONA)
     expect(settings.current().persona).toEqual(EMPTY_PERSONA)
   })

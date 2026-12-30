@@ -1,6 +1,6 @@
 # WS25 DSH 0.4.0-rc.2 兼容（v0.14.0）
 
-> 状态：**已实现并通过独立规格/质量审核；[PR #8](https://github.com/Yeying-official/dsh-whale-chan/pull/8) 审核中，尚未合并 `main`、未打 tag、未发布。**
+> 状态：**已实现并通过独立规格/质量审核；已通过 [PR #8](https://github.com/Yeying-official/dsh-whale-chan/pull/8)（state MERGED，mergedAt `2026-12-30T05:53:01Z`）合并到 `main`（远程 merge commit `93480b67b6d9f47676883c441807e7020dfaede9`；本机主检出用同树本地 merge `4a9e2ed` 同步）；已构建/验证，并完成真实 DSH `0.4.0-rc.2` 装载/启用/HTTP/面板验收；未打 tag、未发布 npm/GitHub Release。**
 > 分支 `feat/ws25-dsh-0.4-compat`（基线 `de0bf63`；本地实现提交 `529db80`，远端 PR 分支同树 `de6a389`）；目标版本 `0.14.0`。
 > 验证证据见 [WS25 测试报告](../test-reports/WS25.md)；兼容矩阵见 [compatibility](../compatibility.md) §5.15。
 
@@ -10,7 +10,7 @@ DSH Desktop `0.4.0-rc.2` 升级后，`dsh-whale-chan-assistant` `0.13.0` 在插�
 
 本次目标：
 
-- 让插件被 DSH `0.4.0-rc.2` 接受并可加载（真实桌面装载待 Lead 合并后验收回填）；
+- 让插件被 DSH `0.4.0-rc.2` 接受并可加载（已在本机主检出装载/启用并完成 HTTP/面板验收，见 §6）；
 - 适配 0.4 Host 工作区环境模型，同时保留 `0.2.1-rc.5`/`0.3.0-rc.1` 历史兼容声明与旧行为；
 - 在多工作区/显式成员语义下不误改名、不误归档；
 - 不新增设置字段/block、管理 API、表结构/迁移或前端设置界面变更；
@@ -76,25 +76,33 @@ DSH Desktop `0.4.0-rc.2` 升级后，`dsh-whale-chan-assistant` `0.13.0` 在插�
 - **剩余 Minor（不阻塞）**：`sessionIds` malformed 兜底有代码守卫但无对应测试；`check-pack` 解析分支无仓库内单测（临时 shim 实测）；`ensureRecord` 白盒测试依赖私有方法；`ensureWorkspace` 与 `ensureRecord` 在 `workspaceTitle` 缺省且 `sessionTitle` 恰等于第二条标题时有极窄选择差异（不改名、不丢数据）；端口仍要求 `resolveByPath`（真实 0.3/0.4 registry 都有）。
 - 详细逐 spec 计数、命令与文档子任务实跑结果见 [WS25 测试报告](../test-reports/WS25.md)。
 
-## 6. 真实运行态（待回填）
+## 6. 真实运行态（已完成：DSH `0.4.0-rc.2` 装载/启用/HTTP/面板）
 
-**尚未在真实 DSH `0.4.0-rc.2` 桌面端装载、启用或验收。** 合并后由 Lead 在更新 profile 链接/重建 `lib/` 后执行并回填：
+**真实 DSH Desktop `0.4.0-rc.2`（Windows x64）上的装载、启用、只读 HTTP 与浏览器面板验收已完成**（2026-12-30；GUI `http://127.0.0.1:51443`）。真实钉钉收发/任务执行/模型调用未验收；实际会话归档操作未在本次运行态证据中执行（归档逻辑由自动化 fake registry 覆盖）。
 
-| 验收项                                    | 期望                                                                             | 状态               |
-| ----------------------------------------- | -------------------------------------------------------------------------------- | ------------------ |
-| `plugin_manager list_bundles`             | `dsh-whale-chan-assistant` 版本 `0.14.0`，无 `incompatible-version`              | 待执行/回填        |
-| `plugin_manager set_bundle(enabled=true)` | `application: applied`                                                           | 待执行/回填        |
-| 两套自定义 preset                         | `dsh-whale-chan-replier`/`dsh-whale-chan-worker` 可挂载                          | 待执行/回填        |
-| 面板                                      | 侧栏「DSH助理」可打开，9 页签（含审核/知识库）渲染                               | 待执行/回填        |
-| `GET /whale-chan/api/state`               | 200，`version:"0.14.0"`；健康检查正常                                            | 待执行/回填        |
-| 真实会话归档                              | 按目标目录显式 `sessionIds` 归档，属主为其它工作区不误归档；下一条消息换新回复器 | 待执行/回填        |
-| 真实钉钉/模型链路                         | 收发、任务、审批、模型请求                                                       | 本轮不宣称，待后续 |
+- **主检出与安装**：本机主检出 `E:\DSHWork\dsh-Whale-chan-Assistant` 用同树本地 merge `4a9e2ed` 同步（tree 与远程 merge `93480b67` 的 tree 相同：`1dca2084dcff16381375296f95cea529583d62fa`）；已运行 `pnpm install --frozen-lockfile --store-dir 'E:\.pnpm-store\v11'`（exit 0）与 `pnpm build`（exit 0，`lib/index.js` 561.56 kB / gzip 160.61 kB、`lib/index.d.ts` 0.90 kB、`lib/client.js` 378.02 kB / gzip 78.46 kB）。
+- **插件管理器**：通过 `plugin_manager install_bundle` 从主检出路径安装/启用：`dsh-whale-chan-assistant` `0.14.0`，source `link:E:\DSHWork\dsh-Whale-chan-Assistant`，enabled true；rows 为 host + `dsh-whale-chan-replier-preset` + `dsh-whale-chan-worker-preset`，**无 `incompatible-version`**。`plugin_manager list_plugins` 显示这三行 enabled true / fiberPhase active。
+- **只读 HTTP**：`GET /whale-chan/api/state` → 200，`{"ok":true,"name":"dsh-whale-chan-assistant","version":"0.14.0","stateDir":"C:\\Users\\admin\\.dsh-whale-chan","startedAt":"2026-12-30T05:57:42.053Z"}`；`GET /whale-chan/api/health` → 200，`ok:true,status:"ok"`，checks 全 ok（state/stateDir/database schema v3/lock/settings/prompts/effects 0 pending 0 dead/channel ready 1 target/auth dws valid/executor idle），`dws` `binaryPath:"dws"`、`available:true`、`authenticated:true`。
+- **浏览器真实面板（DSH GUI）**：侧栏出现「DSH助理」；打开后 `#overview` 渲染 **9 个页签**（概览/会话/审核/任务/目标/人设/知识库/设置/审计），健康检查正常、通道运行中、1 个启用目标、18 个会话；切到「设置」页渲染 **8 个 block 按钮**（监控/回复/检索/任务/任务成果投递/模型/DWS 通道/高级）与字段；切到「人设」页看到「载入预设：蓝白鲸鱼女仆」与「载入预设：产品售后技术支持工程师」两项；控制台仅 info，无 error/warning。
+- **未在本次运行态验收中执行/未验证**：真实钉钉发送/接收/任务执行/模型调用；实际会话归档操作（仅自动化覆盖）；`0.2.1-rc.5`/`0.3.0-rc.1` 真实宿主本轮未重跑；其它 `0.4.x` 未验证。
+
+| 验收项                                           | 结果                                                                                                        |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `plugin_manager install_bundle` / `list_bundles` | 已从主检出安装/启用 `0.14.0`；rows 含 host + replier/worker preset；无 `incompatible-version`               |
+| `plugin_manager list_plugins`                    | 三行 enabled true / fiberPhase active                                                                       |
+| 两套自定义 preset                                | rows/plugins 中存在且 active；面板人设页显示两个预设；未做真实对话回合验证                                  |
+| 面板                                             | 侧栏「DSH助理」可打开；`#overview` 9 页签渲染；健康正常、通道运行中、1 个启用目标、18 个会话；控制台仅 info |
+| `GET /whale-chan/api/state`                      | 200，`version:"0.14.0"`，`startedAt:"2026-12-30T05:57:42.053Z"`                                             |
+| `GET /whale-chan/api/health`                     | 200，`ok:true,status:"ok"`，checks 全 ok（database schema v3、channel ready 1 target、effects 0/0 等）      |
+| 真实会话归档                                     | 本次运行态证据未执行实际归档操作；归档逻辑由 `tests/session-archive.spec.ts` 自动化覆盖                     |
+| 真实钉钉/模型/任务链路                           | 未验收（收发、任务执行、模型调用均未执行）                                                                  |
 
 ## 7. 已知限制、回退与合并坐标
 
-- **已知限制**：真实 DSH 0.4.0-rc.2 桌面验收未做；真实钉钉/模型链路未验收；`0.2.1-rc.5`/`0.3.0-rc.1` 本轮未重跑（历史验证）；其它 `0.4.x` 未验证；未从干净 store 重跑 `pnpm install --frozen-lockfile`；worker 恢复后的 Workspace 成员重挂边角未处理；`snapshotEvents()`/`requestHeader()` 在 0.4 已 deprecated 但当前仍工作。
+- **已知限制/未验证**：真实钉钉收发/发送、任务执行与模型调用未验收；实际会话归档操作未在本次运行态验收中执行（仅自动化覆盖）；`0.2.1-rc.5`/`0.3.0-rc.1` 真实宿主本轮未重跑（历史验证）；其它 `0.4.x` 未验证；未做干净环境从零删除 `node_modules` 重装（`pnpm install --frozen-lockfile` 为增量、无改动）；worker 恢复后的 Workspace 成员重挂边角未处理；`snapshotEvents()`/`requestHeader()` 在 0.4 已 deprecated 但当前仍工作。
 - **回退/宿主存储**：插件 `state.db` 仍 schema v3、无迁移，回退旧插件在旧宿主上无需改库；旧插件（≤0.13.0）在 DSH 0.4 上会被 `incompatible-version` 拒绝。DSH 0.4 自身把 workspace 存储域升到 v3：首次启动 0.4 前备份 `<DSH_HOME>/storages/workspace.json` 与 `schedule.json`（若可能回退旧 DSH）；旧 DSH 读不了 v3，含 `environment/change` 的会话日志会被旧版拒绝。回退旧 DSH 时需同时恢复这两份宿主存储备份并使用旧插件；不要用插件备份代替宿主存储备份。
-- **合并坐标（占位，待 Lead 回填）**：当前 PR [#8](https://github.com/Yeying-official/dsh-whale-chan/pull/8) 审核中；分支 `feat/ws25-dsh-0.4-compat` 基线 `de0bf63`，本地实现提交 `529db80`，远端 PR 分支同树 `de6a389`；**merge commit、`main` 合并坐标、合并后主检出验证与回填提交待合并后回填**。未打 tag、未发布 npm/GitHub Release。
+- **合并坐标**：**PR [#8](https://github.com/Yeying-official/dsh-whale-chan/pull/8) 已 MERGED**（mergedAt `2026-12-30T05:53:01Z`），base `main` 之前为 `9273d21`，PR head 为 `a8c14cc`；远程 merge commit `93480b67b6d9f47676883c441807e7020dfaede9`。本机主检出因 GitHub HTTPS 间歇中断，用同树本地 merge commit `4a9e2ed` 同步；其 tree 与远程 merge 相同（`1dca2084dcff16381375296f95cea529583d62fa`）。主检出已安装/构建并完成插件安装启用、只读 HTTP 与浏览器面板验收（见 §6）；本次仅文档回填，合并坐标/运行态回填提交见 `git log`。未打 tag、未发布 npm/GitHub Release。
+- **最终独立 verifier（`a8c14cc`）**：`pnpm install --frozen-lockfile` 无改动；`pnpm typecheck` 0 错误；全量 `pnpm test` **83 passed + 1 skipped 文件 / 1491 passed + 3 skipped 用例**；聚焦 7 文件 155 passed；`pnpm build`、`pnpm pack:check`（16 artifacts）、`pnpm format:check`、`pnpm docs:settings`（64 fields 且 SHA-256 一致）通过；`git status` 干净。
 
 ## 8. 相关文档
 

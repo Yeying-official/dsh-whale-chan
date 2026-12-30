@@ -83,13 +83,14 @@ function service(
   settings: Settings,
   created: string[] = [],
   warnings: string[] = [],
+  debugs: string[] = [],
 ): WorkspaceService {
   return new WorkspaceService({
     settings: () => settings,
     stateDir: STATE,
     homeDir: HOME,
     registry,
-    logger: { warn: (message) => warnings.push(message) },
+    logger: { warn: (message) => warnings.push(message), debug: (message) => debugs.push(message) },
     makeDirectory: async (path) => {
       created.push(path)
     },
@@ -506,5 +507,113 @@ describe('WS22 all-conversations workspaces', () => {
     // The same conversation reached through the all stream and through the explicit row shares one directory.
     expect(workspaces.resolveThreadWorkspace('group:cid-1', 'AI 群').path).toBe(first.path)
     expect(workspaces.resolveThreadWorkspace('group:cid-1', 'AI 群').title).toBe('钉钉 · AI 群')
+  })
+})
+
+describe('DSH 0.4 multi-workspace directories', () => {
+  const root = resolve(join(STATE, WORKSPACES_DIRECTORY))
+  const PATH = conversationWorkspace(root, 'group:cid-1')
+  const TITLE = conversationWorkspaceTitle('AI 群', 'group:cid-1')
+
+  class Fake04Workspace implements WorkspaceRecord {
+    readonly retitles: string[] = []
+
+    constructor(
+      readonly defaultEnvironmentId: string,
+      readonly title: string,
+    ) {}
+
+    async setTitle(title: string): Promise<void> {
+      this.retitles.push(title)
+      ;(this as { title: string }).title = title
+    }
+  }
+
+  class Fake04Registry implements WorkspaceRegistryPort {
+    readonly rows: Fake04Workspace[] = []
+    readonly directories = new Map<string, string>()
+    readonly createCalls: Array<{ path: string; title?: string }> = []
+    readonly resolveCalls: string[] = []
+    readonly environments = {
+      mainDirectory: (id: string): string => {
+        const directory = this.directories.get(id)
+        if (directory === undefined) throw new Error(`unknown environment ${id}`)
+        return directory
+      },
+    }
+
+    add(id: string, directory: string, title: string): Fake04Workspace {
+      this.directories.set(id, directory)
+      const record = new Fake04Workspace(id, title)
+      this.rows.push(record)
+      return record
+    }
+
+    async findByMainDirectory(path: string): Promise<readonly Fake04Workspace[]> {
+      return this.rows.filter((record) => this.directories.get(record.defaultEnvironmentId) === path)
+    }
+
+    async resolveByPath(path: string): Promise<WorkspaceRecord | undefined> {
+      this.resolveCalls.push(path)
+      return (await this.findByMainDirectory(path))[0]
+    }
+
+    async create(path: string, title?: string): Promise<WorkspaceRecord> {
+      this.createCalls.push({ path, title })
+      const created = new Fake04Workspace('env-created', title ?? path)
+      this.directories.set('env-created', path)
+      this.rows.push(created)
+      return created
+    }
+  }
+
+  it('creates the workspace when no 0.4 record starts in the directory', async () => {
+    const registry = new Fake04Registry()
+    const settings = makeSettings({ targets: { rows: [targetRow('group', 'cid-1', 'AI 群')] } })
+    const summary = await service(registry, settings).provisionTargets(settings)
+    expect(summary).toEqual({ created: 1, updated: 0, unchanged: 0, skipped: 0, failed: 0 })
+    expect(registry.createCalls).toEqual([{ path: PATH, title: TITLE }])
+    expect(registry.resolveCalls).toEqual([])
+  })
+
+  it('keeps single-record rename behavior on a 0.4 directory', async () => {
+    const registry = new Fake04Registry()
+    const record = registry.add('env-1', PATH, '旧标题')
+    const settings = makeSettings({ targets: { rows: [targetRow('group', 'cid-1', 'AI 群')] } })
+    const summary = await service(registry, settings).provisionTargets(settings)
+    expect(summary).toEqual({ created: 0, updated: 1, unchanged: 0, skipped: 0, failed: 0 })
+    expect(record.retitles).toEqual([TITLE])
+  })
+
+  it('never renames any of several workspaces that share the directory', async () => {
+    const registry = new Fake04Registry()
+    const first = registry.add('env-1', PATH, '主人起的名字')
+    const second = registry.add('env-2', PATH, '另一个工作区')
+    const debugs: string[] = []
+    const warnings: string[] = []
+    const settings = makeSettings({ targets: { rows: [targetRow('group', 'cid-1', 'AI 群')] } })
+    const summary = await service(registry, settings, [], warnings, debugs).provisionTargets(settings)
+    expect(summary).toEqual({ created: 0, updated: 0, unchanged: 1, skipped: 0, failed: 0 })
+    expect(first.retitles).toEqual([])
+    expect(second.retitles).toEqual([])
+    expect(first.title).toBe('主人起的名字')
+    expect(second.title).toBe('另一个工作区')
+    expect(registry.createCalls).toEqual([])
+    expect(warnings).toEqual([])
+    expect(debugs).toHaveLength(1)
+    expect(debugs[0]).toContain('2 workspaces share')
+  })
+
+  it('treats an exact title match among several workspaces as unchanged and renames nothing', async () => {
+    const registry = new Fake04Registry()
+    const other = registry.add('env-1', PATH, '另一个工作区')
+    const exact = registry.add('env-2', PATH, TITLE)
+    const settings = makeSettings({ targets: { rows: [targetRow('group', 'cid-1', 'AI 群')] } })
+    const summary = await service(registry, settings).provisionTargets(settings)
+    expect(summary).toEqual({ created: 0, updated: 0, unchanged: 1, skipped: 0, failed: 0 })
+    expect(other.retitles).toEqual([])
+    expect(exact.retitles).toEqual([])
+    expect(exact.title).toBe(TITLE)
+    expect(registry.createCalls).toEqual([])
   })
 })

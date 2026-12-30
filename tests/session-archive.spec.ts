@@ -533,3 +533,149 @@ describe('concurrency', () => {
     expect(registry.listCalls).toBe(1)
   })
 })
+
+describe('DSH 0.4 workspace environments', () => {
+  it('archives every sessionIds of a workspace whose directory comes from its default environment', async () => {
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const { service, workspacePath } = harness({ registry })
+    const replier = replySessionIdForGeneration(THREAD_KEY, 0)
+    registry.seedEnvironment('env-1', workspacePath, '钉钉 · 项目群', [replier, 'session-a', 'session-b'])
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).toEqual(['session-a', 'session-b', replier])
+    expect(result.replySessionRotated).toBe(true)
+    expect(result.nextReplySessionId).toBe(replySessionIdForGeneration(THREAD_KEY, 1))
+  })
+
+  it('does not archive a workspace whose environment directory is elsewhere', async () => {
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const { service } = harness({ registry })
+    registry.seedEnvironment('env-other', join(root, 'somewhere-else'), '钉钉 · 项目群', ['session-other'])
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).not.toContain('session-other')
+    expect(result.archived).toEqual([])
+    expect(result.missing).toEqual([replySessionIdForGeneration(THREAD_KEY, 0)])
+  })
+
+  it('warns and skips a record with no resolvable directory without blocking the header fallback', async () => {
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const { service, persistence, logger, workspacePath } = harness({ registry })
+    registry.seedUnresolved('无目录工作区', ['session-unresolved'])
+    persistence.add('session-header', workspacePath)
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).toEqual(['session-header'])
+    expect(result.archived).not.toContain('session-unresolved')
+    expect(logger.lines.some((line) => line.includes('directory cannot be resolved'))).toBe(true)
+  })
+
+  it('skips a cwd-matching stored session owned by another workspace', async () => {
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const { service, persistence, workspacePath } = harness({ registry })
+    registry.seedEnvironment('env-other', join(root, 'somewhere-else'), '其它工作区', ['session-owned-elsewhere'])
+    persistence.add('session-owned-elsewhere', workspacePath)
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).toEqual([])
+    expect(result.archived).not.toContain('session-owned-elsewhere')
+    expect(registry.ownerCalls).toContain('session-owned-elsewhere')
+  })
+
+  it('keeps the cwd fallback for an orphan session with no owning workspace', async () => {
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const { service, persistence, workspacePath } = harness({ registry })
+    persistence.add('session-orphan', workspacePath)
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).toEqual(['session-orphan'])
+  })
+
+  it('keeps the cwd fallback for a session whose owning workspace matches the target', async () => {
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const { service, persistence, workspacePath } = harness({ registry })
+    const owner = registry.seedEnvironment('env-1', workspacePath, '钉钉 · 项目群')
+    // The session is known to the owner lookup but is not in the record's
+    // sessionIds, so only the cwd fallback can bring it into this archive.
+    registry.ownForOwnerLookup(owner, 'session-owned')
+    persistence.add('session-owned', workspacePath)
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).toEqual(['session-owned'])
+    expect(registry.ownerCalls).toContain('session-owned')
+  })
+
+  it('archives the sessionIds of every workspace matching the same directory', async () => {
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const { service, workspacePath } = harness({ registry })
+    registry.seedEnvironment('env-1', workspacePath, '钉钉 · 项目群', ['session-a'])
+    registry.seedEnvironment('env-2', workspacePath, '另一个工作区', ['session-b'])
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).toEqual(['session-a', 'session-b'])
+  })
+
+  it('keeps the header cwd fallback when the registry has no owner lookup', async () => {
+    const registry = new FakeWorkspaceRegistry({ ownerLookup: false })
+    const { service, persistence, workspacePath } = harness({ registry })
+    persistence.add('session-legacy', workspacePath)
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).toEqual(['session-legacy'])
+    expect(registry.ownerCalls).toEqual([])
+  })
+
+  it('falls back to cwd when the owning workspace directory cannot be resolved', async () => {
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const { service, persistence, logger, workspacePath } = harness({ registry })
+    registry.seedUnresolved('无目录属主', ['session-owner-unresolved'])
+    persistence.add('session-owner-unresolved', workspacePath)
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).toEqual(['session-owner-unresolved'])
+    expect(registry.ownerCalls).toContain('session-owner-unresolved')
+    expect(logger.lines.some((line) => line.includes('directory cannot be resolved'))).toBe(true)
+  })
+
+  it('skips records with malformed sessionIds without failing the archive', async () => {
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const { service, persistence, logger, workspacePath } = harness({ registry })
+    const originalList = registry.list.bind(registry)
+    registry.list = () => [
+      ...originalList(),
+      // A matching directory with no sessionIds array exercises the registry loop.
+      { path: workspacePath, sessionIds: undefined as never },
+      // An unresolvable record with malformed sessionIds exercises the warning count.
+      { sessionIds: undefined as never },
+    ]
+    const replier = replySessionIdForGeneration(THREAD_KEY, 0)
+    persistence.add('session-header', workspacePath)
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).toEqual(['session-header'])
+    expect(result.missing).toEqual([replier])
+    expect(logger.lines.some((line) => line.includes('0 session(s)'))).toBe(true)
+  })
+
+  it('warns and falls back to cwd when the owner lookup throws', async () => {
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const { service, persistence, logger, workspacePath } = harness({ registry })
+    persistence.add('session-owner-error', workspacePath)
+    registry.ownerErrors.set('session-owner-error', new Error('owner lookup is unavailable'))
+
+    const result = await service.archiveTarget(TARGET_ID)
+
+    expect(result.archived).toEqual(['session-owner-error'])
+    expect(logger.lines.some((line) => line.includes('could not resolve the workspace owner'))).toBe(true)
+  })
+})

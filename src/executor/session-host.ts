@@ -26,6 +26,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { freezeMessage, MessageId } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { mkdir } from 'node:fs/promises'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
@@ -35,7 +36,7 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-workspace'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /**
      * A message this plugin delivered into a session: a task assignment for a
@@ -48,6 +49,12 @@ declare module '@deepseek-ai/dsh-llm' {
 
 import { ExecutorError } from './errors.ts'
 import { roleModelDeps, routeSelection, seedRoleModel } from './role-model.ts'
+import {
+  selectWorkspaceRecord,
+  workspaceRecordsAt,
+  type WorkspaceDirectoryRecord,
+  type WorkspaceRecordsQuery,
+} from './workspace-registry.ts'
 import {
   DELIVERY_SOURCE,
   deliveryId,
@@ -302,29 +309,42 @@ export interface DshSessionHostOptions {
 }
 
 /** The workspace-record operations `ensureSession` needs, kept minimal for a fake registry. */
-export interface WorkspaceTitleRecord {
+export interface WorkspaceTitleRecord extends WorkspaceDirectoryRecord {
   readonly title: string
   setTitle(title: string): Promise<void>
 }
 
 /**
- * Create or reuse the workspace record of one session directory.
+ * Reuse the workspace record of one session directory, or create it.
  *
- * `workspaceRegistry.create` is idempotent by canonical path and never changes
- * the title of an existing record. The session title is therefore only the
- * name of a *new* record. A registry title is rewritten solely when the caller
- * explicitly supplies `workspaceTitle`: a task joining its conversation
- * workspace must not rename that shared record after its own session title.
+ * On DSH 0.4 several workspaces may start in one directory. Existing records
+ * are chosen through the shared workspace adapter: an exact `workspaceTitle`
+ * wins, otherwise the first in registry order, and several records are never
+ * retitled. A single existing record keeps the old title-correction rule when
+ * the caller explicitly supplies `workspaceTitle`. Only a directory with no
+ * record reaches `create`: the session title names that new record, and an
+ * explicit `workspaceTitle` may still correct the returned title (old hosts or
+ * fakes without a lookup).
  *
  * Exported so the rule can be tested without a live DSH context; the
  * production call site is `DshSessionHost.ensureSession`.
  */
 export async function ensureWorkspace<W extends WorkspaceTitleRecord>(
-  registry: { create(path: string, title?: string): Promise<W> },
+  registry: WorkspaceRecordsQuery<W> & { create(path: string, title?: string): Promise<W> },
   path: string,
   sessionTitle: string,
   workspaceTitle?: string,
 ): Promise<W> {
+  const existing = await workspaceRecordsAt(registry, path)
+  if (existing.length > 0) {
+    const workspace = selectWorkspaceRecord(existing, workspaceTitle ?? sessionTitle)
+    if (workspace !== undefined) {
+      if (existing.length === 1 && workspaceTitle !== undefined && workspace.title !== workspaceTitle) {
+        await workspace.setTitle(workspaceTitle)
+      }
+      return workspace
+    }
+  }
   const workspace = await registry.create(path, workspaceTitle ?? sessionTitle)
   if (workspaceTitle !== undefined && workspace.title !== workspaceTitle) {
     await workspace.setTitle(workspaceTitle)
@@ -367,9 +387,10 @@ export class DshSessionHost implements SessionHost {
       await this.makeDirectory(options.workspace)
       options.signal.throwIfAborted()
       // `workspaceRegistry.create` rejects a path that is not an existing
-      // directory, which is why the directory is made first. A conversation
-      // workspace may already exist (its replier or an earlier task created
-      // it); only an explicit `workspaceTitle` may rewrite that shared title.
+      // directory, which is why the directory is made first. Existing records
+      // are chosen through the workspace adapter (DSH 0.4 may have several in
+      // one directory); only a single record with an explicit `workspaceTitle`
+      // may have its shared title rewritten.
       const workspace = await ensureWorkspace(
         this.ctx.workspaceRegistry,
         options.workspace,

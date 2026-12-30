@@ -15,8 +15,11 @@
  * - **No unarchive.** A session this command archived stays archived.
  * - **No session-log deletion.** DSH owns the log; an archive only hides it.
  * - **No guessing about membership.** A session belongs to the workspace when
- *   its registry path or its stored header cwd names that directory. Titles and
- *   fuzzy name matches are never used.
+ *   its workspace record's directory (the record path on DSH 0.2/0.3, or the
+ *   default environment's main directory on DSH 0.4) or its stored header cwd
+ *   names that directory. When DSH can name the session's owning workspace, a
+ *   cwd match owned by another workspace is skipped. Titles and fuzzy name
+ *   matches are never used.
  *
  * The whole pass runs behind the conversation's `ConversationSessions` mutex,
  * the same one the reply preflight uses. That is what makes "archive the current
@@ -36,6 +39,11 @@ import type {
 } from '../shared/models.ts'
 import type { Settings } from '../shared/settings.ts'
 import type { ConversationSessions, ThreadWorkspaceResolver } from './session-recovery.ts'
+import {
+  workspaceDirectory,
+  type WorkspaceDirectoryRecord,
+  type WorkspaceEnvironmentLookup,
+} from '../executor/workspace-registry.ts'
 import { targetThreadKey } from './workspaces.ts'
 
 /** Upper bound of stored headers one pass reads; protects the route from a pathological store. */
@@ -64,8 +72,7 @@ export class SessionArchiveUnavailableError extends Error {
 }
 
 /** The one workspace record shape this service reads. */
-export interface ArchiveWorkspaceRecord {
-  readonly path: string
+export interface ArchiveWorkspaceRecord extends WorkspaceDirectoryRecord {
   readonly sessionIds: readonly string[]
 }
 
@@ -77,8 +84,12 @@ export interface ArchiveWorkspaceRecord {
  */
 export interface SessionArchiveRegistryPort {
   list(): readonly ArchiveWorkspaceRecord[]
+  /** DSH 0.4 environment lookup; old hosts keep the directory on the record's `path`. */
+  readonly environments?: WorkspaceEnvironmentLookup
   readonly archivedSessionIds: readonly string[]
   archiveSession(sessionId: string, options?: { readonly stopActivity?: boolean }): Promise<void>
+  /** DSH 0.4: the workspace accounting a session, used to guard the cwd fallback. */
+  resolveBySession?(sessionId: string): WorkspaceDirectoryRecord | undefined
 }
 
 /** One stored session header, as far as this command cares. */
@@ -310,10 +321,12 @@ export class SessionArchiveService {
    * Every session that names the target workspace, deduplicated and sorted.
    *
    * Three sources, because any one of them can be incomplete: the registry
-   * record (its account survives an archive), stored session headers (the
-   * registry record may have been removed by hand in DSH), and the current
-   * replier id (it may not have been created yet, and then the archive reports
-   * it as missing).
+   * record (its account survives an archive; every workspace starting in the
+   * target directory contributes its `sessionIds`), stored session headers (the
+   * registry record may have been removed by hand in DSH; a header whose owning
+   * workspace belongs elsewhere is skipped when DSH can report the owner), and
+   * the current replier id (it may not have been created yet, and then the
+   * archive reports it as missing).
    *
    * The result is capped so a pathological store cannot make one request read
    * an unbounded number of headers. The cap is applied after a stable sort, the
@@ -328,8 +341,18 @@ export class SessionArchiveService {
   ): Promise<{ ids: string[]; truncated: boolean; candidateCount: number }> {
     const ids = new Set<string>()
     for (const record of registry.list()) {
-      if (!(await this.matches(record.path, targetPath, cache))) continue
-      for (const sessionId of record.sessionIds) ids.add(String(sessionId))
+      // A malformed record must not fail the whole archive: treat missing or
+      // non-array sessionIds as an empty account.
+      const sessionIds: readonly string[] = Array.isArray(record.sessionIds) ? record.sessionIds : []
+      const directory = workspaceDirectory(registry, record)
+      if (directory === undefined) {
+        this.logger?.warn?.(
+          `dsh-whale-chan: skipping a workspace with ${String(sessionIds.length)} session(s): its directory cannot be resolved`,
+        )
+        continue
+      }
+      if (!(await this.matches(directory, targetPath, cache))) continue
+      for (const sessionId of sessionIds) ids.add(String(sessionId))
     }
 
     const persistence = this.sessionPersistence
@@ -339,6 +362,7 @@ export class SessionArchiveService {
           const cwd = snapshot.header.cwd
           if (typeof cwd !== 'string' || cwd.trim().length === 0) continue
           if (!(await this.matches(cwd, targetPath, cache))) continue
+          if (!(await this.ownerAllowsCwd(registry, String(snapshot.header.id), targetPath, cache))) continue
           ids.add(String(snapshot.header.id))
         }
       } catch (error) {
@@ -364,6 +388,40 @@ export class SessionArchiveService {
   private async matches(candidate: string, targetPath: string, cache: Map<string, string>): Promise<boolean> {
     if (candidate.trim().length === 0) return false
     return isSameWorkspacePath(await this.canonical(candidate, cache), targetPath)
+  }
+
+  /**
+   * Whether a stored header's cwd may place its session in the target workspace.
+   *
+   * DSH 0.4 records membership explicitly and can report which workspace
+   * accounts a session. When that owner is another workspace whose main
+   * directory does not match the target, the header's cwd must not pull the
+   * session into this archive. A missing owner, an unresolvable owner
+   * directory, an absent lookup and a throwing lookup all keep the historical
+   * cwd fallback (the last with a warning), so a registry fault does not
+   * silently skip sessions that only the stored header still locates.
+   */
+  private async ownerAllowsCwd(
+    registry: SessionArchiveRegistryPort,
+    sessionId: string,
+    targetPath: string,
+    cache: Map<string, string>,
+  ): Promise<boolean> {
+    const resolveOwner = registry.resolveBySession
+    if (typeof resolveOwner !== 'function') return true
+    let owner: WorkspaceDirectoryRecord | undefined
+    try {
+      owner = resolveOwner.call(registry, sessionId)
+    } catch (error) {
+      this.logger?.warn?.(
+        `dsh-whale-chan: could not resolve the workspace owner of session ${sessionId}; falling back to its stored cwd: ${describe(error)}`,
+      )
+      return true
+    }
+    if (owner === undefined) return true
+    const directory = workspaceDirectory(registry, owner)
+    if (directory === undefined) return true
+    return await this.matches(directory, targetPath, cache)
   }
 
   /**

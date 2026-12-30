@@ -310,6 +310,64 @@ function fakeRegistry(existing?: FakeWorkspaceRecord): {
   }
 }
 
+class Fake04WorkspaceRecord extends FakeWorkspaceRecord implements WorkspaceTitleRecord {
+  readonly defaultEnvironmentId: string
+
+  constructor(title: string, environmentId: string) {
+    super(title)
+    this.defaultEnvironmentId = environmentId
+  }
+}
+
+/**
+ * A DSH 0.4 registry: several workspaces may start in one directory,
+ * `findByMainDirectory` returns all of them in registry order, and `create`
+ * returns the first existing record (or a new one when the directory is empty).
+ */
+function fake04Registry(): {
+  readonly records: Fake04WorkspaceRecord[]
+  readonly createCalls: Array<{ path: string; title: string | undefined }>
+  readonly findCalls: string[]
+  readonly environments: { mainDirectory(id: string): string }
+  add(environmentId: string, directory: string, title: string): Fake04WorkspaceRecord
+  findByMainDirectory(path: string): Promise<readonly Fake04WorkspaceRecord[]>
+  create(path: string, title?: string): Promise<Fake04WorkspaceRecord>
+} {
+  const directories = new Map<string, string>()
+  const records: Fake04WorkspaceRecord[] = []
+  const createCalls: Array<{ path: string; title: string | undefined }> = []
+  const findCalls: string[] = []
+  const add = (environmentId: string, directory: string, title: string): Fake04WorkspaceRecord => {
+    directories.set(environmentId, directory)
+    const record = new Fake04WorkspaceRecord(title, environmentId)
+    records.push(record)
+    return record
+  }
+  return {
+    records,
+    createCalls,
+    findCalls,
+    environments: {
+      mainDirectory(id: string): string {
+        const directory = directories.get(id)
+        if (directory === undefined) throw new Error(`unknown environment ${id}`)
+        return directory
+      },
+    },
+    add,
+    async findByMainDirectory(path: string): Promise<readonly Fake04WorkspaceRecord[]> {
+      findCalls.push(path)
+      return records.filter((record) => directories.get(record.defaultEnvironmentId) === path)
+    },
+    async create(path: string, title?: string): Promise<Fake04WorkspaceRecord> {
+      createCalls.push({ path, title })
+      const first = records[0]
+      if (first !== undefined) return first
+      return add('env-created', path, title ?? path)
+    },
+  }
+}
+
 describe('ensureWorkspace', () => {
   it('keeps an existing conversation title when a task joins without its own title', async () => {
     const record = new FakeWorkspaceRecord('钉钉 · AI工程师孵化中心')
@@ -348,5 +406,57 @@ describe('ensureWorkspace', () => {
     const workspace = await ensureWorkspace(registry, '/state/workspaces/tasks/task-1', '任务 · x')
     expect(workspace.title).toBe('任务 · x')
     expect(registry.record.retitles).toEqual([])
+  })
+
+  it('never renames any of several DSH 0.4 workspaces sharing the directory', async () => {
+    const registry = fake04Registry()
+    const first = registry.add('env-1', '/state/workspaces/conversation-a', '主人起的名字')
+    const second = registry.add('env-2', '/state/workspaces/conversation-a', '另一个工作区')
+    const workspace = await ensureWorkspace(registry, '/state/workspaces/conversation-a', '任务 · x', '钉钉 · AI 群')
+    expect(workspace).toBe(first)
+    expect(registry.findCalls).toEqual(['/state/workspaces/conversation-a'])
+    expect(registry.createCalls).toEqual([])
+    expect(first.retitles).toEqual([])
+    expect(second.retitles).toEqual([])
+    expect(first.title).toBe('主人起的名字')
+  })
+
+  it('returns the exact-title record among several without renaming any', async () => {
+    const registry = fake04Registry()
+    const first = registry.add('env-1', '/state/workspaces/conversation-a', '主人起的名字')
+    const exact = registry.add('env-2', '/state/workspaces/conversation-a', '钉钉 · AI 群')
+    const workspace = await ensureWorkspace(registry, '/state/workspaces/conversation-a', '任务 · x', '钉钉 · AI 群')
+    expect(workspace).toBe(exact)
+    expect(registry.createCalls).toEqual([])
+    expect(first.retitles).toEqual([])
+    expect(exact.retitles).toEqual([])
+  })
+
+  it('returns the session-title record among several when no workspace title is supplied', async () => {
+    const registry = fake04Registry()
+    const first = registry.add('env-1', '/state/workspaces/conversation-a', '主人起的名字')
+    const exact = registry.add('env-2', '/state/workspaces/conversation-a', '任务 · x')
+    const workspace = await ensureWorkspace(registry, '/state/workspaces/conversation-a', '任务 · x')
+    expect(workspace).toBe(exact)
+    expect(registry.createCalls).toEqual([])
+    expect(first.retitles).toEqual([])
+    expect(exact.retitles).toEqual([])
+  })
+
+  it('keeps the single-record title rewrite on a DSH 0.4 directory', async () => {
+    const registry = fake04Registry()
+    const record = registry.add('env-1', '/state/workspaces/conversation-a', '旧标题')
+    const workspace = await ensureWorkspace(registry, '/state/workspaces/conversation-a', '任务 · x', '钉钉 · 新标题')
+    expect(workspace).toBe(record)
+    expect(record.retitles).toEqual(['钉钉 · 新标题'])
+    expect(registry.createCalls).toEqual([])
+  })
+
+  it('keeps a single existing DSH 0.4 record title when no workspace title is supplied', async () => {
+    const registry = fake04Registry()
+    const record = registry.add('env-1', '/state/workspaces/conversation-a', '主人起的名字')
+    const workspace = await ensureWorkspace(registry, '/state/workspaces/conversation-a', '任务 · x')
+    expect(workspace).toBe(record)
+    expect(record.retitles).toEqual([])
   })
 })

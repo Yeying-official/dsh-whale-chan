@@ -463,3 +463,75 @@ describe('current and rotate', () => {
     expect(sessions.currentReplySessionId(KEY)).toBe(expectedId(KEY, 0))
   })
 })
+
+describe('DSH 0.4 workspace records', () => {
+  const PATH = `/srv/workspaces/conversation-${KEY}`
+
+  it('reuses a record that has no path and never renames it', async () => {
+    const { kv } = openKv()
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const record = registry.seedEnvironment('env-1', PATH, '主人起的名字')
+    const sessions = session(registry, kv, async () => undefined)
+
+    const prepared = await sessions.prepareReply(KEY, '项目群', expectedId(KEY, 0))
+
+    expect(registry.findCalls).toEqual([PATH])
+    expect(registry.resolveCalls).toEqual([])
+    expect(registry.createCalls).toHaveLength(0)
+    expect(record.setTitleCalls).toBe(0)
+    expect(record.title).toBe('主人起的名字')
+    expect(prepared.workspaceRecreated).toBe(false)
+    expect(prepared.workspace).toEqual({ path: PATH, title: '钉钉 · 项目群' })
+  })
+
+  it('creates a record when no workspace starts in the environment directory', async () => {
+    const { kv } = openKv()
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const sessions = session(registry, kv, async () => undefined)
+
+    const prepared = await sessions.prepareReply(KEY, '项目群', expectedId(KEY, 0))
+
+    expect(registry.findCalls).toEqual([PATH])
+    expect(registry.createCalls).toEqual([{ path: PATH, title: '钉钉 · 项目群' }])
+    expect(prepared.workspaceRecreated).toBe(true)
+    expect(prepared.attached).toBe(true)
+    expect(registry.records.get(PATH)?.attached).toEqual([expectedId(KEY, 0)])
+  })
+
+  it('keeps an exact-title match among several workspaces in one directory and renames none', async () => {
+    const { kv } = openKv()
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const other = registry.seedEnvironment('env-1', PATH, '另一个工作区')
+    const exact = registry.seedEnvironment('env-2', PATH, '钉钉 · 项目群')
+    const sessions = session(registry, kv, async () => undefined)
+
+    const prepared = await sessions.prepareReply(KEY, '项目群', expectedId(KEY, 0))
+
+    expect(registry.findCalls).toEqual([PATH])
+    expect(registry.createCalls).toHaveLength(0)
+    expect(other.setTitleCalls).toBe(0)
+    expect(exact.setTitleCalls).toBe(0)
+    expect(prepared.workspaceRecreated).toBe(false)
+    expect(prepared.sessionId).toBe(expectedId(KEY, 0))
+  })
+
+  it('selects the exact-title record among several workspaces sharing a directory', async () => {
+    const { kv } = openKv()
+    const registry = new FakeWorkspaceRegistry({ multiDirectory: true })
+    const other = registry.seedEnvironment('env-1', PATH, '另一个工作区')
+    const exact = registry.seedEnvironment('env-2', PATH, '钉钉 · 项目群')
+    const sessions = session(registry, kv, async () => undefined)
+    // `prepareReply` does not expose which existing record it reused, so call
+    // the private record resolver directly to pin the exact-title choice.
+    const ensured = await (
+      sessions as unknown as {
+        ensureRecord(path: string, title: string): Promise<{ created: boolean; record?: unknown }>
+      }
+    ).ensureRecord(PATH, '钉钉 · 项目群')
+
+    expect(ensured.created).toBe(false)
+    expect(ensured.record).toBe(exact)
+    expect(other.setTitleCalls).toBe(0)
+    expect(exact.setTitleCalls).toBe(0)
+  })
+})
